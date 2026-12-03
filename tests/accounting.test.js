@@ -1,0 +1,61 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const accounting = require('../src/domain/accounting.js');
+
+test('rounds positive and negative currency halves away from zero', () => {
+  assert.equal(accounting.roundMoney(1.005), 1.01);
+  assert.equal(accounting.roundMoney(-1.005), -1.01);
+});
+
+test('material cost is rounded to kopecks and rejects invalid inputs', () => {
+  assert.equal(accounting.materialCost(2.5, 12.345), 30.86);
+  assert.equal(accounting.materialCost(-1, 10), null);
+  assert.equal(accounting.materialCost(1, -10), null);
+  assert.equal(accounting.materialCost(1, Number.NaN), null);
+});
+
+test('weighted average uses the incoming batch total before per-unit rounding', () => {
+  assert.equal(accounting.weightedAverageUnitCost(0, 0, 3, 1), 0.333333);
+  assert.equal(accounting.weightedAverageUnitCost(2, 10, 3, 1), 4.2);
+  assert.equal(accounting.weightedAverageUnitCost(0, 0, 0, 0), 0);
+  assert.equal(accounting.weightedAverageUnitCost(1, 2, 1, -1), null);
+});
+
+test('inventory issue allocates cents across partial withdrawals and clears final value exactly', () => {
+  const first = accounting.allocateInventoryCost(3, 1, 1);
+  const second = accounting.allocateInventoryCost(2, 1 - first, 1);
+  const final = accounting.allocateInventoryCost(1, 1 - first - second, 1);
+  assert.deepEqual([first, second, final], [0.33, 0.34, 0.33]);
+  assert.equal(first + second + final, 1);
+  assert.equal(accounting.allocateInventoryCost(3, 1, 3), 1);
+});
+
+test('inventory receipt tracks exact batch value and weighted unit cost', () => {
+  assert.deepEqual(accounting.receiveInventory(0, 0, null, 3, 1), {
+    remaining: 3,
+    remainingValue: 1,
+    costPerUnit: 0.333333,
+  });
+  assert.deepEqual(accounting.receiveInventory(2, 10, null, 3, 1), {
+    remaining: 5,
+    remainingValue: 21,
+    costPerUnit: 4.2,
+  });
+});
+
+test('transaction totals round revenue and cost before deriving gross profit', () => {
+  assert.deepEqual(accounting.transactionTotals(3, 10.005, 2.335), {
+    revenue: 30.02,
+    cost: 7.01,
+    profit: 23.01,
+    marginPercent: (23.01 / 30.02) * 100,
+  });
+  assert.equal(accounting.transactionTotals(1, 0, 3).marginPercent, null);
+  assert.equal(accounting.transactionTotals(0, 10, 3), null);
+});
+
+test('sums already-rounded transaction amounts without binary floating drift', () => {
+  assert.equal(accounting.sumMoney([0.1, 0.2, 0.3]), 0.6);
+  assert.equal(accounting.sumMoney([0.1, -0.2]), -0.1);
+  assert.equal(accounting.sumMoney([1, Number.NaN]), null);
+});

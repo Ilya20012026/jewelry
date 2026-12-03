@@ -1,0 +1,358 @@
+  <!-- ==========================================
+       РАЗДЕЛ: КОМПАНИЯ
+       ========================================== -->
+  <div id="main-company" class="main-section active">
+    <!-- Вкладки перенесены в верхнюю панель -->
+
+    <div id="company-calendar" class="tab active">
+      <details class="card" style="padding: 0; overflow: hidden;">
+        <summary style="padding: 20px 24px; cursor: pointer; list-style: none; display: flex; justify-content: space-between; align-items: center;">
+          <h3 style="margin: 0; border: none; padding: 0;">ДОБАВИТЬ ПЛАН</h3>
+          <span style="color: var(--accent); font-size: 24px;">+</span>
+        </summary>
+        <div style="padding: 0 24px 24px 24px; border-top: 1px solid var(--border-light);">
+          <p class="hint">Пополнение и новая позиция — автоматически создадут партию в производстве.</p>
+          <div class="row">
+            <select id="task_type" onchange="onTaskTypeChange()" style="flex:1;">
+              <option value="task">Задача</option>
+              <option value="restock">Пополнение позиций</option>
+              <option value="new_item">Новая позиция</option>
+            </select>
+            <select id="task_product" style="flex:1;"></select>
+            <input id="task_qty" type="number" placeholder="Кол-во, шт" style="width:110px;">
+          </div>
+          <div class="row">
+            <input id="task_title" placeholder="Название задачи" style="flex:2;">
+            <input id="task_date_start" type="date" title="Дата начала" style="flex:1;">
+            <input id="task_date_end" type="date" title="Дата окончания" style="flex:1;">
+          </div>
+          <div class="row">
+            <select id="task_responsible" style="flex:1;"></select>
+            <select id="task_repeat" style="flex:1;">
+              <option value="none">Разово</option>
+              <option value="monthly">Каждый месяц</option>
+              <option value="weekly">Каждую неделю</option>
+            </select>
+            <input id="task_note" placeholder="Комментарий" style="flex:2;">
+            <button class="action" onclick="addTask()" style="width:auto;">ДОБАВИТЬ</button>
+          </div>
+        </div>
+      </details>
+      <div class="card">
+        <div class="calendar-header">
+          <button class="action" onclick="changeMonth(-1)" style="padding:8px 16px; background:rgba(255,255,255,0.1); color:#fff; box-shadow:none;">←</button>
+          <h3 id="calendar_title" style="margin:0; border:none; padding:0; font-size:16px;">Месяц</h3>
+          <button class="action" onclick="changeMonth(1)" style="padding:8px 16px; background:rgba(255,255,255,0.1); color:#fff; box-shadow:none;">→</button>
+        </div>
+        <div class="calendar-grid" id="calendar_grid"></div>
+        <div class="calendar-legend">
+          <span><span class="dot dot-restock"></span> Пополнение</span>
+          <span><span class="dot dot-new"></span> Новая позиция</span>
+          <span><span class="dot dot-task"></span> Задача</span>
+          <span><span class="dot dot-regular"></span> Регулярная</span>
+        </div>
+      </div>
+      <div class="card" id="day_tasks_card" style="display:none">
+        <h3 id="day_tasks_title">Задачи дня</h3>
+        <div id="day_tasks_list"></div>
+      </div>
+    </div>
+
+    <div id="company-boards" class="tab">
+      <div class="card">
+        <h3>Создать новую доску</h3>
+        <p class="hint">Например: Wildberries, Производство, Закупки.</p>
+        <div class="row">
+          <input id="board_title" placeholder="Название доски" style="flex:1;" onkeydown="if(event.key==='Enter') addBoard()">
+          <button class="action" onclick="addBoard()" style="width:auto;">+ СОЗДАТЬ ДОСКУ</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="row kanban-toolbar">
+          <input id="board_search" type="search" placeholder="Найти задачу по названию, описанию или ответственному" oninput="renderBoards()" style="flex:1;">
+          <span id="boards_task_count" class="hint" aria-live="polite"></span>
+        </div>
+        <div id="boards_list"></div>
+      </div>
+    </div>
+
+    <div id="company-employees" class="tab">
+      <div class="card">
+        <h3>Добавить сотрудника</h3>
+        <div class="row">
+          <input id="emp_name" placeholder="ФИО" style="flex:1;">
+          <select id="emp_role" style="flex:1;">
+            <option value="master">Сотрудник</option>
+            <option value="admin">Руководитель</option>
+          </select>
+          <input id="emp_pin" placeholder="PIN" maxlength="6" style="width:100px;">
+          <input id="emp_phone" placeholder="Телефон (опц.)" style="flex:1;">
+          <input id="emp_note" placeholder="Комментарий" style="flex:1;">
+          <button class="action" onclick="addEmployee()" style="width:auto;">Добавить</button>
+        </div>
+        <div class="row" style="margin-top:12px;">
+          <label style="font-size:12px; color:#888; text-transform:uppercase;">Аватар</label>
+          <input type="file" id="emp_avatar" accept="image/*" style="margin-top:4px;" onchange="previewEmployeeAvatar(this)">
+          <div id="emp_avatar_preview" style="margin-top:8px;"></div>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Список сотрудников</h3>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead><tr><th>Фото</th><th>ФИО</th><th>Роль</th><th>PIN</th><th>Телефон</th><th>Комментарий</th><th></th></tr></thead>
+            <tbody id="employees_table"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div id="company-chat" class="tab">
+      <div class="card">
+        <h3>Сообщения</h3>
+        <div class="row" style="margin-bottom:16px">
+          <button class="action" onclick="createCustomChat()" style="width:auto;">+ Создать чат</button>
+        </div>
+        <div id="chats_list"></div>
+        <p id="chats_empty" class="hint" style="display:none;">Нет чатов. Нажмите «+ Создать чат».</p>
+      </div>
+      <div class="card" id="chat_window" style="display:none">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:16px;">
+          <button class="action" onclick="closeChatWindow()" style="width:auto;">← Назад к списку</button>
+          <h3 id="chat_title" style="margin:0; border:none; padding:0;"></h3>
+          <button class="action danger master-hidden" onclick="deleteCurrentChat()" style="width:auto;">× Удалить чат</button>
+        </div>
+        <div id="chat_participants_bar" class="row" style="margin-bottom:16px;padding:12px;background:rgba(255,255,255,0.05);border-radius:var(--r-md);">
+          <span style="font-size:13px;color:rgba(255,255,255,0.5);">Участники:</span>
+          <span id="chat_participants_list"></span>
+          <select id="chat_add_participant" class="master-hidden" style="min-width:180px;">
+            <option value="">— Добавить участника —</option>
+          </select>
+          <button class="action master-hidden" onclick="addChatParticipant()" style="width:auto;">+ Добавить</button>
+        </div>
+        <div id="chat_messages" style="max-height:500px;overflow-y:auto;padding:12px;background:rgba(255,255,255,0.02);border:1px solid rgba(255,255,255,0.05);border-radius:var(--r-md);margin-bottom:12px;"></div>
+        <div class="row" style="flex-wrap: nowrap; gap: 8px; align-items: flex-end;">
+          <button class="action" onclick="closeChatWindow()" style="padding: 8px 12px; flex-shrink: 0; width:auto;" title="Назад к списку">←</button>
+          <textarea id="chat_input" placeholder="Написать сообщение... (Shift+Enter — новая строка)"
+            rows="1"
+            style="flex:1; min-width: 100px; resize: none; max-height: 120px; overflow-y: auto; font-family: var(--font-body); font-size: 13px; padding: 10px 16px; border-radius: var(--r-md);"
+            oninput="this.style.height='auto'; this.style.height=Math.min(this.scrollHeight,120)+'px';"></textarea>
+          <input id="chat_file" type="file" style="display:none" onchange="uploadChatFile(this)">
+          <button class="action" onclick="document.getElementById('chat_file').click()" style="padding: 8px 12px; flex-shrink: 0; width:auto;">📎</button>
+          <button class="action ok" onclick="sendMessage()" style="flex-shrink: 0; width:auto;">➤</button>
+        </div>
+        <div id="chat_file_status" style="font-size:13px;color:rgba(255,255,255,0.5);margin-top:6px;"></div>
+      </div>
+    </div>
+
+    <div id="company-analytics" class="tab">
+      <div class="card">
+        <h3 style="color: #cb11ab; border-bottom-color: rgba(203, 17, 171, 0.3);">Wildberries</h3>
+        <div class="tabs" style="background: transparent; padding: 0 0 16px 0;">
+          <button class="active" onclick="showWbTab('stocks', this)">Остатки</button>
+          <button onclick="showWbTab('seo', this)">SEO и Запросы</button>
+          <button onclick="showWbTab('prices', this)">Цены и Акции</button>
+          <button onclick="showWbTab('reports', this)">Отчеты</button>
+        </div>
+
+        <div id="wb-stocks" class="tab active">
+          <p class="hint">Сравнение остатков на Wildberries и на вашем складе</p>
+          <div class="row" style="margin-bottom:16px;">
+            <button class="action" onclick="renderWbStocks()" style="width:auto; background: #cb11ab; border-color: #cb11ab; color: white; box-shadow: 0 4px 12px rgba(203, 17, 171, 0.3);">🔄 Обновить все</button>
+            <button class="action" onclick="alert('Запустите python wb_api.py, чтобы обновить данные')" style="width:auto; background: #cb11ab; border-color: #cb11ab; color: white; box-shadow: 0 4px 12px rgba(203, 17, 171, 0.3);">🔄 Синхронизировать с WB</button>
+          </div>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Товар (Название)</th><th>Артикул</th><th>FBS (шт)</th><th>FBO (шт)</th><th>Всего на WB</th><th>Мой склад</th><th>Себестоимость</th><th>Статус</th>
+                </tr>
+              </thead>
+              <tbody id="wb-stocks-table">
+                <tr><td colspan="8" style="text-align:center;padding:20px;color:rgba(255,255,255,0.5);">Данные загружаются...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="wb-seo" class="tab">
+  <h4>SEO-Рентген (Аналитика WB)</h4>
+  <p class="hint">Данные по воронке и карточкам. Выберите период для анализа.</p>
+
+  <div class="row" style="margin-bottom:16px; align-items:center;">
+    <button class="action" onclick="renderSeoDashboard()" style="width:auto;">🔄 Обновить данные</button>
+    <div style="display:flex; align-items:center; gap:8px; margin-left:16px;">
+      <label style="font-size:12px; color:rgba(255,255,255,0.6);">С:</label>
+      <input type="date" id="seo_date_from" onchange="renderSeoDashboard()" style="width:auto; padding:8px;">
+      <label style="font-size:12px; color:rgba(255,255,255,0.6);">По:</label>
+      <input type="date" id="seo_date_to" onchange="renderSeoDashboard()" style="width:auto; padding:8px;">
+    </div>
+  </div>
+
+  <div class="row" style="margin-bottom:16px; align-items:center; background:rgba(255,255,255,0.03); padding:12px; border-radius:12px;">
+    <label style="font-size:13px; color:rgba(255,255,255,0.7);">График по товару:</label>
+    <select id="seo_filter_product" onchange="renderSeoDashboard()" style="flex:1; min-width:200px; max-width:400px;">
+      <option value="all">— Все товары (общая сумма) —</option>
+    </select>
+  </div>
+
+  <div style="display:flex; gap:16px; margin-bottom:20px; flex-wrap:wrap;">
+    <div style="flex:1; min-width:300px; background:#16161a; padding:16px; border-radius:12px;">
+      <canvas id="chart_funnel" style="max-height:300px;"></canvas>
+    </div>
+  </div>
+  <div id="seo_summary" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:20px;"></div>
+
+  <div style="overflow-x:auto;">
+    <table>
+      <thead>
+        <tr>
+          <th>Артикул</th>
+          <th>Название</th>
+          <th>Дата</th>
+          <th>Показы</th>
+          <th>Клики</th>
+          <th>CTR</th>
+          <th>В корзину</th>
+          <th>Конв. в корзину</th>
+          <th>Заказы</th>
+          <th>Выкупы</th>
+          <th>% Выкупа</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody id="seo-dashboard-table"></tbody>
+    </table>
+  </div>
+</div>
+
+        <div id="wb-prices" class="tab">
+          <h4>Коммерческая аналитика Wildberries</h4>
+          <p class="hint">Цены, акции и воронка заказов. Воронка показывает заказы и выкупы, а не фактические выплаты продавцу.</p>
+          <button class="action" onclick="renderFinanceDashboard()" style="width:auto; background: #cb11ab; border-color: #cb11ab; color: white; box-shadow: 0 4px 12px rgba(203, 17, 171, 0.3);">🔄 Обновить данные</button>
+
+          <div style="margin-top: 20px;">
+            <h5>Акции</h5>
+            <div style="overflow-x:auto;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Название</th>
+                    <th>Дата начала</th>
+                    <th>Дата окончания</th>
+                    <th>Статус</th>
+                    <th>Описание</th>
+                  </tr>
+                </thead>
+                <tbody id="finance-promotions-table">
+                  <tr><td colspan="5" style="text-align:center;padding:20px;color:rgba(255,255,255,0.5);">Данные загружаются...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div style="margin-top: 20px;">
+            <h5>Цены</h5>
+            <div style="overflow-x:auto;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Артикул</th>
+                    <th>Цена</th>
+                    <th>Скидка</th>
+                    <th>Цена со скидкой</th>
+                    <th>Клубная скидка</th>
+                    <th>Карантин</th>
+                  </tr>
+                </thead>
+                <tbody id="finance-prices-table">
+                  <tr><td colspan="6" style="text-align:center;padding:20px;color:rgba(255,255,255,0.5);">Данные загружаются...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div style="margin-top: 20px;">
+            <h5>Продажи</h5>
+            <div class="row" style="margin-bottom:16px; align-items:center;">
+              <div style="display:flex; align-items:center; gap:8px;">
+                <label style="font-size:12px; color:rgba(255,255,255,0.6);">С:</label>
+                <input type="date" id="fin_date_from" onchange="renderFinanceDashboard()" style="width:auto; padding:8px;">
+                <label style="font-size:12px; color:rgba(255,255,255,0.6);">По:</label>
+                <input type="date" id="fin_date_to" onchange="renderFinanceDashboard()" style="width:auto; padding:8px;">
+              </div>
+            </div>
+            <div style="overflow-x:auto;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Артикул</th>
+                    <th>Название</th>
+                    <th>Сумма заказов WB (₽)</th>
+                    <th>Заказы (шт)</th>
+                    <th>Средняя сумма заказа (₽)</th>
+                    <th>Выкупы (шт)</th>
+                    <th>Отказы (шт)</th>
+                    <th>% Выкупа</th>
+                  </tr>
+                </thead>
+                <tbody id="finance-sales-table">
+                  <tr><td colspan="8" style="text-align:center;padding:20px;color:rgba(255,255,255,0.5);">Данные загружаются...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div style="margin-top: 20px;">
+            <h5>Удержания</h5>
+            <div style="overflow-x:auto;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Тип штрафа</th>
+                    <th>Сумма</th>
+                    <th>Причина</th>
+                    <th>Дата</th>
+                  </tr>
+                </thead>
+                <tbody id="finance-penalties-table">
+                  <tr><td colspan="4" style="text-align:center;padding:20px;color:rgba(255,255,255,0.5);">Источник финансовых удержаний WB не подключён</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div style="margin-top: 20px;">
+            <h5>Реклама</h5>
+            <div style="overflow-x:auto;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>ID кампании</th>
+                    <th>Дата</th>
+                    <th>Потрачено</th>
+                    <th>Заказы</th>
+                    <th>Выручка</th>
+                    <th>ДРР (%)</th>
+                  </tr>
+                </thead>
+                <tbody id="finance-ads-table">
+                  <tr><td colspan="6" style="text-align:center;padding:20px;color:rgba(255,255,255,0.5);">Статистика рекламы требует токен WB категории «Продвижение»</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div id="wb-reports" class="tab">
+          <p class="hint">Выгрузка сохранённой воронки заказов и выкупов WB в CSV. Это не финансовый отчёт реализации.</p>
+          <div class="row">
+            <input type="date" id="wb-reports-from">
+            <input type="date" id="wb-reports-to">
+            <button class="action" onclick="generateWbReport()" style="width:auto;">Сформировать отчет</button>
+          </div>
+          <div id="wb-reports-content"></div>
+        </div>
+      </div>
+    </div>
+  </div>

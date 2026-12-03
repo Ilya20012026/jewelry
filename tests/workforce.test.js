@@ -1,0 +1,265 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const root = path.join(__dirname, '..');
+function runFeature(context, name) {
+  vm.runInContext(fs.readFileSync(path.join(root, 'src', 'features', name), 'utf8'), context, { filename: name });
+}
+
+function dateContext(data = {}) {
+  const context = {
+    data,
+    window: { alert() {} },
+    document: { getElementById() { return null; } },
+    console,
+    Date,
+    setTimeout,
+    requestAnimationFrame() {},
+  };
+  vm.createContext(context);
+  runFeature(context, 'core.js');
+  vm.runInContext(`data = ${JSON.stringify(data)}`, context);
+  return context;
+}
+
+test('business date keys use the local calendar day and reject impossible dates', () => {
+  const context = dateContext();
+  assert.equal(context.localDateKey(new Date(2027, 0, 1, 0, 30)), '2027-01-01');
+  assert.equal(context.parseLocalDateKey('2026-02-30'), null);
+  assert.equal(context.parseLocalDateKey('2026-12-07').getDay(), new Date(2026, 11, 7).getDay());
+});
+
+test('weekly calendar tasks recur on the same local weekday and respect their start date', () => {
+  const context = dateContext({ tasks: [
+    { id: 1, title: 'Проверка', date_start: '2026-12-07', repeat: 'weekly' },
+    { id: 2, title: 'Слишком рано', date_start: '2026-12-15', repeat: 'weekly' },
+  ] });
+  runFeature(context, 'calendar.js');
+  assert.deepEqual(Array.from(context.getTasksForDay('2026-12-14'), task => task.id), [1]);
+  assert.deepEqual(Array.from(context.getTasksForDay('2026-12-15'), task => task.id), [2]);
+});
+
+test('closing a shift completes only checked enabled tasks for the shift day', () => {
+  const taskCompletions = [];
+  const saved = [];
+  const elements = new Map();
+  const context = {
+    data: {
+      shifts: [{ id: 1, employee_id: 7, date: '2026-12-04', status: 'active' }],
+      settings: [{ checklist: ['Убрать стол'] }],
+    },
+    Date,
+    getCurrentUser: () => ({ id: '7' }),
+    localDateKey: () => '2026-12-04',
+    toggleTaskDone: (...args) => taskCompletions.push(args),
+    save: () => saved.push(true),
+    showToast() {},
+    document: {
+      getElementById(id) {
+        if (!elements.has(id)) elements.set(id, { style: {} });
+        return elements.get(id);
+      },
+      querySelectorAll(selector) {
+        assert.equal(selector, '#shift_end_tasks input[data-task-id]:checked:not(:disabled)');
+        return [{ dataset: { taskId: 'task-1' } }];
+      },
+    },
+    setInterval() {},
+  };
+  vm.createContext(context);
+  runFeature(context, 'shifts.js');
+  context.closeWorkDay();
+
+  assert.deepEqual(taskCompletions, [['task-1', '2026-12-04']]);
+  assert.equal(context.data.shifts[0].status, 'closed');
+  assert.equal(context.data.shifts[0].end_time.length, 5);
+  assert.equal(context.data.shifts[0].end_checklist[0].label, 'Убрать стол');
+  assert.equal(context.data.shifts[0].end_checklist[0].completed, false);
+  assert.equal(saved.length, 1);
+});
+
+test('shift checklist completion is snapshotted with timestamp and employee identity', () => {
+  const shift = { id: 2, employee_id: '7', date: '2026-12-04', status: 'active' };
+  const saves = [];
+  const context = {
+    data: { shifts: [shift], settings: [{ checklist: ['Убрать стол', 'Проверить инструменты'] }], employees: [] },
+    Date,
+    getCurrentUser: () => ({ id: 7 }),
+    localDateKey: () => '2026-12-04',
+    save(immediate) { saves.push(immediate); },
+    setInterval() {},
+  };
+  vm.createContext(context);
+  runFeature(context, 'shifts.js');
+  context.updateShiftChecklist('0', true);
+  assert.equal(shift.end_checklist[0].label, 'Убрать стол');
+  assert.equal(shift.end_checklist[0].completed, true);
+  assert.equal(shift.end_checklist[0].completed_by, '7');
+  assert.ok(Number.isFinite(Date.parse(shift.end_checklist[0].completed_at)));
+  assert.deepEqual(saves, [true]);
+});
+
+test('backup import validates structure and fills missing built-in collections without dropping WB data', () => {
+  const elements = new Map();
+  const alerts = [];
+  let confirms = 0;
+  const context = {
+    data: { products: [{ id: 'existing' }] },
+    EMPTY_DATA: { products: [], materials: [], settings: [{ id: 'main' }], shifts: [] },
+    Object,
+    JSON,
+    FileReader: class {
+      readAsText() { this.onload({ target: { result: JSON.stringify({ products: [{ id: 2 }], wb_funnel: [{ id: 3 }] }) } }); }
+    },
+    confirm() { confirms++; return true; },
+    alert(message) { alerts.push(message); },
+    save() {},
+    renderMaterials() {}, renderAllMaterialSelects() {}, renderProducts() {}, renderBatchProductSelect() {},
+    renderBatchResponsibleSelect() {}, renderCycles() {}, renderOpokas() {}, renderBatches() {}, renderStock() {},
+    renderArchive() {},
+    document: { getElementById(id) { if (!elements.has(id)) elements.set(id, { files: [{ name: 'backup.json' }] }); return elements.get(id); } },
+  };
+  vm.createContext(context);
+  runFeature(context, 'inventory.js');
+  context.renderAll = () => {};
+  context.importData();
+  assert.equal(context.data.products[0].id, 2);
+  assert.deepEqual(Array.from(context.data.materials), []);
+  assert.equal(context.data.wb_funnel[0].id, 3);
+  assert.equal(confirms, 1);
+  assert.deepEqual(alerts, ['Данные загружены']);
+});
+
+test('malformed backup is rejected before asking to replace current data', () => {
+  const alerts = [];
+  let confirms = 0;
+  const context = {
+    data: { products: [{ id: 'keep' }] },
+    EMPTY_DATA: { products: [], materials: [], settings: [{ id: 'main' }] },
+    Object,
+    JSON,
+    FileReader: class {
+      readAsText() { this.onload({ target: { result: JSON.stringify({ products: [], broken: 'not-an-array' }) } }); }
+    },
+    confirm() { confirms++; return true; },
+    alert(message) { alerts.push(message); },
+    save() {}, renderAll() {},
+    document: { getElementById() { return { files: [{}] }; } },
+  };
+  vm.createContext(context);
+  runFeature(context, 'inventory.js');
+  context.importData();
+  assert.equal(context.data.products[0].id, 'keep');
+  assert.equal(confirms, 0);
+  assert.match(alerts[0], /должен быть списком/);
+});
+
+test('marking a supply as sent does not depend on attaching photos', async () => {
+  const supply = { id: 's-1', status: 'box' };
+  const saves = [];
+  const toasts = [];
+  const context = {
+    data: { supplies: [supply] },
+    Date,
+    confirm() { return false; },
+    save(immediate) { saves.push(immediate); },
+    renderSupplies() {},
+    showToast(message) { toasts.push(message); },
+    document: { createElement() { throw new Error('Photo picker should not open'); } },
+  };
+  vm.createContext(context);
+  runFeature(context, 'supplies.js');
+  context.renderSupplies = () => {};
+  await context.markSupplySent('s-1');
+  assert.equal(supply.status, 'sent');
+  assert.deepEqual(saves, [true]);
+  assert.match(toasts[0], /без фото/);
+});
+
+test('notification navigation opens and highlights the referenced completed batch', () => {
+  const classes = new Set();
+  const target = {
+    open: false,
+    getAttribute: () => '12',
+    matches: selector => selector === 'details',
+    scrollIntoView(options) { this.scrollOptions = options; },
+    classList: { add(value) { classes.add(value); }, remove(value) { classes.delete(value); } },
+  };
+  const context = {
+    document: {
+      addEventListener() {},
+      querySelectorAll(selector) { assert.equal(selector, '[data-batch-id]'); return [target]; },
+    },
+    requestAnimationFrame(callback) { callback(); },
+    setTimeout() {},
+    showToast() {},
+  };
+  vm.createContext(context);
+  runFeature(context, 'notifications.js');
+  context.scrollToLinkedRecord('batch', 12);
+  assert.equal(target.open, true);
+  assert.equal(target.scrollOptions.behavior, 'smooth');
+  assert.equal(target.scrollOptions.block, 'center');
+  assert.equal(classes.has('notification-target'), true);
+});
+
+test('master-only controls have a role-scoped hide rule', () => {
+  const css = fs.readFileSync(path.join(root, 'src', 'styles.css'), 'utf8');
+  assert.match(css, /\.is-master\s+\.master-hidden\s*\{\s*display:\s*none\s*!important;/);
+});
+
+test('cloud upsert can remove more than five unsupported optional fields', async () => {
+  const context = { console: { warn() {}, error() {}, log() {} } };
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(root, 'cloud.js'), 'utf8'), context, { filename: 'cloud.js' });
+  const row = { id: 'shift-1' };
+  for (let index = 0; index < 8; index++) row[`optional_${index}`] = true;
+  let attempts = 0;
+  const sb = {
+    from() {
+      return {
+        async upsert(rows) {
+          attempts++;
+          const missing = Object.keys(rows[0]).find(key => key.startsWith('optional_'));
+          return missing
+            ? { error: { message: `Could not find the '${missing}' column of 'shifts' in the schema cache` } }
+            : { error: null };
+        },
+      };
+    },
+  };
+  const result = await context.safeUpsert(sb, 'shifts', [row]);
+  assert.equal(result.ok, true);
+  assert.equal(attempts, 9);
+});
+
+test('local reset clears IndexedDB state and logs out without deleting cloud records', async () => {
+  const calls = [];
+  const context = {
+    data: { products: [{ id: 'keep-cloud' }], employees: [{ id: 'employee' }] },
+    EMPTY_DATA: { products: [], employees: [], settings: [{ id: 'main' }], shifts: [] },
+    KEY: 'jewelry_v2',
+    JSON,
+    confirm() { calls.push('confirm'); return true; },
+    clearData: async () => calls.push('clear-indexeddb'),
+    localStorage: { removeItem: key => calls.push(`remove:${key}`) },
+    clearAuthSession() { calls.push('logout'); },
+    hideApp() { calls.push('hide'); },
+    showToast(message) { calls.push(message); },
+    renderAll() { calls.push('render'); },
+  };
+  vm.createContext(context);
+  runFeature(context, 'inventory.js');
+  context.renderAll = () => calls.push('render');
+  await context.clearAll();
+  assert.deepEqual(Array.from(context.data.products), []);
+  assert.deepEqual(Array.from(context.data.employees), []);
+  assert.equal(calls.filter(call => call === 'confirm').length, 2);
+  assert.ok(calls.includes('clear-indexeddb'));
+  assert.ok(calls.includes('logout'));
+  assert.ok(calls.some(call => String(call).includes('Облачные данные не удалялись')));
+  assert.equal(calls.some(call => String(call).includes('push')), false);
+});

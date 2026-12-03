@@ -1,0 +1,65 @@
+// Загружает разметку экранов и функциональные скрипты до запуска приложения.
+// Скрипты остаются обычными classic scripts, чтобы не менять глобальные
+// обработчики и inline-действия работающего интерфейса во время разбиения.
+(async function bootstrapRusich() {
+  const viewFiles = [
+    'src/views/production.html',
+    'src/views/company.html',
+    'src/views/contractors.html',
+    'src/views/service.html',
+  ];
+  const featureFiles = [
+    'src/domain/accounting.js',
+    'src/features/core.js',
+    'src/features/calendar.js',
+    'src/features/chats.js',
+    'src/features/boards.js',
+    'src/features/notifications.js',
+    'src/features/section-navigation.js',
+    'src/features/employees.js',
+    'src/features/app-navigation.js',
+    'src/features/catalog.js',
+    'src/features/batches.js',
+    'src/features/inventory.js',
+    'src/features/marketplace.js',
+    'src/features/app-init.js',
+    'src/features/contractors.js',
+    'src/features/shifts.js',
+    'src/features/marketplace-details.js',
+    'src/features/supplies.js',
+    'src/features/shift-actions.js',
+    'src/features/startup.js',
+  ];
+
+  async function getMarkup(path) {
+    const response = await fetch(path);
+    if (!response.ok) throw new Error(`Не удалось загрузить ${path}: ${response.status}`);
+    return response.text();
+  }
+
+  function loadClassicScript(path) {
+    return new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = path;
+      script.async = false;
+      script.onload = resolve;
+      script.onerror = () => reject(new Error(`Не удалось загрузить ${path}`));
+      document.body.appendChild(script);
+    });
+  }
+
+  try {
+    const viewMarkup = await Promise.all(viewFiles.map(getMarkup));
+    document.getElementById('app_views').innerHTML = viewMarkup.join('\n');
+    document.getElementById('app_modals').innerHTML = await getMarkup('src/views/modals.html');
+
+    for (const path of featureFiles) await loadClassicScript(path);
+  } catch (error) {
+    console.error('Не удалось запустить РУСИЧЪ:', error);
+    document.getElementById('splash_screen')?.remove();
+    const login = document.getElementById('login_screen');
+    if (login) login.style.display = 'flex';
+    const message = document.getElementById('login_error');
+    if (message) message.textContent = 'Не удалось загрузить приложение. Обновите страницу.';
+  }
+})();

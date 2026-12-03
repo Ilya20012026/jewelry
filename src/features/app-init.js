@@ -1,0 +1,123 @@
+async function initApp() {
+  try {
+    let loaded = await migrateFromLocalStorage();
+    if (!loaded) loaded = await loadData();
+    data = loaded || JSON.parse(JSON.stringify(EMPTY_DATA));
+    ensureDeletedStruct(data);
+    stampUpdatedAt(data);
+    renderAll();
+
+    (async () => {
+      try {
+        const sb = await initCloud();
+        if (sb) {
+          const { data: remoteChats } = await sb.from('chats').select('*');
+          const { data: remoteParts } = await sb.from('chat_participants').select('*');
+          const { data: remoteCategories } = await sb.from('contractor_categories').select('*');
+          const { data: remoteContractors } = await sb.from('contractors').select('*');
+
+          if (remoteChats) data.chats = remoteChats;
+          if (remoteParts) data.chat_participants = remoteParts;
+          if (remoteCategories) data.contractor_categories = remoteCategories;
+          if (remoteContractors) data.contractors = remoteContractors;
+
+          renderChats();
+        }
+      } catch(e) { console.error("Ошибка загрузки данных:", e); }
+    })();
+
+    renderEmployees();
+    checkScheduledTasks();
+    renderResponsibleSelect();
+    renderCalendar();
+    onTaskTypeChange();
+
+    window.__scheduleAutosync = () => scheduleAutosync(() => data, (d) => { data = d; });
+    setCloudIndicator(navigator.onLine ? 'online' : 'offline');
+    // Показываем экран после локальной загрузки; облачная синхронизация идёт дальше в фоне.
+    checkSession();
+
+    initRealtime((table, payload) => {
+      console.log(`Realtime-событие для таблицы ${table}`);
+      const eventId = payload?.new?.id ?? payload?.old?.id;
+      if (payload && eventId != null) {
+        if (!data[table]) data[table] = [];
+        const idx = data[table].findIndex(x => String(x.id) === String(eventId));
+        if (payload.eventType === 'DELETE') {
+          if (typeof markDeleted === 'function' && typeof AUTOSYNC_TABLES !== 'undefined' && AUTOSYNC_TABLES.includes(table)) {
+            markDeleted(data, table, eventId);
+            if (window.__scheduleAutosync) window.__scheduleAutosync();
+          } else if (idx >= 0) data[table].splice(idx, 1);
+        } else if (payload.new) {
+          if (idx >= 0) data[table][idx] = payload.new;
+          else data[table].push(payload.new);
+        }
+      }
+      if (table === 'messages' || table === 'chat_participants') {
+        if (typeof _currentChatId !== 'undefined' && _currentChatId) { renderChatMessages(_currentChatId); renderChatParticipants(_currentChatId); }
+        renderChats();
+      }
+          if (table === 'notifications') {
+        renderNotifications();
+
+        // Показываем всплывашку, если пришло новое уведомление для нас
+        if (payload.eventType === 'INSERT' && payload.new) {
+          const currentUser = getCurrentUser();
+          if (currentUser && String(payload.new.user_id) === String(currentUser.id)) {
+            showToast("🔔 " + (payload.new.title || "Новое уведомление"), "info");
+          }
+        }
+      }
+      if (table === 'tasks') { renderCalendar(); if (typeof _calSelectedDay !== 'undefined' && _calSelectedDay) renderDayTasks(_calSelectedDay); }
+      if (['batches', 'groups', 'employees'].includes(table)) { renderBatches(); renderBatchResponsibleSelect(); }
+      if (['materials', 'products', 'cycles', 'opokas'].includes(table)) { renderMaterials(); renderProducts(); renderCycles(); renderOpokas(); renderAllMaterialSelects(); renderBatchProductSelect(); }
+      if (['contractor_categories', 'contractors'].includes(table)) {
+          if (typeof renderCategories === 'function') renderCategories();
+          if (typeof renderContractors === 'function') renderContractors();
+          if (typeof loadCategoriesToSelects === 'function') loadCategoriesToSelects();
+      }
+      if (table === 'stock' || table === 'archive') { renderStock(); renderArchive(); }
+    });
+
+    setTimeout(async () => {
+      if (navigator.onLine) {
+        await runAutosync(() => data, (d) => { data = d; renderAll(); });
+      }
+      checkShiftStart();
+    }, 1000);
+
+    setInterval(() => { checkScheduledTasks(); }, 60000);
+
+    setInterval(async () => {
+      if (typeof _currentChatId !== 'undefined' && _currentChatId && navigator.onLine) {
+        try {
+          const sb = await initCloud(); if (!sb) return;
+          const { data: latestMessages, error } = await sb.from('messages').select('*').eq('chat_id', _currentChatId).order('created_at', { ascending: false }).limit(50);
+          if (!error && latestMessages) {
+            latestMessages.reverse(); let hasNew = false;
+            latestMessages.forEach(msg => {
+              const exists = (data.messages || []).find(m => String(m.id) === String(msg.id));
+              if (!exists) { data.messages.push(msg); hasNew = true; }
+            });
+            if (hasNew) { renderChatMessages(_currentChatId); renderChats(); setTimeout(() => { renderChatMessages(_currentChatId); }, 100); }
+          }
+        } catch (e) { console.error('❌ Ошибка таймера чата:', e); }
+      }
+    }, 1500);
+
+    // Загружаем категории контрагентов при старте
+    if (typeof loadCategoriesToSelects === 'function') {
+        await loadCategoriesToSelects();
+    }
+    if (typeof loadCategoriesToSupplySelect === 'function') {
+        await loadCategoriesToSupplySelect();
+    }
+
+    console.log("✅ Приложение запущено.");
+
+  } catch (e) {
+    console.error("Критическая ошибка инициализации:", e);
+    showToast("⚠️ Ошибка облака, работаем локально", "warn");
+    checkSession();
+  }
+}

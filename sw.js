@@ -1,7 +1,35 @@
-const CACHE_NAME = 'jewelry-v5';
+const CACHE_NAME = 'jewelry-v10';
 const FILES_TO_CACHE = [
   './',
   './index.html',
+  './src/styles.css',
+  './src/bootstrap.js',
+  './src/pwa.js',
+  './src/views/production.html',
+  './src/views/company.html',
+  './src/views/contractors.html',
+  './src/views/service.html',
+  './src/views/modals.html',
+  './src/domain/accounting.js',
+  './src/features/core.js',
+  './src/features/calendar.js',
+  './src/features/chats.js',
+  './src/features/boards.js',
+  './src/features/notifications.js',
+  './src/features/section-navigation.js',
+  './src/features/employees.js',
+  './src/features/app-navigation.js',
+  './src/features/catalog.js',
+  './src/features/batches.js',
+  './src/features/inventory.js',
+  './src/features/marketplace.js',
+  './src/features/app-init.js',
+  './src/features/contractors.js',
+  './src/features/shifts.js',
+  './src/features/marketplace-details.js',
+  './src/features/supplies.js',
+  './src/features/shift-actions.js',
+  './src/features/startup.js',
   './db.js',
   './cloud.js',
   './autosync.js',
@@ -10,9 +38,7 @@ const FILES_TO_CACHE = [
 
 self.addEventListener('install', event => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then(cache =>
-      cache.addAll(FILES_TO_CACHE).catch(e => console.warn(e))
-    )
+    caches.open(CACHE_NAME).then(cache => cache.addAll(FILES_TO_CACHE))
   );
   self.skipWaiting();
 });
@@ -28,7 +54,7 @@ self.addEventListener('activate', event => {
 
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
-  if (url.hostname.includes('supabase.co') || url.hostname.includes('esm.sh')) return;
+  if (event.request.method !== 'GET' || url.origin !== self.location.origin) return;
 
   event.respondWith(
     caches.match(event.request).then(cached =>
@@ -38,7 +64,9 @@ self.addEventListener('fetch', event => {
           caches.open(CACHE_NAME).then(c => c.put(event.request, clone));
         }
         return response;
-      }).catch(() => caches.match('./index.html'))
+      }).catch(() => event.request.mode === 'navigate'
+        ? caches.match('./index.html')
+        : new Response('', { status: 503, statusText: 'Offline' }))
     )
   );
 });

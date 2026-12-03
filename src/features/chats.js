@@ -1,0 +1,323 @@
+let _currentChatId = null;
+let _pendingChatFile = null;
+let _notificationsPanelVisible = false;
+
+function renderChats() {
+  const listEl = document.getElementById("chats_list");
+  if (!listEl) return;
+  const user = getCurrentUser();
+  if (!user) return;
+  const isAdmin = user.role === "admin";
+
+  let chats = (data.chats || []).filter(c => c.type !== "task" && !c.archived);
+  if (!isAdmin) {
+    const myChatIds = new Set((data.chat_participants || []).filter(p => String(p.employee_id) === String(user.id)).map(p => String(p.chat_id)));
+    chats = chats.filter(c => myChatIds.has(String(c.id)) || c.type === "announcements" || c.type === "general");
+  }
+  chats.sort((a, b) => { if (a.pinned && !b.pinned) return -1; if (!a.pinned && b.pinned) return 1; return 0; });
+
+  if (chats.length === 0) { listEl.innerHTML = `<p class="hint">Нет чатов. Нажмите «+ Создать чат».</p>`; return; }
+
+  listEl.innerHTML = chats.map(c => {
+    const parts = (data.chat_participants || []).filter(p => String(p.chat_id) === String(c.id));
+    const partsCount = parts.length;
+    const msgCount = (data.messages || []).filter(m => String(m.chat_id) === String(c.id)).length;
+    return `<div class="chat-item ${c.pinned ? 'pinned' : ''}" onclick="openChat('${c.id}')">
+        <div class="chat-item-info">
+          <div class="chat-item-title">${escapeHtml(c.title || "Без названия")}</div>
+          <div class="chat-item-meta">${partsCount > 0 ? partsCount + " участн." : "без участников"} ${msgCount > 0 ? " • " + msgCount + " сообщ." : ""}</div>
+        </div>${c.pinned ? '<span class="chat-item-badge">закреплён</span>' : ''}</div>`;
+  }).join("");
+}
+
+function createCustomChat() {
+  const user = getCurrentUser();
+  if (!user || user.role !== "admin") return alert("Только руководитель может создавать чаты");
+  const title = prompt("Название чата:");
+  if (!title || !title.trim()) return;
+  const newChat = { id: "c_" + Date.now() + "_" + Math.floor(Math.random()*1000), type: "custom", title: title.trim(), linked_id: null, linked_type: null, pinned: false, created_by: String(user.id), updatedAt: new Date().toISOString() };
+  data.chats = data.chats || []; data.chats.push(newChat);
+  save(); renderChats(); showToast("✅ Чат создан: " + title, "success");
+}
+
+async function openTaskChat(linkedId, title) {
+  const user = getCurrentUser();
+  if (!user) return alert("Войдите заново");
+  let chat = (data.chats || []).find(c => String(c.linked_id) === String(linkedId));
+
+  if (!chat) {
+    chat = { id: "c_" + Date.now() + "_" + Math.floor(Math.random()*1000), type: "task", title: "📦 " + title, linked_id: String(linkedId), linked_type: linkedId.startsWith("batch_") ? "batch" : "task", pinned: false, created_by: String(user.id), updatedAt: new Date().toISOString() };
+    data.chats = data.chats || []; data.chats.push(chat);
+    data.chat_participants = data.chat_participants || []; data.chat_participants.push({ chat_id: chat.id, employee_id: String(user.id) });
+    save(); renderChats(); showToast("✅ Чат для задачи создан", "success");
+  }
+
+  // 1. Переключаем главный раздел на "Компания"
+  const companyBtn = document.querySelector(".main-tabs button[onclick*='company']");
+  if (companyBtn) showMain("company", companyBtn);
+
+  // 2. Находим кнопку "Сообщения" в верхней панели и нажимаем её
+  const companyTabs = document.getElementById('company-tabs');
+  if (companyTabs) {
+    const chatBtn = Array.from(companyTabs.querySelectorAll('button')).find(b => b.textContent.includes('Сообщения'));
+    if (chatBtn) {
+      // Вызываем showCompanyTab, чтобы правильно переключить вкладку
+      showCompanyTab('chat', chatBtn);
+    }
+  }
+
+  // 3. Открываем сам чат
+  _currentChatId = chat.id;
+  document.getElementById("chat_title").textContent = chat.title || "Без названия";
+  document.querySelector("#company-chat > .card").style.display = "none";
+  document.getElementById("chat_window").style.display = "block";
+  renderChatParticipants(chat.id);
+  renderChatMessages(chat.id);
+}
+
+function deleteCurrentChat() {
+  if (!_currentChatId) return;
+  const chat = (data.chats || []).find(c => String(c.id) === String(_currentChatId));
+  if (!chat) return;
+  if (chat.type === "announcements" || chat.type === "general") return alert("Системный чат удалить нельзя");
+  if (!confirm("Удалить чат «" + chat.title + "» и все сообщения?")) return;
+  data.chats = data.chats.filter(c => String(c.id) !== String(_currentChatId));
+  data.messages = (data.messages || []).filter(m => String(m.chat_id) !== String(_currentChatId));
+  data.chat_participants = (data.chat_participants || []).filter(p => String(p.chat_id) !== String(_currentChatId));
+  save(); closeChatWindow(); showToast("✅ Чат удалён", "success");
+}
+
+function openChat(chatId) {
+  const user = getCurrentUser(); if (!user) return;
+  const chat = (data.chats || []).find(c => String(c.id) === String(chatId));
+  if (!chat) return alert("Чат не найден");
+
+  // 1. Переключаем главный раздел на "Компания"
+  const companyBtn = document.querySelector(".main-tabs button[onclick*='company']");
+  if (companyBtn) showMain("company", companyBtn);
+
+  // 2. Принудительно скрываем ВСЕ вкладки внутри раздела "Компания"
+  document.querySelectorAll("#main-company > .tab").forEach(t => {
+    t.classList.remove("active");
+    t.style.display = "none";
+  });
+
+  // 3. Снимаем активность со всех кнопок в верхней панели (company-tabs)
+  const companyTabs = document.getElementById('company-tabs');
+  if (companyTabs) {
+    companyTabs.querySelectorAll('button').forEach(b => b.classList.remove('active'));
+  }
+
+  // 4. Включаем только вкладку "Сообщения"
+  const chatTab = document.getElementById("company-chat");
+  if (chatTab) {
+    chatTab.classList.add("active");
+    chatTab.style.display = "block";
+  }
+
+  // 5. Активируем кнопку "Сообщения" в верхней панели
+  if (companyTabs) {
+    const chatBtn = Array.from(companyTabs.querySelectorAll('button')).find(b => b.textContent.includes('Сообщения'));
+    if (chatBtn) chatBtn.classList.add('active');
+  }
+
+  // 6. Устанавливаем ID чата и показываем окно переписки
+  _currentChatId = chatId;
+  document.getElementById("chat_title").textContent = chat.title || "Без названия";
+
+  // Скрываем карточку со списком чатов и показываем окно чата
+  const chatListCard = document.querySelector("#company-chat > .card");
+  if (chatListCard) chatListCard.style.display = "none";
+  document.getElementById("chat_window").style.display = "block";
+
+  renderChatParticipants(chatId);
+  renderChatMessages(chatId);
+  setTimeout(() => { const inp = document.getElementById("chat_input"); if (inp) inp.focus(); }, 100);
+}
+
+function closeChatWindow() {
+  _currentChatId = null;
+  document.getElementById("chat_window").style.display = "none";
+
+  // Возвращаем карточку со списком чатов
+  const chatListCard = document.querySelector("#company-chat > .card");
+  if (chatListCard) chatListCard.style.display = "block";
+
+  // Если мы не в архиве чатов, перерисовываем основной список
+  const archivedChatsTab = document.getElementById("service-archive_chats");
+  if (!archivedChatsTab || !archivedChatsTab.classList.contains("active")) {
+    renderChats();
+  }
+}
+
+
+function renderChatMessages(chatId) {
+  const el = document.getElementById("chat_messages"); if (!el) return;
+  const user = getCurrentUser(); const myId = user ? String(user.id) : null;
+  const messages = (data.messages || []).filter(m => String(m.chat_id) === String(chatId)).sort((a, b) => (a.created_at ? new Date(a.created_at).getTime() : 0) - (b.created_at ? new Date(b.created_at).getTime() : 0));
+  if (messages.length === 0) { el.innerHTML = `<p class="hint" style="text-align:center;">Пока нет сообщений. Напишите первым!</p>`; return; }
+
+  el.innerHTML = messages.map(m => {
+    const isOwn = String(m.sender_id) === myId;
+    const timeStr = m.created_at ? new Date(m.created_at).toLocaleString("ru-RU", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" }) : "";
+    let fileHtml = "";
+    if (m.file_url) {
+      const isImage = (m.file_type || "").startsWith("image/") || /\.(jpg|jpeg|png|gif|webp)$/i.test(m.file_name || "");
+      if (isImage) fileHtml = `<div class="chat-message-file"><img src="${escapeHtml(m.file_url)}" onclick="window.open('${escapeHtml(m.file_url)}','_blank')" alt=""></div>`;
+      else fileHtml = `<div class="chat-message-file">📎 <a href="${escapeHtml(m.file_url)}" target="_blank">${escapeHtml(m.file_name || "Файл")}</a></div>`;
+    }
+    const senderEmp = (data.employees || []).find(emp => String(emp.id) === String(m.sender_id));
+    const avatarHtml = senderEmp ? getAvatarHtml(senderEmp, 24) : getAvatarHtml({id: m.sender_id, name: m.sender_name || "—"}, 24);
+    return `<div class="chat-message ${isOwn ? 'own' : ''}">
+        <div class="chat-message-header" style="display:flex; align-items:center; gap:8px;">
+          ${avatarHtml}
+          <span class="chat-message-sender">${escapeHtml(m.sender_name || "—")}</span>
+          <span class="chat-message-time">${timeStr}</span>
+        </div>
+        ${m.text ? `<div class="chat-message-text">${escapeHtml(m.text)}</div>` : ""}${fileHtml}</div>`;
+  }).join("");
+  el.scrollTop = el.scrollHeight;
+}
+
+async function sendMessage() {
+  if (!_currentChatId) return;
+  let user = getCurrentUser();
+  if (!user) {
+    try { const sb = await initCloud(); if (sb) { const { data: remote } = await sb.from("employees").select("*"); if (remote && remote.length > 0) { data.employees = remote; await saveData(data); user = getCurrentUser(); } } } catch (e) { console.error("Ошибка pull employees:", e); }
+  }
+  if (!user) { const raw = localStorage.getItem("jewelry_auth"); if (raw) { try { user = JSON.parse(raw); } catch(e) {} } if (!user) return alert("Войдите заново"); }
+  const input = document.getElementById("chat_input"); const text = (input.value || "").trim();
+  if (!text && !_pendingChatFile) return;
+  const msg = { id: "m_" + Date.now() + "_" + Math.floor(Math.random()*1000), chat_id: _currentChatId, sender_id: String(user.id), sender_name: user.name + (user.role === "admin" ? " (админ)" : ""), text: text || null, file_url: _pendingChatFile ? _pendingChatFile.url : null, file_name: _pendingChatFile ? _pendingChatFile.name : null, file_type: _pendingChatFile ? _pendingChatFile.type : null, created_at: new Date().toISOString(), updatedAt: new Date().toISOString() };
+  data.messages = data.messages || []; data.messages.push(msg);
+
+  // Проверяем упоминания @username
+  const mentionRegex = /@([^\s]+)/g;
+  let match;
+  const mentionedNames = new Set();
+
+  while ((match = mentionRegex.exec(msg.text)) !== null) {
+    mentionedNames.add(match[1]);
+  }
+
+  // Ищем сотрудников по упомянутым именам
+  const currentUser = getCurrentUser();
+  mentionedNames.forEach(name => {
+    const emp = (data.employees || []).find(e =>
+      e.name.toLowerCase().includes(name.toLowerCase())
+    );
+    if (emp && currentUser && String(emp.id) !== String(currentUser.id)) {
+      const chat = (data.chats || []).find(c => String(c.id) === String(msg.chat_id));
+      addNotification(
+        emp.id,
+        'chat_mention',
+        'Вас упомянули в чате',
+        `Вас упомянули в чате "${chat ? chat.title : 'Без названия'}": "${msg.text.substring(0, 100)}..."`,
+        `chat:${msg.chat_id}`
+      );
+    }
+  });
+
+  input.value = "";
+  input.style.height = "auto";
+  _pendingChatFile = null; document.getElementById("chat_file_status").textContent = "";
+  save(); renderChatMessages(_currentChatId);
+  try { const sb = await initCloud(); if (sb) { await sb.from('messages').upsert(msg); } } catch (e) { console.error("Ошибка мгновенной отправки:", e); }
+}
+
+async function uploadChatFile(input) {
+  const file = input.files[0]; if (!file) return;
+  const statusEl = document.getElementById("chat_file_status");
+  statusEl.textContent = "Загрузка файла: " + file.name + "..."; statusEl.style.color = "#b7791f";
+  try {
+    const sb = await initCloud(); if (!sb) throw new Error("Нет клиента Supabase");
+    const ext = file.name.split('.').pop() || 'bin';
+    const fileName = "c_" + Date.now() + "_" + Math.floor(Math.random()*1000) + "." + ext;
+    const { error: uploadError } = await sb.storage.from('chat-files').upload(fileName, file, { cacheControl: '3600', upsert: false });
+    if (uploadError) throw uploadError;
+    const { data: urlData } = sb.storage.from('chat-files').getPublicUrl(fileName);
+    _pendingChatFile = { url: urlData.publicUrl, name: file.name, type: file.type || "application/octet-stream" };
+    statusEl.textContent = "✅ Файл готов к отправке: " + file.name; statusEl.style.color = "#2f855a";
+  } catch (e) { console.error("Ошибка загрузки:", e); statusEl.textContent = "❌ Ошибка: " + e.message; statusEl.style.color = "#c53030"; }
+}
+
+function renderChatParticipants(chatId) {
+  const listEl = document.getElementById("chat_participants_list"); const selectEl = document.getElementById("chat_add_participant");
+  if (!listEl || !selectEl) return;
+  const user = getCurrentUser(); const isAdmin = user && user.role === "admin";
+  const chat = (data.chats || []).find(c => String(c.id) === String(chatId));
+  const isSystemChat = chat && (chat.type === "announcements" || chat.type === "general");
+  const participants = (data.chat_participants || []).filter(p => String(p.chat_id) === String(chatId)).map(p => { const emp = (data.employees || []).find(e => String(e.id) === String(p.employee_id)); return { ...p, name: emp ? emp.name : "Неизвестный" }; });
+  if (participants.length === 0) listEl.innerHTML = `<span style="font-size:13px;color:#888;">пока никого</span>`;
+  else listEl.innerHTML = participants.map(p => {
+    const emp = (data.employees || []).find(e => String(e.id) === String(p.employee_id));
+    const avatarHtml = emp ? getAvatarHtml(emp, 24) : getAvatarHtml({id: p.employee_id, name: p.name}, 24);
+    return `<span class="chat-participant-chip" style="display:inline-flex;align-items:center;gap:4px;">
+      ${avatarHtml}
+      ${escapeHtml(p.name)}
+      ${isAdmin ? `<button onclick="removeChatParticipant('${p.chat_id}', '${p.employee_id}')">×</button>` : ''}
+    </span>`;
+  }).join("");
+
+  if (isAdmin && !isSystemChat) {
+    const participantIds = new Set(participants.map(p => String(p.employee_id)));
+    const available = (data.employees || []).filter(e => !participantIds.has(String(e.id)));
+    selectEl.style.display = "inline-block";
+    selectEl.innerHTML = `<option value="">— Добавить —</option>` + available.map(e => `<option value="${e.id}">${escapeHtml(e.name)}</option>`).join("");
+    document.querySelector("#chat_participants_bar button").style.display = "inline-block";
+  } else { selectEl.style.display = "none"; document.querySelector("#chat_participants_bar button").style.display = "none"; }
+}
+
+async function addChatParticipant() {
+  const chatId = _currentChatId; if (!chatId) return;
+  const selectEl = document.getElementById("chat_add_participant"); const empId = selectEl.value;
+  if (!empId) return alert("Выберите сотрудника");
+
+  data.chat_participants = data.chat_participants || [];
+  const exists = data.chat_participants.find(p => String(p.chat_id) === String(chatId) && String(p.employee_id) === String(empId));
+  if (exists) return alert("Уже добавлен");
+
+  const newParticipant = { chat_id: chatId, employee_id: empId };
+  data.chat_participants.push(newParticipant);
+
+  // Уведомление новому участнику
+  const currentUser = getCurrentUser();
+  if (String(newParticipant.employee_id) !== String(currentUser.id)) {
+    const chat = (data.chats || []).find(c => String(c.id) === String(chatId));
+    const emp = (data.employees || []).find(e => String(e.id) === String(newParticipant.employee_id));
+    if (chat && emp) {
+      addNotification(
+        emp.id,
+        'chat_added',
+        'Вас добавили в чат',
+        `Вас добавили в чат "${chat.title}"`,
+        `chat:${chatId}`
+      );
+    }
+  }
+
+  // Сохраняем локально
+  save();
+  renderChatParticipants(chatId);
+
+  // МГНОВЕННО отправляем в облако, чтобы у других участников он появился сразу
+  try {
+    const sb = await initCloud();
+    if (sb) {
+      await sb.from('chat_participants').upsert(newParticipant);
+      showToast("✅ Участник добавлен и отправлен в облако", "success");
+    }
+  } catch (e) {
+    console.error("Ошибка добавления участника:", e);
+  }
+}
+
+function removeChatParticipant(chatId, empId) {
+  if (!confirm("Убрать участника из чата?")) return;
+  data.chat_participants = (data.chat_participants || []).filter(p => !(String(p.chat_id) === String(chatId) && String(p.employee_id) === String(empId)));
+  save(); renderChatParticipants(chatId);
+}
+
+/* ============================================================
+   СИСТЕМА ДОСОК (ТИПО YOUGILE)
+   ============================================================ */

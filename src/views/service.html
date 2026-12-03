@@ -1,0 +1,226 @@
+  <!-- ==========================================
+       РАЗДЕЛ: СЕРВИС
+       ========================================== -->
+  <div id="main-service" class="main-section">
+    <!-- Вкладки перенесены в верхнюю панель -->
+
+    <div id="sku" class="tab active">
+      <div class="card master-hidden">
+        <h3>Добавить материал на склад</h3>
+        <p class="hint">Здесь всё, что расходуется: воск, формомасса, вода, металлы и т.д.</p>
+        <div class="row">
+          <input id="m_name" placeholder="Название" style="flex:1;">
+          <input id="m_brand" placeholder="Бренд (опц.)" style="flex:1;">
+          <input id="m_unit" placeholder="Ед. (г/мл/шт)" value="г" style="width:100px;">
+          <input id="m_price" type="number" step="0.01" placeholder="Цена за ед." style="flex:1;">
+          <input id="m_stock" type="number" step="0.01" placeholder="Остаток" value="0" style="flex:1;">
+          <input id="m_density" type="number" step="0.01" placeholder="Плотность (г/см³)" style="flex:1;">
+          <select id="m_type" style="flex:1;">
+            <option value="">— Тип —</option>
+            <option value="metal">Металл</option>
+            <option value="wax">Воск</option>
+            <option value="formomass">Формомасса</option>
+            <option value="water">Вода</option>
+            <option value="consumable">Расходник</option>
+            <option value="packaging">Упаковка</option>
+            <option value="energy">Электроэнергия</option>
+          </select>
+          <button class="action" onclick="addMaterial()" style="width:auto;">Добавить</button>
+        </div>
+      </div>
+      <div class="card">
+        <div style="overflow-x:auto;">
+          <table>
+            <thead><tr><th>Название</th><th>Тип</th><th>Плотность</th><th>Бренд</th><th>Ед.</th><th>Цена</th><th>Остаток</th><th>Пополнить</th><th></th></tr></thead>
+            <tbody id="m_table"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div id="refs" class="tab">
+      <div class="card master-hidden">
+        <h3>Циклы прокалки</h3>
+        <p class="hint">Время × мощность печи = кВт·ч на цикл.</p>
+        <div class="row">
+          <input id="c_name" placeholder="Название" style="flex:1;">
+          <input id="c_hours" type="number" step="0.1" placeholder="Время, ч" style="flex:1;">
+          <input id="c_kw" type="number" step="0.1" placeholder="Мощность, кВт" style="flex:1;">
+          <select id="c_energy_mat" style="flex:1;"></select>
+          <button class="action" onclick="addCycle()" style="width:auto;">Добавить</button>
+        </div>
+      </div>
+      <div class="card">
+        <div style="overflow-x:auto;">
+          <table>
+            <thead><tr><th>Название</th><th>Время, ч</th><th>Мощность, кВт</th><th>кВт·ч</th><th>Материал</th><th></th></tr></thead>
+            <tbody id="c_table"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="card master-hidden">
+        <h3>Размеры опок</h3>
+        <div class="row">
+          <input id="o_name" placeholder="Название" style="flex:1;">
+          <input id="o_mass" type="number" step="0.1" placeholder="Формомасса, г" style="flex:1;">
+          <select id="o_mass_mat_sel" style="flex:1;"></select>
+          <input id="o_water" type="number" step="0.1" placeholder="Вода, мл" style="flex:1;">
+          <select id="o_water_mat_sel" style="flex:1;"></select>
+          <input id="o_gating" type="number" step="0.1" placeholder="Вес литника, г" style="flex:1;">
+          <button class="action" onclick="addOpoka()" style="width:auto;">Добавить</button>
+        </div>
+      </div>
+      <div class="card">
+        <div style="overflow-x:auto;">
+          <table>
+            <thead><tr><th>Название</th><th>Формомасса</th><th>Литник, г</th><th>Материал</th><th>Вода</th><th>Материал</th><th></th></tr></thead>
+            <tbody id="o_table"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div id="stock" class="tab">
+      <div class="card">
+        <h3>Склад готовой продукции</h3>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead><tr><th>Изделие</th><th>Партия</th><th>Осталось, шт</th><th>Себест. 1 шт</th><th>Общая себест.</th><th></th></tr></thead>
+            <tbody id="stock_table"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="card" id="writeoff_card" style="display:none">
+        <h3>Списать изделия</h3>
+        <div class="row"><select id="w_product" disabled style="flex:1;"></select></div>
+        <div class="row">
+          <input id="w_qty" type="number" placeholder="Кол-во, шт" style="flex:1;">
+          <input id="w_price" type="number" step="0.01" placeholder="Цена за 1 шт" style="flex:1;">
+          <select id="w_channel" style="flex:1;">
+            <option>ВБ</option><option>Озон</option><option>Авито</option>
+            <option>Опт</option><option>Точка продаж</option><option>Церковь</option>
+            <option>Брак</option><option>Подарок</option><option>Другое</option>
+          </select>
+          <input id="w_note" placeholder="Комментарий" style="flex:2;">
+          <button class="action warn" onclick="writeOff()" style="width:auto;">Списать</button>
+          <button class="action" onclick="closeWriteOff()" style="width:auto;">Отмена</button>
+        </div>
+        <div id="w_result"></div>
+      </div>
+    </div>
+
+    <div id="archive" class="tab">
+      <div class="card">
+        <h3>Архив списаний</h3>
+        <div class="row">
+          <select id="f_channel" onchange="renderArchive()" style="flex:1;">
+            <option value="">Все каналы</option>
+            <option>ВБ</option><option>Озон</option><option>Авито</option>
+            <option>Опт</option><option>Точка продаж</option><option>Церковь</option>
+            <option>Брак</option><option>Подарок</option><option>Другое</option>
+          </select>
+          <input type="date" id="f_from" onchange="renderArchive()" style="flex:1;">
+          <input type="date" id="f_to" onchange="renderArchive()" style="flex:1;">
+          <button class="action" onclick="resetFilters()" style="width:auto;">Сбросить</button>
+        </div>
+        <div class="summary" id="archive_summary" style="display:flex; gap:16px; flex-wrap:wrap; margin-top:16px; margin-bottom:16px;"></div>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead><tr><th>Дата</th><th>Изделие</th><th>Кол-во</th><th>Цена</th><th>Сумма</th><th>Себест.</th><th>Прибыль</th><th>Канал</th><th>Комментарий</th><th></th></tr></thead>
+            <tbody id="archive_table"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Сводка по каналам</h3>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead><tr><th>Канал</th><th>Кол-во операций, шт</th><th>Сумма операций</th><th>Себестоимость</th><th>Результат до прочих расходов</th><th>Маржа по сумме операций, %</th></tr></thead>
+            <tbody id="channel_summary"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div id="service-archive_chats" class="tab">
+      <div class="card">
+        <h3>Архив закрытых чатов</h3>
+        <div id="archived_chats_list"></div>
+      </div>
+    </div>
+
+    <div id="service-backup" class="tab">
+      <div class="card">
+        <h3>Резервная копия</h3>
+        <p class="hint">Локальная копия хранится в браузере, рабочие данные синхронизируются с облаком. Перед восстановлением скачайте копию.</p>
+        <button class="action" onclick="exportData()" style="width:auto;">Скачать копию</button>
+        <div style="margin-top:16px">
+          <input type="file" id="import_file" accept=".json">
+          <button class="action" onclick="importData()" style="width:auto;">Загрузить из копии</button>
+        </div>
+        <div style="margin-top:16px">
+          <button class="action danger" onclick="clearAll()" style="width:auto;">Очистить локальную копию</button>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Синхронизация с облаком</h3>
+        <div class="row">
+          <button class="action" onclick="uiPushToCloud()" style="width:auto;">⬆️ Отправить в облако</button>
+          <button class="action" onclick="uiPullFromCloud()" style="width:auto;">⬇️ Скачать из облака</button>
+          <button class="action ok" onclick="uiFullSync()" style="width:auto;">🔄 Полная синхронизация</button>
+        </div>
+        <div id="sync_status" style="margin-top:12px; font-size:14px; color:rgba(255,255,255,0.6);"></div>
+      </div>
+    </div>
+
+    <div id="service-shift_settings" class="tab">
+      <div class="card master-hidden">
+        <h3>Настройки рабочего времени</h3>
+        <div class="row">
+          <div><label style="font-size:12px;color:#888;">Начало работы</label><input type="time" id="set_work_start" class="form-control"></div>
+          <div><label style="font-size:12px;color:#888;">Начало обеда</label><input type="time" id="set_lunch_start" class="form-control"></div>
+          <div><label style="font-size:12px;color:#888;">Конец обеда</label><input type="time" id="set_lunch_end" class="form-control"></div>
+          <div><label style="font-size:12px;color:#888;">Конец работы</label><input type="time" id="set_work_end" class="form-control"></div>
+          <button class="action" onclick="saveShiftSettings()" style="margin-top: 20px;">Сохранить</button>
+        </div>
+      </div>
+
+      <div class="card master-hidden">
+        <h3>Чек-лист при закрытии смены</h3>
+        <div class="row">
+          <input id="new_checklist_item" placeholder="Новый пункт (например: Помыть стол)" style="flex:1;">
+          <button class="action" onclick="addChecklistItem()">+ Добавить</button>
+        </div>
+        <div id="checklist_admin_list" style="margin-top:16px;"></div>
+      </div>
+
+      <!-- ТАБЛИЦА УПРАВЛЕНИЯ СМЕНАМИ СОТРУДНИКОВ -->
+      <div class="card master-hidden">
+        <h3>Управление сменами сотрудников</h3>
+        <p class="hint">Настройте индивидуальный график, обед и чек-лист для каждого сотрудника. Если контроль выключен, сотрудник не будет видеть модалки смен.</p>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Сотрудник</th>
+                <th>График работы</th>
+                <th>Обед</th>
+                <th>Контроль смены</th>
+                <th>Действия</th>
+              </tr>
+            </thead>
+            <tbody id="shifts_employees_table"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>История смен</h3>
+        <div class="row">
+          <input type="date" id="shift_filter_date" onchange="renderShiftsHistory()">
+          <select id="shift_filter_emp" onchange="renderShiftsHistory()"><option value="">Все сотрудники</option></select>
+        </div>
+        <div id="shifts_history_list"></div>
+      </div>
+    </div>
+  </div>

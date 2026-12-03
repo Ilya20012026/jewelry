@@ -1,0 +1,71 @@
+  <!-- ==========================================
+       РАЗДЕЛ: КОНТРАГЕНТЫ
+       ========================================== -->
+  <div id="main-contractors" class="main-section">
+    <!-- Вкладки перенесены в верхнюю панель -->
+    <div id="contractors-categories-view">
+      <div class="card">
+        <h3>Категории контрагентов</h3>
+        <p class="hint">Создайте категории для группировки контрагентов (например: Поставщики, Клиенты, Партнеры)</p>
+        <div class="row master-hidden">
+          <input id="category_name" placeholder="Название категории" style="flex:1;">
+          <button class="action" onclick="addCategory()" style="width:auto;">+ Добавить категорию</button>
+        </div>
+        <div id="categories_list" style="margin-top:16px;"></div>
+      </div>
+    </div>
+
+    <div id="contractors-list-view" style="display:none">
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:20px; flex-wrap:wrap; gap:10px;">
+          <h3 id="current_category_title" style="margin:0; border:none; padding:0;">Контрагенты в категории</h3>
+          <button class="action" onclick="backToCategories()" style="width:auto;">← Назад к категориям</button>
+        </div>
+
+        <div class="master-hidden">
+          <p class="hint">Заполните информацию о контрагенте</p>
+          <div class="row">
+            <input id="contractor_name" placeholder="Название" style="flex:1;">
+            <input type="hidden" id="contractor_category">
+            <input type="hidden" id="current_category_id" value="">
+          </div>
+          <div class="row">
+            <input id="contractor_address" placeholder="Адрес" style="flex:1;">
+            <input id="contractor_phone" placeholder="Телефон" style="flex:1;">
+          </div>
+          <div class="row">
+            <select id="contractor_status" style="flex:1;">
+              <option value="active">Активный</option>
+              <option value="inactive">Неактивный</option>
+              <option value="blocked">Заблокирован</option>
+            </select>
+            <input id="contractor_email" placeholder="Email" style="flex:1;">
+          </div>
+          <div class="row">
+            <input id="contractor_contact_person" placeholder="Контактное лицо" style="flex:1;">
+            <input id="contractor_inn" placeholder="ИНН" style="flex:1;">
+          </div>
+          <div class="row">
+            <textarea id="contractor_notes" placeholder="Дополнительная информация" style="width:100%; resize:vertical;" rows="3"></textarea>
+          </div>
+          <div class="row" style="margin-top:16px">
+            <button class="action ok" onclick="addContractor()" style="width:auto;">+ Добавить контрагента</button>
+          </div>
+        </div>
+
+        <div style="margin-top:24px;">
+          <h4 style="color:#fff; margin-bottom:12px; font-family:var(--font-head); letter-spacing:1px; font-size:12px; text-transform:uppercase;">Список контрагентов</h4>
+          <div style="overflow-x:auto;">
+            <table style="width:100%">
+              <thead>
+                <tr>
+                  <th>Название</th><th>Контактное лицо</th><th>Телефон</th><th>Email</th><th>Статус</th><th>Действия</th>
+                </tr>
+              </thead>
+              <tbody id="contractors_table"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>

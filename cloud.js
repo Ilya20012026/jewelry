@@ -64,13 +64,14 @@ function cleanRow(row) {
 // НОВАЯ ФУНКЦИЯ: Умная отправка (если колонки нет в базе - вырезаем и пробуем снова)
 async function safeUpsert(sb, table, rows) {
   let attempts = 0;
+  const maxAttempts = Math.min(100, Math.max(5, ...rows.map(row => Object.keys(row).length)));
   let currentRows = [...rows];
-  
-  while (attempts < 5) {
+
+  while (attempts < maxAttempts) {
     const { error } = await sb.from(table).upsert(currentRows, { onConflict: 'id' });
-    
+
     if (!error) return { ok: true };
-    
+
     // Если ошибка "Could not find the 'xxx' column"
     const match = error.message.match(/Could not find the '([^']+)' column/i);
     if (match) {
@@ -84,7 +85,7 @@ async function safeUpsert(sb, table, rows) {
       attempts++;
       continue; // Пробуем отправить снова без этой колонки
     }
-    
+
     // Если какая-то другая ошибка - возвращаем её
     return { ok: false, error: error.message };
   }
@@ -159,6 +160,7 @@ async function pushAll(localData) {
   if (!sb) return { ok: false, error: 'Нет клиента' };
 
   const summary = {};
+  const failures = [];
   for (const table of TABLES) {
     // Пропускаем таблицы Wildberries (начинающиеся с "wb_")
     if (table.startsWith('wb_')) {
@@ -166,20 +168,28 @@ async function pushAll(localData) {
       summary[table] = 'пропущено (Wildberries)';
       continue;
     }
-    
+
     const rows = (localData[table] || []).map(cleanRow);
     if (rows.length === 0) { summary[table] = 0; continue; }
 
-        const result = await safeUpsert(sb, table, rows);
-    if (!result.ok) {
-      console.error(`❌ push ${table}:`, result.error);
-      summary[table] = `ОШИБКА: ${result.error}`;
-      continue;
+    let tableFailed = null;
+    for (let offset = 0; offset < rows.length; offset += 500) {
+      const result = await safeUpsert(sb, table, rows.slice(offset, offset + 500));
+      if (!result.ok) {
+        tableFailed = result.error;
+        break;
+      }
     }
-    summary[table] = rows.length;
+    if (tableFailed) {
+      console.error(`❌ push ${table}:`, tableFailed);
+      summary[table] = `ОШИБКА: ${tableFailed}`;
+      failures.push(`${table}: ${tableFailed}`);
+    } else summary[table] = rows.length;
   }
   console.log('⬆️ Выгружено в облако:', summary);
-  return { ok: true, summary };
+  return failures.length
+    ? { ok: false, summary, error: failures.join('; ') }
+    : { ok: true, summary };
 }
 
 async function pullAll() {
@@ -187,18 +197,42 @@ async function pullAll() {
   if (!sb) return { ok: false, error: 'Нет клиента' };
 
   const remote = {};
+  const failures = [];
   for (const table of TABLES) {
-    const { data, error } = await sb.from(table).select('*').then(res => res, err => ({ data: [], error: err }));
-        if (error) {
-      console.warn(`⚠️ Таблица ${table}: ${error.message}`);
+    // WB-аналитика читается напрямую из Supabase и имеет собственные ключи
+    // (например nm_id + date), поэтому не участвует в синхронизации appdata.
+    if (table.startsWith('wb_')) {
       remote[table] = [];
       continue;
     }
-    remote[table] = (data || []).map(stripRow);
+    const rows = [];
+    let tableError = null;
+    for (let offset = 0; ; offset += 1000) {
+      const { data, error } = await sb.from(table).select('*')
+        .order('id', { ascending: true })
+        .range(offset, offset + 999)
+        .then(res => res, err => ({ data: [], error: err }));
+      if (error) {
+        tableError = error.message;
+        break;
+      }
+      const page = data || [];
+      rows.push(...page);
+      if (page.length < 1000) break;
+    }
+    if (tableError) {
+      console.warn(`⚠️ Таблица ${table}: ${tableError}`);
+      remote[table] = [];
+      failures.push(`${table}: ${tableError}`);
+    } else {
+      remote[table] = rows.map(stripRow);
+    }
   }
   console.log('⬇️ Скачано из облака:',
     Object.fromEntries(TABLES.map(t => [t, remote[t].length])));
-  return { ok: true, data: remote };
+  return failures.length
+    ? { ok: false, data: remote, error: failures.join('; ') }
+    : { ok: true, data: remote };
 }
 
 /* ---------- Merge локальных и облачных данных ---------- */

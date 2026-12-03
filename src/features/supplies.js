@@ -1,0 +1,663 @@
+let _pendingSupplyPdf = null;
+let _pendingSupplyPhotos = [];
+
+// Обновляем функцию инициализации приложения для загрузки категорий
+
+
+async function uploadSupplyPDF(input) {
+  const file = input.files[0]; if (!file) return;
+  const statusEl = document.getElementById("sup_pdf_status");
+  statusEl.textContent = "Загрузка PDF..."; statusEl.style.color = "#b7791f";
+
+  try {
+    const sb = await initCloud(); if (!sb) throw new Error("Нет клиента");
+    const ext = file.name.split('.').pop() || 'pdf';
+    const fileName = `supply_${Date.now()}.${ext}`;
+    const { error } = await sb.storage.from('chat-files').upload(fileName, file);
+    if (error) throw error;
+    const { data: urlData } = sb.storage.from('chat-files').getPublicUrl(fileName);
+
+    _pendingSupplyPdf = { url: urlData.publicUrl, name: file.name };
+    statusEl.textContent = "✅ PDF готов к созданию поставки: " + file.name;
+    statusEl.style.color = "#2f855a";
+  } catch (e) { console.error(e); statusEl.textContent = "❌ Ошибка загрузки PDF"; statusEl.style.color = "#c53030"; }
+}
+
+async function uploadSupplyPhotos(input) {
+  const files = Array.from(input.files);
+  if (!files.length) return;
+  const sb = await initCloud(); if (!sb) return;
+  const urls = [];
+  for (const file of files) {
+    const ext = file.name.split('.').pop();
+    const fileName = `supply_${Date.now()}_${Math.random().toString(36).substr(2,5)}.${ext}`;
+    const { error } = await sb.storage.from('product-photos').upload(fileName, file);
+    if (!error) {
+      const { data } = sb.storage.from('product-photos').getPublicUrl(fileName);
+      urls.push(data.publicUrl);
+    }
+  }
+  _pendingSupplyPhotos = (_pendingSupplyPhotos || []).concat(urls);
+  showToast(`✅ Загружено фото: ${urls.length}`, "success");
+}
+
+async function addSupply() {
+  const title = document.getElementById("sup_title").value.trim();
+  const date = document.getElementById("sup_date").value || localDateKey();
+  const counterpartyId = document.getElementById("sup_counterparty").value;
+  const responsible = document.getElementById("sup_responsible") ? document.getElementById("sup_responsible").value : "";
+
+  if (!title) return alert("Введите название");
+  if (!counterpartyId) return alert("Выберите контрагента");
+
+  // Находим название контрагента по ID
+  const counterparty = data.contractors.find(c => String(c.id) === String(counterpartyId));
+  if (!counterparty) return alert("Выбранный контрагент не найден");
+
+  const rows = document.querySelectorAll(".supply-item-row");
+  const items = [];
+  let invalidQuantity = false;
+  rows.forEach(row => {
+    const stockId = row.querySelector(".supply-stock-select").value;
+    const qty = Number(row.querySelector(".supply-qty").value);
+    if (!stockId) return;
+    if (!Number.isSafeInteger(qty) || qty <= 0) { invalidQuantity = true; return; }
+    const stockItem = data.stock.find(s => String(s.id) === String(stockId));
+    if (!stockItem) return;
+    const product = data.products.find(p => p.name === stockItem.productName);
+    const article = product ? product.article : stockItem.productName;
+    items.push({ stockId, qty, productName: article });
+  });
+
+  if (invalidQuantity) return alert("Количество изделий в поставке должно быть целым положительным числом");
+  if (items.length === 0) return alert("Добавьте хотя бы одно изделие из списка");
+
+  data.supplies = data.supplies || [];
+  const newSupply = {
+    id: uid(),
+    title,
+    date,
+    counterparty_id: counterpartyId,
+    counterparty_name: counterparty.name,
+    responsible: responsible,
+    status: 'new',
+    items: items,
+    pdfUrl: _pendingSupplyPdf ? _pendingSupplyPdf.url : null,
+    pdfName: _pendingSupplyPdf ? _pendingSupplyPdf.name : null,
+    photos: [],
+    photoBox: null,
+    photoSent: null,
+    note: '',
+    updatedAt: new Date().toISOString()
+  };
+  data.supplies.push(newSupply);
+
+  // Уведомление ответственному
+  if (newSupply.responsible && newSupply.responsible.trim() !== "") {
+    const responsibleEmp = (data.employees || []).find(e => e.name === newSupply.responsible);
+    const currentUser = getCurrentUser();
+    if (responsibleEmp && currentUser && String(responsibleEmp.id) !== String(currentUser.id)) {
+      addNotification(
+        responsibleEmp.id,
+        'supply_assigned',
+        'Новая поставка',
+        `Вас назначили ответственным в поставке "${newSupply.title}"`,
+        `supply:${newSupply.id}`
+      );
+    }
+  }
+
+  const calTask = {
+    id: uid(),
+    type: "supply_task",
+    title: "Поставка: " + title,
+    date_start: date,
+    date_end: date,
+    responsible: responsible,
+    note: "Контрагент: " + counterparty.name + " | Товаров: " + items.length,
+    done: false,
+    supplyId: newSupply.id,
+    updatedAt: new Date().toISOString()
+  };
+  data.tasks = data.tasks || [];
+  data.tasks.push(calTask);
+
+  document.getElementById("sup_title").value = "";
+  document.getElementById("sup_counterparty").value = "";
+  document.getElementById("sup_pdf").value = "";
+  document.getElementById("sup_pdf_status").textContent = "";
+  _pendingSupplyPdf = null;
+  _pendingSupplyPhotos = [];
+  document.getElementById("supply_items_rows").innerHTML = `<div class="row supply-item-row"><select class="supply-stock-select" style="min-width:250px"></select><input class="supply-qty" type="number" value="1" min="1" style="width:100px"></div>`;
+  renderSupplyStockSelect();
+
+  save();
+  renderSupplies();
+  setTimeout(() => renderCalendar(), 150);
+  showToast("✅ Поставка создана", "success");
+}
+
+async function loadCategoriesToSupplySelect() {
+  const select = document.getElementById("sup_category");
+  if (!select) return;
+
+  try {
+    const sb = await initCloud();
+    if (!sb) throw new Error("Нет подключения к Supabase");
+
+    const { data: categories, error } = await sb
+      .from('contractor_categories')
+      .select('id, name')
+      .order('name');
+
+    if (error) throw error;
+
+    // Сохраняем категории в локальные данные
+    if (categories) {
+      data.contractor_categories = categories;
+    }
+
+    const currentValue = select.value;
+    select.innerHTML = '<option value="">— Категория —</option>' +
+      (categories || []).map(c =>
+        `<option value="${c.id}">${escapeHtml(c.name)}</option>`
+      ).join('');
+
+    if (currentValue) select.value = currentValue;
+
+  } catch (error) {
+    console.error("Ошибка загрузки категорий:", error);
+    select.innerHTML = '<option value="">Ошибка загрузки</option>';
+  }
+}
+
+async function loadContractorsToSupplySelect(categoryId) {
+  const select = document.getElementById("sup_counterparty");
+  if (!select) return;
+
+  // Если категория не выбрана, очищаем селект
+  if (!categoryId) {
+    select.innerHTML = '<option value="">— Контрагент —</option>';
+    return;
+  }
+
+  try {
+    const sb = await initCloud();
+    if (!sb) throw new Error("Нет подключения к Supabase");
+
+    const { data: contractors, error } = await sb
+      .from('contractors')
+      .select('id, name')
+      .eq('category_id', categoryId)
+      .order('name');
+
+    if (error) throw error;
+
+    const currentValue = select.value;
+    select.innerHTML = '<option value="">— Контрагент —</option>' +
+      (contractors || []).map(c =>
+        `<option value="${c.id}">${escapeHtml(c.name)}</option>`
+      ).join('');
+
+    if (currentValue) select.value = currentValue;
+
+  } catch (error) {
+    console.error("Ошибка загрузки контрагентов:", error);
+    select.innerHTML = '<option value="">Ошибка загрузки</option>';
+  }
+}
+
+async function updateSupplyContractorSelect() {
+    const categorySelect = document.getElementById("sup_category");
+    const contractorSelect = document.getElementById("sup_counterparty");
+
+    if (!contractorSelect) return;
+
+    // Если выбрана категория, загружаем контрагентов этой категории
+    if (categorySelect && categorySelect.value) {
+        await loadContractorsToSupplySelect(categorySelect.value);
+    } else {
+        // Иначе очищаем селект контрагентов
+        contractorSelect.innerHTML = '<option value="">— Контрагент —</option>';
+    }
+}
+
+function renderSupplyStockSelect() {
+  const selects = document.querySelectorAll(".supply-stock-select");
+
+  // Сначала группируем склад по названию
+  const grouped = {};
+  (data.stock || []).forEach(s => {
+    if (s.remaining <= 0) return;
+    if (!grouped[s.productName]) {
+      grouped[s.productName] = { id: s.id, productName: s.productName, remaining: 0 };
+    }
+    grouped[s.productName].remaining += s.remaining;
+  });
+
+  const options = Object.values(grouped).map(s =>
+    `<option value="${s.id}">${escapeHtml(s.productName)} (осталось ${s.remaining} шт)</option>`
+  ).join("");
+
+  selects.forEach(sel => {
+    const cur = sel.value;
+    sel.innerHTML = options || `<option value="">Нет товаров на складе</option>`;
+    if (cur) sel.value = cur;
+  });
+}
+
+function addSupplyItemRow() {
+  const container = document.getElementById("supply_items_rows");
+  const row = document.createElement("div");
+  row.className = "row supply-item-row";
+  row.innerHTML = `<select class="supply-stock-select" style="min-width:250px"></select><input class="supply-qty" type="number" value="1" min="1" placeholder="Кол-во" style="width:100px">`;
+  container.appendChild(row);
+  renderSupplyStockSelect();
+}
+
+function removeLastSupplyItemRow() {
+  const container = document.getElementById("supply_items_rows");
+  const rows = container.querySelectorAll(".supply-item-row");
+  if (rows.length <= 1) return;
+  rows[rows.length - 1].remove();
+}
+
+function deleteSupply(id) {
+  const s = (data.supplies || []).find(x => String(x.id) === String(id));
+  if (!s) return;
+  const prompt = s.status === 'done'
+    ? "Удалить запись о завершённой поставке? Склад и архив движения останутся без изменений."
+    : "Удалить незавершённую поставку? Складские остатки не изменятся.";
+  if (!confirm(prompt)) return;
+
+  markDeleted(data, "supplies", id);
+  save();
+  renderSupplies();
+  renderStock();
+  setTimeout(() => renderCalendar(), 150);
+  showToast("Поставка удалена", "success");
+}
+
+function renderSupplies() {
+  const listEl = document.getElementById("supplies_active_list");
+  if (!listEl) return;
+  renderSupplyStockSelect();
+
+  const supplies = data.supplies || [];
+  const active = [...supplies.filter(s => s.status !== 'done')].sort(sortByArticle);
+  const archive = [...supplies.filter(s => s.status === 'done')].sort(sortByArticle);
+
+  if (active.length === 0) {
+    listEl.innerHTML = `<p class="hint">Нет активных поставок</p>`;
+  } else {
+    listEl.innerHTML = active.map(s => {
+      // Находим контрагента по ID
+      let counterpartyName = "Контрагент не выбран";
+      if (s.counterparty_id) {
+        const counterparty = data.contractors.find(c => String(c.id) === String(s.counterparty_id));
+        counterpartyName = counterparty ? counterparty.name : "Контрагент не найден";
+      }
+
+      return `
+      <div class="card" data-supply-id="${escapeHtml(String(s.id))}" style="margin-bottom:12px; border-left:4px solid var(--accent); background: #ffffff; color: #09090b;">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px;">
+          <div>
+            <h4 style="margin:0 0 4px 0; color: #09090b;">${escapeHtml(s.title)}</h4>
+            <div style="font-size:12px; color:#666; margin-bottom:8px; color: #09090b;">${s.date} • ${escapeHtml(counterpartyName)} ${s.responsible ? '• Отв: ' + escapeHtml(s.responsible) : ''}</div>
+            <div style="font-size:13px; margin-bottom:8px; color: #09090b;">
+              <b>Состав:</b> ${(s.items || []).map(i => `${escapeHtml(i.productName)} × ${i.qty}`).join(', ')}
+            </div>
+            ${s.pdfUrl ? `<a href="${s.pdfUrl}" target="_blank" style="font-size:12px; color:#2b6cb0;">📎 Скачать PDF</a>` : ''}
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button class="action" style="background: var(--accent); color: #fff; border: none;" onclick="openSupplyChat('${s.id}', '${escapeHtml(s.title)}')">💬 Чат</button>
+            ${s.status === 'new' ? `<button class="action warn" style="background: #b7791f; color: #fff; border: none;" onclick="markSupplyBox('${s.id}')">📦 Собрано</button>` : ''}
+            ${s.status === 'box' ? `<button class="action warn" style="background: #b7791f; color: #fff; border: none;" onclick="markSupplySent('${s.id}')">🚚 Отправлено</button>` : ''}
+            ${s.status === 'sent' ? `<button class="action ok" style="background: #2f855a; color: #fff; border: none;" onclick="finishSupply('${s.id}')">✔ Завершить</button>` : ''}
+            <button class="action danger master-hidden" style="background: #c53030; color: #fff; border: none;" onclick="deleteSupply('${s.id}')">× Удалить</button>
+          </div>
+        </div>
+        <div style="margin-top:10px; display:flex; gap:12px; align-items:center;">
+          ${(s.photos || []).map(url => `<img src="${url}" style="height:60px; border-radius:4px; margin-right:4px; cursor:pointer;" onclick="window.open('${url}','_blank')">`).join('')}
+        </div>
+      </div>`;
+    }).join("");
+  }
+
+  if (archive.length === 0) {
+    document.getElementById("supplies_archive_list").innerHTML = `<p class="hint">Архив пуст</p>`;
+  } else {
+    document.getElementById("supplies_archive_list").innerHTML = archive.map(s => {
+      // Находим контрагента по ID
+      let counterpartyName = "Контрагент не выбран";
+      if (s.counterparty_id) {
+        const counterparty = data.contractors.find(c => String(c.id) === String(s.counterparty_id));
+        counterpartyName = counterparty ? counterparty.name : "Контрагент не найден";
+      }
+
+      return `
+      <div data-supply-id="${escapeHtml(String(s.id))}" style="padding:8px; border-bottom:1px solid #eee; font-size:13px; display:flex; align-items:center; justify-content:space-between; cursor:pointer;" onclick="openArchivedSupply('${s.id}')">
+        <span>
+          <s>${escapeHtml(s.title)}</s> — ${s.date} — ${escapeHtml(counterpartyName)} — ${(s.items||[]).map(i=>i.qty).reduce((a,b)=>a+b,0)} шт
+        </span>
+        <button class="action danger master-hidden" style="padding:2px 6px; font-size:10px; margin-left:10px;" onclick="event.stopPropagation(); deleteSupply('${s.id}')">×</button>
+      </div>`;
+    }).join("");
+  }
+}
+
+
+function openSupplyChat(supplyId, title) {
+  const user = getCurrentUser(); if (!user) return;
+  let chat = (data.chats || []).find(c => String(c.linked_id) === String(supplyId));
+
+  if (!chat) {
+    chat = { id: "c_" + Date.now() + "_" + Math.floor(Math.random()*1000), type: "task", title: "📦 Поставка: " + title, linked_id: String(supplyId), linked_type: "supply", pinned: false, created_by: String(user.id), updatedAt: new Date().toISOString() };
+    data.chats = data.chats || []; data.chats.push(chat);
+    data.chat_participants = data.chat_participants || []; data.chat_participants.push({ chat_id: chat.id, employee_id: String(user.id) });
+    save(); renderChats();
+  }
+
+  // 1. Переключаем главный раздел на "Компания"
+  const companyBtn = document.querySelector(".main-tabs button[onclick*='company']");
+  if (companyBtn) showMain("company", companyBtn);
+
+  // 2. Находим кнопку "Сообщения" в верхней панели и нажимаем её
+  const companyTabs = document.getElementById('company-tabs');
+  if (companyTabs) {
+    const chatBtn = Array.from(companyTabs.querySelectorAll('button')).find(b => b.textContent.includes('Сообщения'));
+    if (chatBtn) {
+      showCompanyTab('chat', chatBtn);
+    }
+  }
+
+  // 3. Открываем сам чат
+  _currentChatId = chat.id;
+  document.getElementById("chat_title").textContent = chat.title || "Без названия";
+  document.querySelector("#company-chat > .card").style.display = "none";
+  document.getElementById("chat_window").style.display = "block";
+  renderChatParticipants(chat.id);
+  renderChatMessages(chat.id);
+}
+
+async function markSupplyBox(id) {
+  const s = (data.supplies || []).find(x => String(x.id) === String(id));
+  if (!s) return;
+
+  const fileInput = document.createElement("input");
+  fileInput.type = "file";
+  fileInput.accept = "image/*";
+  fileInput.multiple = true;
+  fileInput.onchange = async (e) => {
+    const files = Array.from(e.target.files);
+    if (!files.length) return;
+
+    showToast("⏳ Загрузка фото...", "info");
+    const newPhotos = [];
+
+    try {
+      const sb = await initCloud();
+      if (!sb) throw new Error("Нет клиента");
+
+      for (const file of files) {
+        const ext = file.name.split('.').pop() || 'jpg';
+        const fileName = `supply_${id}_${Date.now()}_${Math.random().toString(36).substr(2,5)}.${ext}`;
+        const { error } = await sb.storage.from('product-photos').upload(fileName, file);
+        if (error) throw error;
+        const { data: urlData } = sb.storage.from('product-photos').getPublicUrl(fileName);
+        newPhotos.push(urlData.publicUrl);
+      }
+
+      s.photos = (s.photos || []).concat(newPhotos);
+      s.status = 'box';
+      s.updatedAt = new Date().toISOString();
+      save(true);
+      renderSupplies();
+      showToast(`✅ Коробка собрана, добавлено ${newPhotos.length} фото`, "success");
+    } catch (err) {
+      console.error(err);
+      showToast("❌ Ошибка загрузки фото", "error");
+    }
+  };
+  fileInput.click();
+}
+
+async function markSupplySent(id) {
+  const s = (data.supplies || []).find(x => String(x.id) === String(id));
+  if (!s) return;
+
+  // Факт отправки не должен зависеть от выбора или успешной загрузки фото.
+  s.status = 'sent';
+  s.updatedAt = new Date().toISOString();
+  save(true);
+  renderSupplies();
+  if (!confirm("Посылка отправлена. Хотите прикрепить фото отправления?")) {
+    showToast("✅ Посылка отправлена без фото", "success");
+    return;
+  }
+
+  const fileInput = document.createElement("input");
+  fileInput.type = "file";
+  fileInput.accept = "image/*";
+  fileInput.multiple = true;
+  fileInput.onchange = async (e) => {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) {
+      showToast("Посылка отмечена как отправленная. Фото не добавлено.", "info");
+      return;
+    }
+
+    showToast("⏳ Загрузка фото...", "info");
+    const newPhotos = [];
+
+    try {
+      const sb = await initCloud();
+      if (!sb) throw new Error("Нет клиента");
+
+      for (const file of files) {
+        const ext = file.name.split('.').pop() || 'jpg';
+        const fileName = `supply_${id}_${Date.now()}_${Math.random().toString(36).substr(2,5)}.${ext}`;
+        const { error } = await sb.storage.from('product-photos').upload(fileName, file);
+        if (error) throw error;
+        const { data: urlData } = sb.storage.from('product-photos').getPublicUrl(fileName);
+        newPhotos.push(urlData.publicUrl);
+      }
+
+      s.photos = (s.photos || []).concat(newPhotos);
+      s.updatedAt = new Date().toISOString();
+      save(true);
+      renderSupplies();
+      showToast(`✅ Фото отправления добавлено: ${newPhotos.length}`, "success");
+    } catch (err) {
+      console.error(err);
+      showToast("Посылка отмечена как отправленная, но фото загрузить не удалось.", "error");
+    }
+  };
+  fileInput.click();
+}
+
+function openArchivedSupply(supplyId) {
+  const s = (data.supplies || []).find(x => String(x.id) === String(supplyId));
+  if (!s) {
+    showToast("Поставка не найдена", "error");
+    return;
+  }
+
+  // Находим контрагента по ID
+  let counterpartyName = "Контрагент не выбран";
+  let counterpartyDetails = "";
+  if (s.counterparty_id) {
+    const counterparty = data.contractors.find(c => String(c.id) === String(s.counterparty_id));
+    if (counterparty) {
+      counterpartyName = counterparty.name;
+      counterpartyDetails = `
+        <div><strong>Контактное лицо:</strong> ${escapeHtml(counterparty.contact_person || "—")}</div>
+        <div><strong>Телефон:</strong> ${escapeHtml(counterparty.phone || "—")}</div>
+        <div><strong>Email:</strong> ${escapeHtml(counterparty.email || "—")}</div>
+        <div><strong>Адрес:</strong> ${escapeHtml(counterparty.address || "—")}</div>
+      `;
+    } else {
+      counterpartyName = "Контрагент не найден";
+    }
+  }
+
+  const itemsHtml = (s.items || []).map(item => `
+    <div style="padding:4px 0; border-bottom:1px solid #f0f0f0;">
+      ${escapeHtml(item.productName)} × ${item.qty} шт
+    </div>
+  `).join("");
+
+  const pdfHtml = s.pdfUrl ? `
+    <div style="margin-top:12px;">
+      <strong>PDF:</strong> <a href="${s.pdfUrl}" target="_blank">${escapeHtml(s.pdfName || "Скачать")}</a>
+    </div>
+  ` : "";
+
+  const photosHtml = "";
+
+  document.getElementById("archived_supply_title").textContent = s.title;
+  document.getElementById("archived_supply_content").innerHTML = `
+    <div style="line-height:1.6;">
+      <div><strong>Название:</strong> ${escapeHtml(s.title)}</div>
+      <div><strong>Дата:</strong> ${escapeHtml(s.date)}</div>
+      <div><strong>Статус:</strong> Завершено</div>
+      <div><strong>Контрагент:</strong> ${escapeHtml(counterpartyName)}</div>
+      ${counterpartyDetails}
+      <div style="margin-top:12px;">
+        <strong>Состав поставки:</strong>
+        ${itemsHtml || "<div>Нет товаров</div>"}
+      </div>
+      ${pdfHtml}
+      ${photosHtml}
+      ${(s.photos && s.photos.length > 0) ? `
+        <div style="margin-top:12px;">
+          <strong>Фото поставки:</strong><br>
+          ${(s.photos || []).map(url => `<img src="${url}" style="max-height:200px; border-radius:4px; margin:4px; cursor:pointer;" onclick="window.open('${url}','_blank')">`).join('')}
+        </div>
+      ` : ''}
+      ${s.note ? `<div style="margin-top:12px;"><strong>Примечание:</strong> ${escapeHtml(s.note)}</div>` : ""}
+    </div>
+  `;
+
+  document.getElementById("archived_supply_modal").style.display = "flex";
+}
+
+function closeArchivedSupplyModal() {
+  document.getElementById("archived_supply_modal").style.display = "none";
+}
+
+function finishSupply(id) {
+  const s = (data.supplies || []).find(x => String(x.id) === String(id));
+  if (!s) return;
+  if (s.status === 'done') return alert("Эта поставка уже завершена.");
+
+  const requestedByStock = new Map();
+  const archiveItems = [];
+  for (const item of (s.items || [])) {
+    const stockItem = data.stock.find(st => String(st.id) === String(item.stockId));
+      const qty = Number(item.qty);
+      if (!stockItem || !Number.isSafeInteger(qty) || qty <= 0 || !Number.isFinite(+stockItem.costPerUnit) || +stockItem.costPerUnit < 0) {
+      return alert("В поставке есть некорректная позиция. Остатки не изменены.");
+    }
+    const key = String(stockItem.id);
+    const requested = requestedByStock.get(key) || { stockItem, qty: 0 };
+    requested.qty += qty;
+    requestedByStock.set(key, requested);
+    archiveItems.push({
+      stockItemId: stockItem.id,
+      batchId: stockItem.batchId,
+      productName: item.productName || stockItem.productName,
+      qty,
+      costPerUnit: +stockItem.costPerUnit,
+    });
+  }
+
+  // Сначала проверяем суммарное количество по каждой строке склада: одна поставка
+  // может содержать несколько строк с одним и тем же stockId.
+  for (const { stockItem, qty } of requestedByStock.values()) {
+    if (+stockItem.remaining + 1e-9 < qty) {
+      return alert("Ошибка: на складе недостаточно товара «" + stockItem.productName + "» для завершения этой поставки!");
+    }
+  }
+
+  const allocations = new Map();
+  for (const item of archiveItems) {
+    const key = String(item.stockItemId);
+    let allocation = allocations.get(key);
+    if (!allocation) {
+      const stockItem = requestedByStock.get(key).stockItem;
+      const value = RusichAccounting.remainingInventoryValue(stockItem.remaining, stockItem.costPerUnit, stockItem.remainingValue);
+      if (value === null) return alert("Не удалось проверить себестоимость складской позиции. Остатки не изменены.");
+      allocation = { remaining: +stockItem.remaining, value };
+    }
+    const cost = RusichAccounting.allocateInventoryCost(allocation.remaining, allocation.value, item.qty);
+    if (cost === null) return alert("Не удалось распределить себестоимость поставки. Остатки не изменены.");
+    item.cost = cost;
+    allocation.remaining = RusichAccounting.roundQuantity(allocation.remaining - item.qty, 3);
+    allocation.value = RusichAccounting.roundMoney(allocation.value - cost);
+    allocations.set(key, allocation);
+  }
+
+  if (!confirm("Завершить поставку? Товары будут списаны со склада готовой продукции.")) return;
+
+  const now = new Date();
+  const dateIso = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, "0"), String(now.getDate()).padStart(2, "0")].join("-");
+  for (const [key, { stockItem }] of requestedByStock) {
+    const allocation = allocations.get(key);
+    stockItem.remaining = allocation.remaining;
+    stockItem.remainingValue = allocation.value;
+    stockItem.costPerUnit = stockItem.remaining > 0 ? +(stockItem.remainingValue / stockItem.remaining).toFixed(6) : 0;
+    if (stockItem.remaining <= 0) markDeleted(data, "stock", stockItem.id);
+    else stockItem.updatedAt = now.toISOString();
+  }
+
+  s.status = 'done';
+  s.updatedAt = new Date().toISOString();
+
+  // Автозакрытие связанной задачи
+  const calTask = (data.tasks || []).find(t => String(t.supplyId) === String(id));
+  if (calTask) {
+    calTask.done = true;
+    calTask.updatedAt = new Date().toISOString();
+
+    // Уведомление о завершении задачи поставки
+    const currentUser = getCurrentUser();
+    if (currentUser) {
+      const admins = (data.employees || []).filter(e => e.role === 'admin');
+      admins.forEach(admin => {
+        if (String(admin.id) !== String(currentUser.id)) {
+          addNotification(
+            admin.id,
+            'supply_completed',
+            'Поставка завершена',
+            `${currentUser.name} завершил(а) поставку "${s.title}"`,
+            `supply:${id}`
+          );
+        }
+      });
+    }
+  }
+
+  archiveItems.forEach(item => {
+    data.archive.push({
+      id: uid(), stockItemId: item.stockItemId,
+      date: now.toLocaleString(), dateIso,
+      productName: item.productName,
+      batchId: item.batchId,
+      qty: item.qty,
+      price: 0, sum: 0,
+      channel: 'Поставка',
+      note: 'Списано по поставке: ' + s.title,
+      cost: item.cost,
+      profit: -item.cost,
+      updatedAt: now.toISOString()
+    });
+  });
+
+  const chat = (data.chats || []).find(c => String(c.linked_id) === String(id));
+  if (chat) { chat.archived = true; chat.updatedAt = new Date().toISOString(); }
+
+  save(); renderSupplies(); renderChats(); renderStock(); renderArchive();
+  setTimeout(() => renderCalendar(), 150);
+  showToast("✅ Поставка завершена, товары списаны", "success");
+}

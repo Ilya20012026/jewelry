@@ -1,0 +1,146 @@
+  <!-- ==========================================
+       РАЗДЕЛ: ПРОИЗВОДСТВО
+       ========================================== -->
+  <div id="main-production" class="main-section">
+    <!-- Вкладки перенесены в верхнюю панель -->
+
+    <div id="products" class="tab active">
+      <details class="card" style="padding: 0; overflow: hidden;">
+        <summary style="padding: 20px 24px; cursor: pointer; list-style: none; display: flex; justify-content: space-between; align-items: center;">
+          <h3 style="margin: 0; border: none; padding: 0;">ДОБАВИТЬ ИЗДЕЛИЕ</h3>
+          <span style="color: var(--accent); font-size: 24px;">+</span>
+        </summary>
+        <div style="padding: 0 24px 24px 24px; border-top: 1px solid var(--border-light);">
+          <p class="hint">Нормы расхода на 1 изделие — используются системой автоматически на этапах.</p>
+          <div class="row">
+            <input id="p_article" placeholder="Артикул" style="flex:1;">
+            <input id="p_name" placeholder="Название" style="flex:2;">
+            <input id="p_cat" placeholder="Категория" style="flex:1;">
+          </div>
+          <div class="row" style="align-items:center;margin-top:8px">
+            <input id="p_photo_file" type="file" accept="image/*" style="display:none" onchange="uploadProductPhoto(this)">
+            <button type="button" class="action" onclick="document.getElementById('p_photo_file').click()" style="width:auto;">📷 Загрузить фото</button>
+            <img id="p_photo_preview" src="" alt="" style="display:none;width:60px;height:60px;object-fit:cover;border-radius:8px;border:1px solid rgba(255,255,255,0.1);">
+            <span id="p_photo_status" style="font-size:13px;color:rgba(255,255,255,0.5);"></span>
+          </div>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead><tr><th>Этап / параметр</th><th>Норма на 1 шт</th><th>Ед.</th><th>Материал</th></tr></thead>
+              <tbody>
+                <tr><td>Восковки — норма воска</td><td><input id="n_wax" type="number" step="0.001" placeholder="3.5"></td><td>г</td><td><select id="n_wax_mat"></select></td></tr>
+                <tr><td>Обработка — расход</td><td><input id="n_proc" type="number" step="0.001" placeholder="0.05"></td><td>—</td><td><select id="n_proc_mat"></select></td></tr>
+                <tr><td>Гальваника — электролит</td><td><input id="n_galv" type="number" step="0.001" placeholder="0.5"></td><td>мл</td><td><select id="n_galv_mat"></select></td></tr>
+                <tr><td>Чернение — расходники</td><td><input id="n_blk" type="number" step="0.001" placeholder="0.3"></td><td>—</td><td><select id="n_blk_mat"></select></td></tr>
+                <tr><td>Упаковка</td><td><input id="n_pack" type="number" step="0.001" placeholder="1"></td><td>шт</td><td><select id="n_pack_mat"></select></td></tr>
+                <tr><td>Литьё — материал (металл)</td><td colspan="2"></td><td><select id="n_metal_mat"></select></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div style="margin-top:16px">
+            <button class="action" onclick="addProduct()">Сохранить изделие</button>
+          </div>
+        </div>
+      </details>
+      <div class="card">
+        <h3>Список изделий</h3>
+        <input type="text" id="p_search" placeholder="Поиск по названию или артикулу..." oninput="renderProducts()" style="width: 100%; margin-bottom: 16px;">
+        <div style="overflow-x:auto;">
+          <table>
+            <thead><tr><th>Фото</th><th>Артикул</th><th>Название</th><th>Категория</th><th></th></tr></thead>
+            <tbody id="p_table"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div id="batches" class="tab">
+      <details class="card" style="padding: 0; overflow: hidden;">
+        <summary style="padding: 20px 24px; cursor: pointer; list-style: none; display: flex; justify-content: space-between; align-items: center;">
+          <h3 style="margin: 0; border: none; padding: 0;">СОЗДАТЬ ПРОИЗВОДСТВЕННОЕ ЗАДАНИЕ</h3>
+          <span style="color: var(--accent); font-size: 24px;">+</span>
+        </summary>
+        <div style="padding: 0 24px 24px 24px; border-top: 1px solid var(--border-light);">
+          <p class="hint">Одна строка — обычная партия. Нажмите «+ Ещё изделие», чтобы создать группу.</p>
+          <div id="batch_items_rows">
+            <div class="row batch-item-row">
+              <select class="batch-product" style="flex:1;"></select>
+              <input class="batch-qty" type="number" value="1" placeholder="Количество" style="width:110px;">
+            </div>
+          </div>
+          <div class="row" style="margin-top:12px">
+            <button class="action" onclick="addBatchItemRow()">+ Ещё изделие</button>
+            <button class="action danger" onclick="removeLastBatchItemRow()">− Убрать последнюю</button>
+          </div>
+          <div class="row" style="margin-top:16px">
+            <input id="b_title" placeholder="Название задания" style="flex:1;">
+            <select id="b_responsible" style="width:180px;"></select>
+            <select id="b_type" style="width:200px;">
+              <option value="restock">Пополнение (Красная точка)</option>
+              <option value="new_item">Новая позиция (Зеленая точка)</option>
+            </select>
+          </div>
+          <div class="row">
+            <input id="b_date_start" type="date">
+            <input id="b_date_end" type="date">
+            <input id="b_note" placeholder="Комментарий" style="flex:1;">
+          </div>
+          <div class="row" style="margin-top:16px">
+            <button class="action ok" onclick="createBatch()">СОЗДАТЬ</button>
+          </div>
+        </div>
+      </details>
+      <div class="card">
+        <h3>Активные партии</h3>
+        <div id="active_batches"></div>
+      </div>
+      <div class="card">
+        <h3>Завершённые партии</h3>
+        <div id="done_batches"></div>
+      </div>
+    </div>
+
+    <div id="supplies" class="tab">
+      <details class="card" style="padding: 0; overflow: hidden;">
+        <summary style="padding: 20px 24px; cursor: pointer; list-style: none; display: flex; justify-content: space-between; align-items: center;">
+          <h3 style="margin: 0; border: none; padding: 0;">СОЗДАТЬ ПОСТАВКУ</h3>
+          <span style="color: var(--accent); font-size: 24px;">+</span>
+        </summary>
+        <div style="padding: 0 24px 24px 24px; border-top: 1px solid var(--border-light);">
+          <div class="row">
+            <input id="sup_title" placeholder="Название поставки" style="flex:1;">
+            <input id="sup_date" type="date">
+            <select id="sup_category" onchange="loadContractorsToSupplySelect(this.value)"></select>
+            <select id="sup_counterparty"></select>
+            <select id="sup_responsible"></select>
+          </div>
+          <div style="margin-top:16px; padding:16px; background:rgba(255,255,255,0.03); border-radius:var(--r-md);">
+            <b style="font-size:12px; text-transform:uppercase; letter-spacing:1px; color:rgba(255,255,255,0.6);">Товары в поставке:</b>
+            <div id="supply_items_rows" style="margin-top:12px;">
+              <div class="row supply-item-row">
+                <select class="supply-stock-select" style="flex:1;"></select>
+                <input class="supply-qty" type="number" value="1" min="1" placeholder="Кол-во" style="width:100px">
+              </div>
+            </div>
+            <div class="row" style="margin-top:12px;">
+              <button class="action" onclick="addSupplyItemRow()">+ Ещё товар</button>
+              <button class="action danger" onclick="removeLastSupplyItemRow()">− Убрать</button>
+            </div>
+          </div>
+          <div class="row" style="margin-top:16px;">
+            <input type="file" id="sup_pdf" accept=".pdf" style="display:none" onchange="uploadSupplyPDF(this)">
+            <button class="action" onclick="document.getElementById('sup_pdf').click()" style="width:auto;">📎 PDF (штрихкоды)</button>
+            <button class="action ok" onclick="addSupply()">+ СОЗДАТЬ</button>
+            <div id="sup_pdf_status" style="font-size:13px; color:rgba(255,255,255,0.5);"></div>
+          </div>
+        </div>
+      </details>
+      <div class="card">
+        <h3>Активные поставки</h3>
+        <div id="supplies_active_list"></div>
+      </div>
+      <div class="card">
+        <h3>Архив поставок</h3>
+        <div id="supplies_archive_list"></div>
+      </div>
+    </div>
+  </div>

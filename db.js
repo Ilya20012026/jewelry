@@ -90,9 +90,13 @@ async function saveData(data) {
     if (e.name === "InvalidStateError" || /closing|closed/i.test(e.message)) {
       _db = null;
       await new Promise(r => setTimeout(r, 100));
-      try { await dbSet(DATA_KEY, data); } catch (e2) { console.warn("Повторная ошибка сохранения:", e2); }
+      try { await dbSet(DATA_KEY, data); } catch (e2) {
+        console.error("Повторная ошибка сохранения:", e2);
+        throw e2;
+      }
     } else {
-      console.warn("Ошибка сохранения:", e);
+      console.error("Ошибка сохранения:", e);
+      throw e;
     }
   }
 }
