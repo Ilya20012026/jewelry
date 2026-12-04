@@ -30,3 +30,10 @@ test('analytics pagination propagates a failed page instead of returning partial
 
   await assert.rejects(context.selectAllRows(query, 1000), /schema unavailable/);
 });
+
+test('SpreadsheetML keeps long WB identifiers as text and escapes cell markup', () => {
+  const sheet = context.spreadsheetMlSheet('Финансы', '2026-12', ['ID', 'Название'], [['9007199254740993', 'Крест & <подвеска>']], [100, 200]);
+  assert.match(sheet, /ss:Type="String">9007199254740993<\/Data>/);
+  assert.match(sheet, /Крест &amp; &lt;подвеска&gt;/);
+  assert.doesNotMatch(sheet, /ss:Type="Number">9007199254740993/);
+});

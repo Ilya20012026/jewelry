@@ -1,4 +1,5 @@
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import wb_api
@@ -22,13 +23,28 @@ class FakeResponse:
 class FakeTable:
     def __init__(self):
         self.rows = []
+        self.filters = {}
 
     def upsert(self, rows, **kwargs):
-        self.rows.extend(rows)
+        self.rows.extend(rows if isinstance(rows, list) else [rows])
+        return self
+
+    def select(self, *_args):
+        return self
+
+    def eq(self, key, value):
+        self.filters[key] = value
+        return self
+
+    def limit(self, _value):
         return self
 
     def execute(self):
-        return self
+        if self.filters:
+            rows = [row for row in self.rows if all(row.get(k) == v for k, v in self.filters.items())]
+            self.filters = {}
+            return SimpleNamespace(data=rows)
+        return SimpleNamespace(data=self.rows)
 
 
 class FakeSupabase:
@@ -141,6 +157,53 @@ class WildberriesSyncTests(unittest.TestCase):
 
         self.assertEqual(len(rows), 1001)
         self.assertEqual(offsets, [0, 1000, 0])
+
+    def test_advertising_metrics_store_gross_attributed_drr(self):
+        supabase = FakeSupabase()
+        count = FakeResponse({"adverts": [{"status": 9, "advert_list": [{"advertId": 123}]}]})
+        stats = FakeResponse({"rows": [{
+            "advertId": 123, "nmId": 987654321, "date": "2026-12-03", "placement": "search",
+            "conversionType": "direct", "currency": "RUB", "views": 100, "clicks": 5,
+            "ctr": 5, "cpc": 2, "sum": 10, "atbs": 2, "orders": 1,
+            "cr": 20, "shks": 1, "sumPrice": 1000, "canceled": 0,
+        }]})
+        with patch.object(wb_api, "SUPABASE_SERVICE_ROLE_KEY", "private"), \
+             patch.object(wb_api, "create_client", return_value=supabase), \
+             patch.object(wb_api, "wb_get", side_effect=[count, stats]), \
+             patch.object(wb_api, "now_moscow", return_value=wb_api.datetime(2026, 12, 3, tzinfo=wb_api.MOSCOW_TZ)), \
+             patch.object(wb_api.time, "sleep"):
+            self.assertTrue(wb_api.fetch_ad_stats())
+        row = supabase.tables["wb_advertising_metrics"].rows[0]
+        self.assertEqual(row["advert_id"], 123)
+        self.assertEqual(row["drr_percent"], 1.0)
+        self.assertEqual(row["attributed_sales"], 1000)
+
+    def test_finance_sync_uses_general_summary_and_allowlisted_detail_fields(self):
+        supabase = FakeSupabase()
+        reports = FakeResponse([
+            {"reportId": 101, "reportType": 1, "dateFrom": "2024-01-29", "dateTo": "2024-01-29", "bankPaymentSum": "12.50", "penaltySum": "2"},
+            {"reportId": 102, "reportType": 2, "bankPaymentSum": "12.50"},
+        ])
+        detail = FakeResponse([{
+            "rrdId": 9007199254740993, "reportId": 101, "nmId": 123456789, "vendorCode": "K-15",
+            "title": "Кольцо", "docTypeName": "Продажа", "quantity": 1,
+            "retailAmount": "100", "forPay": "80", "penalty": "2", "saleDt": "2024-01-29",
+            "srid": "must-not-be-saved", "tin": "must-not-be-saved",
+        }])
+        with patch.object(wb_api, "SUPABASE_SERVICE_ROLE_KEY", "private"), \
+             patch.object(wb_api, "create_client", return_value=supabase), \
+             patch.object(wb_api, "now_moscow", return_value=wb_api.datetime(2024, 1, 29, tzinfo=wb_api.MOSCOW_TZ)), \
+             patch.object(wb_api, "wb_post", side_effect=[reports, detail]) as post, \
+             patch.object(wb_api.time, "sleep"):
+            self.assertTrue(wb_api.fetch_finance_reports())
+        summary_rows = supabase.tables["wb_finance_reports"].rows
+        self.assertEqual(len(summary_rows), 1)
+        self.assertEqual(summary_rows[0]["bank_payment_sum"], 12.5)
+        saved = supabase.tables["wb_finance_details"].rows[0]
+        self.assertEqual(saved["rrd_id"], "9007199254740993")
+        self.assertNotIn("srid", saved)
+        self.assertNotIn("tin", saved)
+        self.assertEqual(post.call_args_list[1].kwargs["json"]["rrdId"], 0)
 
 
 if __name__ == "__main__":

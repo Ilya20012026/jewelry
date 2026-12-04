@@ -108,6 +108,14 @@
     return cents / 100;
   }
 
+  function isLowRelativeToBaseline(remaining, baseline, threshold = 0.3) {
+    const current = finiteNumber(remaining);
+    const added = finiteNumber(baseline);
+    const limit = finiteNumber(threshold);
+    if (current === null || added === null || limit === null || current < 0 || added <= 0 || limit < 0 || limit > 1) return false;
+    return current <= added * limit;
+  }
+
   return Object.freeze({
     roundMoney,
     roundQuantity,
@@ -119,5 +127,6 @@
     transactionTotals,
     transactionTotalsFromCost,
     sumMoney,
+    isLowRelativeToBaseline,
   });
 });

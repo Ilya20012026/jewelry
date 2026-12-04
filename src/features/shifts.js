@@ -215,35 +215,54 @@ function checkShiftStart() {
   }
 }
 
-function startWorkDay(isPassing = false) {
+let _startingShift = false;
+async function startWorkDay(isPassing = false) {
+  if (_startingShift) return;
+  _startingShift = true;
   const user = getCurrentUser();
-  if (!user) return;
+  if (!user) { _startingShift = false; return; }
   const today = localDateKey();
   const now = new Date();
-  const timeStr = now.getHours().toString().padStart(2,'0') + ":" + now.getMinutes().toString().padStart(2,'0');
+  const timeStr = now.getHours().toString().padStart(2, '0') + ':' + now.getMinutes().toString().padStart(2, '0');
+  try {
+    data.shifts = data.shifts || [];
+    // Локальная копия сразу после входа может отставать от облака.
+    if (!isPassing && navigator.onLine) {
+      try {
+        const sb = await initCloud();
+        if (sb) {
+          const { data: remoteShift, error } = await sb.from('shifts').select('*')
+            .eq('employee_id', user.id).eq('date', today).in('status', ['active', 'closed']).limit(1).maybeSingle();
+          if (!error && remoteShift) {
+            if (!data.shifts.some(item => String(item.id) === String(remoteShift.id))) data.shifts.push(remoteShift);
+            saveData(data).catch(e => console.warn('Не удалось сохранить смену после проверки:', e));
+            document.getElementById('shift_start_modal').style.display = 'none';
+            showToast('Смена на сегодня уже зарегистрирована. Повторный запуск отменён.', 'info');
+            return;
+          }
+        }
+      } catch (error) { console.warn('Проверка смены в облаке недоступна; продолжаю по локальным данным.', error); }
+    }
 
-  data.shifts = data.shifts || [];
-
-  // Удаляем старую запись на сегодня (если была)
-  data.shifts = data.shifts.filter(s => !(String(s.employee_id) === String(user.id) && s.date === today));
-
-  data.shifts.push({
-    id: uid(),
-    employee_id: user.id,
-    employee_name: user.name,
-    date: today,
-    start_time: timeStr,
-    status: isPassing ? "passing" : "active",
-    updatedAt: new Date().toISOString()
-  });
-
-  save();
-  document.getElementById("shift_start_modal").style.display = "none";
-
-  if (isPassing) {
-    showToast("👀 Вы зашли просто посмотреть. Смена не открыта.", "info");
-  } else {
-    showToast("🚀 Рабочий день начат!", "success");
+    const existingIndex = data.shifts.findIndex(item => String(item.employee_id) === String(user.id) && item.date === today);
+    const existing = existingIndex >= 0 ? data.shifts[existingIndex] : null;
+    if (existing && ['active', 'closed'].includes(existing.status)) {
+      document.getElementById('shift_start_modal').style.display = 'none';
+      showToast('Смена на сегодня уже зарегистрирована. Повторный запуск отменён.', 'info');
+      return;
+    }
+    const shift = existing || { id: uid(), employee_id: user.id, employee_name: user.name, date: today, start_time: timeStr };
+    shift.employee_name = user.name;
+    shift.start_time = timeStr;
+    shift.status = isPassing ? 'passing' : 'active';
+    shift.updatedAt = now.toISOString();
+    if (existing) data.shifts[existingIndex] = shift;
+    else data.shifts.push(shift);
+    save();
+    document.getElementById('shift_start_modal').style.display = 'none';
+    showToast(isPassing ? '👀 Вы зашли просто посмотреть. Смена не открыта.' : '🚀 Рабочий день начат!', isPassing ? 'info' : 'success');
+  } finally {
+    _startingShift = false;
   }
 }
 

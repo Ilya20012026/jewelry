@@ -4,6 +4,8 @@
   <div id="main-service" class="main-section">
     <!-- Вкладки перенесены в верхнюю панель -->
 
+    <div id="service_overview" class="card service-overview" aria-live="polite"></div>
+
     <div id="sku" class="tab active">
       <div class="card master-hidden">
         <h3>Добавить материал на склад</h3>
@@ -29,6 +31,7 @@
         </div>
       </div>
       <div class="card">
+        <div id="materials_summary" class="summary" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin-bottom:16px;"></div>
         <div style="overflow-x:auto;">
           <table>
             <thead><tr><th>Название</th><th>Тип</th><th>Плотность</th><th>Бренд</th><th>Ед.</th><th>Цена</th><th>Остаток</th><th>Пополнить</th><th></th></tr></thead>
@@ -83,6 +86,7 @@
     <div id="stock" class="tab">
       <div class="card">
         <h3>Склад готовой продукции</h3>
+        <div id="stock_summary" class="summary" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:16px;"></div>
         <div style="overflow-x:auto;">
           <table>
             <thead><tr><th>Изделие</th><th>Партия</th><th>Осталось, шт</th><th>Себест. 1 шт</th><th>Общая себест.</th><th></th></tr></thead>

@@ -14,18 +14,27 @@ function renderChats() {
     const myChatIds = new Set((data.chat_participants || []).filter(p => String(p.employee_id) === String(user.id)).map(p => String(p.chat_id)));
     chats = chats.filter(c => myChatIds.has(String(c.id)) || c.type === "announcements" || c.type === "general");
   }
-  chats.sort((a, b) => { if (a.pinned && !b.pinned) return -1; if (!a.pinned && b.pinned) return 1; return 0; });
+  const lastMessage = chatId => (data.messages || []).filter(message => String(message.chat_id) === String(chatId))
+    .sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0))[0];
+  chats.sort((a, b) => {
+    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+    return new Date(lastMessage(b.id)?.created_at || b.updatedAt || 0) - new Date(lastMessage(a.id)?.created_at || a.updatedAt || 0);
+  });
 
   if (chats.length === 0) { listEl.innerHTML = `<p class="hint">Нет чатов. Нажмите «+ Создать чат».</p>`; return; }
 
   listEl.innerHTML = chats.map(c => {
     const parts = (data.chat_participants || []).filter(p => String(p.chat_id) === String(c.id));
     const partsCount = parts.length;
-    const msgCount = (data.messages || []).filter(m => String(m.chat_id) === String(c.id)).length;
+    const chatMessages = (data.messages || []).filter(m => String(m.chat_id) === String(c.id));
+    const msgCount = chatMessages.length;
+    const latest = chatMessages.reduce((newest, message) => !newest || new Date(message.created_at || 0) > new Date(newest.created_at || 0) ? message : newest, null);
+    const preview = latest ? (latest.text || (latest.file_name ? '📎 ' + latest.file_name : 'Вложение')).replace(/\s+/g, ' ').slice(0, 76) : 'Начните переписку';
     return `<div class="chat-item ${c.pinned ? 'pinned' : ''}" onclick="openChat('${c.id}')">
         <div class="chat-item-info">
           <div class="chat-item-title">${escapeHtml(c.title || "Без названия")}</div>
-          <div class="chat-item-meta">${partsCount > 0 ? partsCount + " участн." : "без участников"} ${msgCount > 0 ? " • " + msgCount + " сообщ." : ""}</div>
+          <div class="chat-item-preview">${escapeHtml(preview)}</div>
+          <div class="chat-item-meta">${partsCount > 0 ? partsCount + " участн." : "без участников"} ${msgCount > 0 ? " · " + msgCount + " сообщ." : ""}</div>
         </div>${c.pinned ? '<span class="chat-item-badge">закреплён</span>' : ''}</div>`;
   }).join("");
 }
@@ -132,6 +141,16 @@ function openChat(chatId) {
 
   renderChatParticipants(chatId);
   renderChatMessages(chatId);
+  const input = document.getElementById('chat_input');
+  if (input && !input.dataset.enterSendBound) {
+    input.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        sendMessage();
+      }
+    });
+    input.dataset.enterSendBound = 'true';
+  }
   setTimeout(() => { const inp = document.getElementById("chat_input"); if (inp) inp.focus(); }, 100);
 }
 

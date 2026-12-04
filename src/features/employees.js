@@ -306,8 +306,8 @@ function showApp() {
   if (typeof renderEmployees === "function") renderEmployees();
   if (typeof renderNotifications === "function") renderNotifications();
 
-   // Проверка начала смены
-  setTimeout(checkShiftStart, 1000);
+  // Показываем напоминание сразу после входа, не ожидая фоновой синхронизации.
+  if (typeof checkShiftStart === 'function') checkShiftStart();
 
   // НОВОЕ: Проверка обеда сразу при входе
   setTimeout(() => {

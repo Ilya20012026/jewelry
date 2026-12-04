@@ -83,7 +83,15 @@ async function initApp() {
       if (navigator.onLine) {
         await runAutosync(() => data, (d) => { data = d; renderAll(); });
       }
-      checkShiftStart();
+      // Если облако подтвердило уже открытую/закрытую смену, убираем
+      // устаревшее локальное напоминание. Повторно его не показываем.
+      const user = getCurrentUser();
+      const today = localDateKey();
+      const cloudShift = user && (data.shifts || []).find(s => String(s.employee_id) === String(user.id) && s.date === today && ['active', 'closed'].includes(s.status));
+      if (cloudShift) {
+        const prompt = document.getElementById('shift_start_modal');
+        if (prompt) prompt.style.display = 'none';
+      }
     }, 1000);
 
     setInterval(() => { checkScheduledTasks(); }, 60000);

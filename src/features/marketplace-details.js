@@ -23,22 +23,28 @@ async function openSeoCardDetails(nmId, title) {
     if (card.characteristics) {
       try {
         const parsed = typeof card.characteristics === 'string' ? JSON.parse(card.characteristics) : card.characteristics;
+        const entries = Array.isArray(parsed) ? parsed.map(item => {
+          if (item && typeof item === 'object') return [item.name || item.characteristicName || item.id || 'Характеристика', item.value ?? item.characteristicValue ?? '—'];
+          return ['Характеристика', item];
+        }) : Object.entries(parsed || {});
         characteristicsHtml = `
-          <div style="margin-top:12px;">
-            <strong>Характеристики:</strong>
-            <pre style="background:rgba(255,255,255,0.05); padding:12px; border-radius:4px; overflow-x:auto; font-size:12px; margin-top:4px;">
-              ${escapeHtml(JSON.stringify(parsed, null, 2))}
-            </pre>
-          </div>
+          <details style="margin-top:12px;"><summary style="cursor:pointer;">Характеристики (${entries.length})</summary>
+            <dl style="display:grid;grid-template-columns:minmax(120px,0.8fr) minmax(0,1.2fr);gap:8px 14px;margin:12px 0;">
+              ${entries.map(([key, value]) => `<dt style="color:rgba(255,255,255,.62)">${escapeHtml(String(key))}</dt><dd style="margin:0;overflow-wrap:anywhere">${escapeHtml(Array.isArray(value) ? value.join(', ') : typeof value === 'object' ? JSON.stringify(value) : String(value ?? '—'))}</dd>`).join('')}
+            </dl>
+          </details>
         `;
       } catch(e) {}
     }
+
+    const description = String(card.description || '');
+    const shortDescription = description.length > 360 ? `${description.slice(0, 360)}…` : description;
 
     content.innerHTML = `
       <div style="line-height:1.6;">
         <div><strong>Артикул продавца:</strong> ${escapeHtml(card.vendor_code || '—')}</div>
         <div><strong>Название:</strong> ${escapeHtml(card.title || '—')}</div>
-        <div><strong>Описание:</strong> ${escapeHtml(card.description || '—')}</div>
+        ${description ? `<details><summary style="cursor:pointer;"><strong>Описание карточки</strong></summary><p style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;">${escapeHtml(shortDescription)}</p></details>` : ''}
         <div><strong>Категория:</strong> ${escapeHtml(card.subject_name || '—')}</div>
         <div><strong>Количество фото:</strong> ${Number(card.photo_count) || 0}</div>
         <div><strong>Видео:</strong> ${card.has_video ? 'Есть' : 'Нет'}</div>
@@ -47,7 +53,13 @@ async function openSeoCardDetails(nmId, title) {
     `;
 
     // Показываем модальное окно
-    document.getElementById('seo_card_modal').style.display = 'flex';
+    const modal = document.getElementById('seo_card_modal');
+    modal.style.display = 'flex';
+    modal.onclick = event => { if (event.target === modal) closeSeoCardModal(); };
+    if (!window._seoModalEscapeBound) {
+      document.addEventListener('keydown', event => { if (event.key === 'Escape') closeSeoCardModal(); });
+      window._seoModalEscapeBound = true;
+    }
 
   } catch (error) {
     console.error('Ошибка загрузки деталей карточки:', error);
@@ -58,7 +70,8 @@ async function openSeoCardDetails(nmId, title) {
 
 // Функция для закрытия модального окна
 function closeSeoCardModal() {
-  document.getElementById('seo_card_modal').style.display = 'none';
+  const modal = document.getElementById('seo_card_modal');
+  if (modal) modal.style.display = 'none';
 }
 
 // Функция для запроса к Энигме (заглушка)

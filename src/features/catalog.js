@@ -30,12 +30,15 @@ function addMaterial() {
   if (!Number.isFinite(stockVal) || stockVal < 0) return alert("Остаток должен быть неотрицательным числом");
   if (!Number.isFinite(density) || density < 0) return alert("Плотность должна быть неотрицательным числом");
 
+  const receiptQty = stockVal >= 999999 ? null : stockVal;
+
   data.materials.push({
     id: uid(), name,
     brand: document.getElementById("m_brand").value.trim(),
     unit: document.getElementById("m_unit").value || "г",
     price,
     stock: stockVal || 0,
+    lastAddedQty: receiptQty,
     // Если ввели 999999 или больше - считаем материал бесконечным
     infinite: (stockVal >= 999999),
     type: document.getElementById("m_type").value || "",
@@ -81,6 +84,7 @@ function topUp(id) {
   if (m.infinite) return showToast("Материал отмечен как безлимитный; его остаток не меняется", "info");
 
   m.stock = RusichAccounting.roundQuantity((+m.stock || 0) + amount, 3);
+  m.lastAddedQty = amount;
   if (m.stock >= 999999) m.infinite = true;
 
   m.updatedAt = new Date().toISOString();
@@ -92,6 +96,15 @@ function topUp(id) {
 
 function renderMaterials() {
   const sortedMaterials = [...data.materials].sort(sortByArticle);
+  const normalMaterials = sortedMaterials.filter(m => !m.infinite);
+  const lowMaterials = normalMaterials.filter(m => RusichAccounting.isLowRelativeToBaseline(m.stock, m.lastAddedQty));
+  const totalValue = RusichAccounting.sumMoney(normalMaterials.map(m => (+m.stock || 0) * (+m.price || 0))) || 0;
+  const summary = document.getElementById('materials_summary');
+  if (summary) summary.innerHTML = [
+    ['Позиций материалов', sortedMaterials.length.toLocaleString('ru-RU')],
+    ['Стоимость остатков по учётной цене', `${fmt(totalValue)} ₽`],
+    ['Низкий остаток (≤30% от последнего пополнения)', lowMaterials.length ? `🔴 ${lowMaterials.length}` : '0'],
+  ].map(([label, value]) => `<div class="box"><div class="label">${label}</div><div class="value">${value}</div></div>`).join('');
   document.getElementById("m_table").innerHTML = sortedMaterials.map(m => {
     const isInfinite = m.infinite === true;
     const stockDisplay = isInfinite ? "∞" : fmt(m.stock, 3);
@@ -102,15 +115,18 @@ function renderMaterials() {
                        m.type === 'consumable' ? 'Расходник' :
                        m.type === 'packaging' ? 'Упаковка' :
                        m.type === 'energy' ? 'Электроэнергия' : '—';
+    const baseline = Number(m.lastAddedQty);
+    const isLow = !isInfinite && RusichAccounting.isLowRelativeToBaseline(m.stock, baseline);
+    const balanceRatio = baseline > 0 ? Math.max(0, (+m.stock || 0) / baseline * 100) : null;
     return `
-    <tr>
+    <tr class="${isLow ? 'stock-low-row' : ''}">
       <td>${escapeHtml(m.name)}</td>
       <td>${escapeHtml(typeDisplay)}</td>
       <td>${m.density ? fmt(m.density) : "—"}</td>
       <td>${escapeHtml(m.brand) || "—"}</td>
       <td>${escapeHtml(m.unit)}</td>
       <td>${fmt(m.price)} ₽</td>
-      <td>${stockDisplay}</td>
+      <td>${stockDisplay}${isLow ? `<span class="stock-low-badge" title="Осталось ${fmt(balanceRatio, 0)}% от последнего пополнения">Низкий остаток · ${fmt(balanceRatio, 0)}%</span>` : ''}</td>
       <td><button class="action" onclick="topUp(${m.id})">+</button></td>
       <td><button class="action danger master-hidden" onclick="delMaterial(${m.id})">×</button></td>
     </tr>`;

@@ -201,9 +201,21 @@
       <canvas id="chart_funnel" style="max-height:300px;"></canvas>
     </div>
   </div>
+  <div class="row" style="margin:-8px 0 16px;align-items:center;gap:10px;">
+    <label for="seo_chart_metric" class="hint" style="margin:0;">Показатель на графике</label>
+    <select id="seo_chart_metric" onchange="renderSeoDashboard()" style="width:auto;min-width:220px;">
+      <option value="view_count">Показы</option><option value="open_count">Переходы</option>
+      <option value="cart_count">Добавления в корзину</option><option value="order_count">Заказы воронки</option>
+      <option value="buyout_count">Выкупы воронки</option><option value="ctr">CTR, %</option>
+      <option value="cart_conversion">Конверсия в корзину, %</option>
+    </select>
+    <span class="hint" style="margin:0;">Показы, переходы и конверсии разделены, чтобы небольшие значения не терялись на одной шкале.</span>
+  </div>
   <div id="seo_summary" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:20px;"></div>
 
-  <div style="overflow-x:auto;">
+  <details class="card" style="padding:0;overflow:hidden;">
+    <summary style="padding:16px 18px;cursor:pointer;list-style:none;">Подробные строки по товарам и дням <span class="hint">(раскрыть по необходимости)</span></summary>
+    <div style="max-height:460px;overflow:auto;">
     <table>
       <thead>
         <tr>
@@ -223,13 +235,29 @@
       </thead>
       <tbody id="seo-dashboard-table"></tbody>
     </table>
-  </div>
+    </div>
+  </details>
 </div>
 
         <div id="wb-prices" class="tab">
           <h4>Коммерческая аналитика Wildberries</h4>
           <p class="hint">Цены, акции и воронка заказов. Воронка показывает заказы и выкупы, а не фактические выплаты продавцу.</p>
           <button class="action" onclick="renderFinanceDashboard()" style="width:auto; background: #cb11ab; border-color: #cb11ab; color: white; box-shadow: 0 4px 12px rgba(203, 17, 171, 0.3);">🔄 Обновить данные</button>
+
+          <section class="wb-finance-block">
+            <h5>Фактические начисления и удержания WB</h5>
+            <p id="wb_finance_access_status" class="hint" aria-live="polite">Данные берутся из финансового отчёта реализации, отдельно от воронки заказов.</p>
+            <div id="wb_finance_summary" class="summary wb-kpi-grid"></div>
+            <details class="card wb-detail-card"><summary>Финансовые строки по товарам и услугам</summary>
+              <div class="wb-table-scroll"><table><thead><tr><th>Дата</th><th>Артикул</th><th>Документ</th><th>Кол-во</th><th>Оборот</th><th>К перечислению за товар</th><th>Эквайринг</th><th>Логистика</th><th>Штраф</th><th>Хранение</th><th>Прочие удержания</th></tr></thead><tbody id="wb_finance_details_table"></tbody></table></div>
+            </details>
+          </section>
+
+          <section class="wb-finance-block">
+            <h5>Реклама WB</h5>
+            <p id="wb_ads_access_status" class="hint" aria-live="polite">ДРР рассчитывается как расход / оборот заказов, атрибутированных рекламой.</p>
+            <div id="wb_ads_summary" class="summary wb-kpi-grid"></div>
+          </section>
 
           <div style="margin-top: 20px;">
             <h5>Акции</h5>
@@ -273,7 +301,7 @@
           </div>
 
           <div style="margin-top: 20px;">
-            <h5>Продажи</h5>
+            <h5>Воронка заказов (не фактическая продажа и не выплата)</h5>
             <div class="row" style="margin-bottom:16px; align-items:center;">
               <div style="display:flex; align-items:center; gap:8px;">
                 <label style="font-size:12px; color:rgba(255,255,255,0.6);">С:</label>
@@ -288,7 +316,7 @@
                   <tr>
                     <th>Артикул</th>
                     <th>Название</th>
-                    <th>Сумма заказов WB (₽)</th>
+                    <th>Оценка суммы заказов воронки (₽)</th>
                     <th>Заказы (шт)</th>
                     <th>Средняя сумма заказа (₽)</th>
                     <th>Выкупы (шт)</th>
@@ -305,7 +333,7 @@
 
           <div style="margin-top: 20px;">
             <h5>Удержания</h5>
-            <div style="overflow-x:auto;">
+            <details class="card wb-detail-card"><summary>Детализация удержаний и расходов по строкам отчёта</summary><div class="wb-table-scroll">
               <table>
                 <thead>
                   <tr>
@@ -319,12 +347,12 @@
                   <tr><td colspan="4" style="text-align:center;padding:20px;color:rgba(255,255,255,0.5);">Источник финансовых удержаний WB не подключён</td></tr>
                 </tbody>
               </table>
-            </div>
+            </div></details>
           </div>
 
           <div style="margin-top: 20px;">
             <h5>Реклама</h5>
-            <div style="overflow-x:auto;">
+            <details class="card wb-detail-card"><summary>Дневные строки по кампаниям, товарам и типу атрибуции</summary><div class="wb-table-scroll">
               <table>
                 <thead>
                   <tr>
@@ -340,12 +368,12 @@
                   <tr><td colspan="6" style="text-align:center;padding:20px;color:rgba(255,255,255,0.5);">Статистика рекламы требует токен WB категории «Продвижение»</td></tr>
                 </tbody>
               </table>
-            </div>
+            </div></details>
           </div>
         </div>
 
         <div id="wb-reports" class="tab">
-          <p class="hint">Выгрузка сохранённой воронки заказов и выкупов WB в CSV. Это не финансовый отчёт реализации.</p>
+          <p class="hint">Формирует Excel-книгу с читабельными колонками. Воронка и фактические финансовые строки идут отдельными листами и не смешиваются.</p>
           <div class="row">
             <input type="date" id="wb-reports-from">
             <input type="date" id="wb-reports-to">

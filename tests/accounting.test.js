@@ -59,3 +59,11 @@ test('sums already-rounded transaction amounts without binary floating drift', (
   assert.equal(accounting.sumMoney([0.1, -0.2]), -0.1);
   assert.equal(accounting.sumMoney([1, Number.NaN]), null);
 });
+
+test('low inventory warning turns on at 30 percent of last added amount', () => {
+  assert.equal(accounting.isLowRelativeToBaseline(3, 10), true);
+  assert.equal(accounting.isLowRelativeToBaseline(3.01, 10), false);
+  assert.equal(accounting.isLowRelativeToBaseline(0, 10), true);
+  assert.equal(accounting.isLowRelativeToBaseline(0, null), false);
+  assert.equal(accounting.isLowRelativeToBaseline(-1, 10), false);
+});

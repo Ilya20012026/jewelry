@@ -139,6 +139,7 @@ async function renderFinanceDashboard() {
     const [funnel, cards, promotions, prices] = await Promise.all([
       selectAllRows(qFunnel), selectAllRows(qCards), selectAllRows(qPromotions), selectAllRows(qPrices)
     ]);
+    if (typeof renderPrivateWbFinance === 'function') await renderPrivateWbFinance(sb, fromDate, toDate);
 
     // ВОТ ЗДЕСЬ СОЗДАЕТСЯ cardMap ДО ТОГО, КАК ОН ИСПОЛЬЗУЕТСЯ
     const cardMap = {};
@@ -308,7 +309,7 @@ function loadWbReports() {
   const to = document.getElementById('wb-reports-to');
   if (from && !from.value) from.value = _toDateStr(new Date(Date.now() - 29 * 86400000));
   if (to && !to.value) to.value = _toDateStr(new Date());
-  if (content) content.textContent = 'Выберите период и сформируйте CSV-выгрузку по накопленной воронке WB.';
+  if (content) content.textContent = 'Выберите период и сформируйте Excel-выгрузку по накопленной воронке WB.';
 }
 
 function _toDateStr(d) {
@@ -460,7 +461,7 @@ async function renderSeoDashboard() {
         ['Добавления в корзину', totals.carts.toLocaleString('ru-RU')],
         ['Конверсия в корзину', `${cartConversion.toFixed(1)} %`],
         ['Заказы WB', totals.orders.toLocaleString('ru-RU')],
-        ['Сумма заказов', `${totals.orderSum.toLocaleString('ru-RU', { maximumFractionDigits: 2 })} ₽`],
+      ['Сумма заказов воронки (оценка, не выплата)', `${totals.orderSum.toLocaleString('ru-RU', { maximumFractionDigits: 2 })} ₽`],
         ['Выкупы', totals.buyouts.toLocaleString('ru-RU')],
         ['Отмены', totals.cancels.toLocaleString('ru-RU')],
         ['Выкупы / заказы', `${buyoutRate.toFixed(1)} %`],
@@ -476,17 +477,29 @@ async function renderSeoDashboard() {
       d.setDate(d.getDate() + 1);
     }
 
-    const getSum = (field) => allDates.map(dateStr => {
-      return chartData
-        .filter(x => x.date === dateStr)
-        .reduce((s, x) => s + (+x[field] || 0), 0);
+    const metric = document.getElementById('seo_chart_metric')?.value || 'view_count';
+    const metricNames = {
+      view_count: 'Показы', open_count: 'Переходы', cart_count: 'Добавления в корзину',
+      order_count: 'Заказы воронки', buyout_count: 'Выкупы воронки',
+      ctr: 'CTR, %', cart_conversion: 'Конверсия в корзину, %'
+    };
+    const daily = new Map(allDates.map(date => [date, { views: 0, opens: 0, carts: 0, orders: 0, buyouts: 0 }]));
+    chartData.forEach(item => {
+      const row = daily.get(item.date);
+      if (!row) return;
+      row.views += Number(item.view_count) || 0;
+      row.opens += Number(item.open_count) || 0;
+      row.carts += Number(item.cart_count) || 0;
+      row.orders += Number(item.order_count) || 0;
+      row.buyouts += Number(item.buyout_count) || 0;
     });
-
-    const views = getSum('view_count');
-    const opens = getSum('open_count');
-    const carts = getSum('cart_count');
-    const orders = getSum('order_count');
-    const buyouts = getSum('buyout_count');
+    const metricValues = allDates.map(date => {
+      const row = daily.get(date);
+      if (metric === 'ctr') return row.views ? +(row.opens / row.views * 100).toFixed(2) : 0;
+      if (metric === 'cart_conversion') return row.opens ? +(row.carts / row.opens * 100).toFixed(2) : 0;
+      const field = ({ view_count: 'views', open_count: 'opens', cart_count: 'carts', order_count: 'orders', buyout_count: 'buyouts' })[metric];
+      return field ? row[field] : 0;
+    });
 
     if (chartFunnel) { chartFunnel.destroy(); chartFunnel = null; }
     const ctxFunnel = document.getElementById('chart_funnel');
@@ -496,19 +509,15 @@ async function renderSeoDashboard() {
         type: 'line',
         data: {
           labels: allDates,
-          datasets: [
-            { label: 'Показы', data: views, borderColor: '#a78bfa', backgroundColor: 'rgba(167, 139, 250, 0.1)', tension: 0.3, fill: true },
-            { label: 'Клики', data: opens, borderColor: '#60a5fa', tension: 0.3, fill: false },
-            { label: 'В корзину', data: carts, borderColor: '#fbbf24', tension: 0.3, fill: false },
-            { label: 'Заказы', data: orders, borderColor: '#f97316', tension: 0.3, fill: false },
-            { label: 'Выкупы', data: buyouts, borderColor: '#4ade80', tension: 0.3, fill: false }
-          ]
+          datasets: [{ label: metricNames[metric] || 'Показы', data: metricValues,
+            borderColor: '#a78bfa', backgroundColor: 'rgba(167, 139, 250, 0.13)',
+            tension: 0.28, fill: true, pointRadius: 2, pointHoverRadius: 5 }]
         },
         options: {
           responsive: true,
           interaction: { mode: 'index', intersect: false },
           plugins: {
-            legend: { labels: { color: '#fff' } },
+              legend: { labels: { color: '#fff' } },
             tooltip: {
               mode: 'index',
               intersect: false,
@@ -524,7 +533,7 @@ async function renderSeoDashboard() {
           },
           scales: {
             x: { ticks: { color: '#888' } },
-            y: { ticks: { color: '#888' }, beginAtZero: true }
+            y: { ticks: { color: '#888', callback: value => metric.includes('conversion') || metric === 'ctr' ? `${value}%` : value.toLocaleString('ru-RU') }, beginAtZero: true }
           }
         }
       });
@@ -540,10 +549,26 @@ function loadSeoData() {
   return renderSeoDashboard();
 }
 
+function spreadsheetMlEscape(value) {
+  return String(value == null ? '' : value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+}
+
+function spreadsheetMlSheet(name, period, columns, rows, widths) {
+  const cells = row => row.map(value => {
+    const numeric = typeof value === 'number' && Number.isFinite(value);
+    return '<Cell><Data ss:Type="' + (numeric ? 'Number' : 'String') + '">' + spreadsheetMlEscape(value) + '</Data></Cell>';
+  }).join('');
+  const header = columns.map(value => '<Cell ss:StyleID="Header"><Data ss:Type="String">' + spreadsheetMlEscape(value) + '</Data></Cell>').join('');
+  return '<Worksheet ss:Name="' + spreadsheetMlEscape(name) + '"><Table>' + widths.map(width => '<Column ss:Width="' + width + '"/>').join('') +
+    '<Row><Cell ss:MergeAcross="' + Math.max(0, columns.length - 1) + '" ss:StyleID="Title"><Data ss:Type="String">' + spreadsheetMlEscape(name + ' · ' + period) + '</Data></Cell></Row>' +
+    '<Row>' + header + '</Row>' + rows.map(row => '<Row>' + cells(row) + '</Row>').join('') +
+    '</Table><WorksheetOptions xmlns="urn:schemas-microsoft-com:office:excel"><FreezePanes/><FrozenNoSplit/><SplitHorizontal>2</SplitHorizontal><TopRowBottomPane>2</TopRowBottomPane></WorksheetOptions></Worksheet>';
+}
+
 async function generateWbReport() {
   const content = document.getElementById('wb-reports-content');
   if (!content) return;
-  content.textContent = 'Формирую выгрузку воронки…';
+  content.textContent = 'Формирую Excel-книгу…';
   try {
     const sb = await initCloud();
     if (!sb) throw new Error('Нет подключения к облаку');
@@ -555,28 +580,58 @@ async function generateWbReport() {
       selectAllRows(sb.from('wb_funnel').select('*').gte('date', from).lte('date', to).order('date', { ascending: true })),
       selectAllRows(sb.from('wb_cards').select('nm_id, title, vendor_code')),
     ]);
-    if (!funnel.length) throw new Error('За этот период данных нет');
     const cardMap = new Map(cards.map(card => [String(card.nm_id), card]));
-    const columns = ['Дата', 'Артикул WB', 'Артикул продавца', 'Название', 'Показы', 'Переходы', 'Корзины', 'Заказы', 'Сумма заказов, ₽', 'Выкупы', 'Отмены', 'Средняя цена, ₽'];
-    const csvCell = value => {
-      let text = String(value == null ? '' : value);
-      if (/^[=+@\-\t\r]/.test(text)) text = "'" + text;
-      return '"' + text.replace(/"/g, '""') + '"';
-    };
-    const lines = [columns, ...funnel.map(item => {
-      const card = cardMap.get(String(item.nm_id)) || {};
-      return [item.date, item.nm_id, card.vendor_code, card.title, item.view_count, item.open_count, item.cart_count, item.order_count, item.order_sum, item.buyout_count, item.cancel_count, item.avg_price];
-    })].map(row => row.map(csvCell).join(';'));
-    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const sheets = [];
+    if (funnel.length) {
+      const columns = ['Дата', 'Артикул WB', 'Артикул продавца', 'Название', 'Показы', 'Переходы', 'Корзины', 'Заказы воронки', 'Сумма заказов воронки, ₽', 'Выкупы воронки', 'Отмены', 'Средняя цена, ₽'];
+      const rows = funnel.map(item => {
+        const card = cardMap.get(String(item.nm_id)) || {};
+        return [item.date, String(item.nm_id || ''), card.vendor_code, card.title, Number(item.view_count) || 0, Number(item.open_count) || 0, Number(item.cart_count) || 0, Number(item.order_count) || 0, Number(item.order_sum) || 0, Number(item.buyout_count) || 0, Number(item.cancel_count) || 0, Number(item.avg_price) || 0];
+      });
+      sheets.push(spreadsheetMlSheet('Воронка WB', from + ' — ' + to + ' · сумма заказов не равна выплате', columns, rows, [92, 100, 145, 300, 90, 90, 90, 105, 150, 100, 90, 120]));
+    }
+    let financeCount = 0;
+    let adsCount = 0;
+    try {
+      const [reports, details] = await Promise.all([
+        selectAllRows(sb.from('wb_finance_reports').select('report_id,report_type,date_from,date_to,currency,retail_amount_sum,for_pay_sum,delivery_service_sum,paid_storage_sum,paid_acceptance_sum,penalty_sum,deduction_sum,additional_payment_sum,bank_payment_sum').gte('date_from', from).lte('date_to', to).eq('report_type', 1)),
+        selectAllRows(sb.from('wb_finance_details').select('rrd_id,report_id,nm_id,vendor_code,title,document_type,quantity,retail_amount,for_pay,acquiring_fee,delivery_service,penalty,additional_payment,paid_storage,deduction,paid_acceptance,sale_date').gte('sale_date', from).lte('sale_date', to).order('sale_date', { ascending: true })),
+      ]);
+      financeCount = details.length;
+      const reportColumns = ['ID отчёта', 'С даты', 'По дату', 'Оборот, ₽', 'К перечислению за товары, ₽', 'Логистика, ₽', 'Хранение, ₽', 'Приёмка, ₽', 'Штрафы, ₽', 'Удержания, ₽', 'Доп. начисления, ₽', 'Фактически к перечислению, ₽'];
+      const reportRows = reports.map(row => [String(row.report_id), row.date_from, row.date_to, Number(row.retail_amount_sum) || 0, Number(row.for_pay_sum) || 0, Number(row.delivery_service_sum) || 0, Number(row.paid_storage_sum) || 0, Number(row.paid_acceptance_sum) || 0, Number(row.penalty_sum) || 0, Number(row.deduction_sum) || 0, Number(row.additional_payment_sum) || 0, Number(row.bank_payment_sum) || 0]);
+      if (reports.length) sheets.push(spreadsheetMlSheet('Финансы · сводки', from + ' — ' + to + ' · только общие отчёты WB типа 1', reportColumns, reportRows, [110, 90, 90, 110, 160, 110, 110, 110, 100, 110, 140, 160]));
+      const detailColumns = ['Дата', 'Артикул WB', 'Артикул продавца', 'Название', 'Документ', 'Кол-во', 'Оборот, ₽', 'К перечислению, ₽', 'Эквайринг, ₽', 'Логистика, ₽', 'Штраф, ₽', 'Хранение, ₽', 'Удержание, ₽', 'Приёмка, ₽', 'Доп. начисление, ₽'];
+      const detailRows = details.map(row => [row.sale_date, String(row.nm_id || ''), row.vendor_code, row.title, row.document_type, Number(row.quantity) || 0, Number(row.retail_amount) || 0, Number(row.for_pay) || 0, Number(row.acquiring_fee) || 0, Number(row.delivery_service) || 0, Number(row.penalty) || 0, Number(row.paid_storage) || 0, Number(row.deduction) || 0, Number(row.paid_acceptance) || 0, Number(row.additional_payment) || 0]);
+      if (details.length) sheets.push(spreadsheetMlSheet('Финансы · операции', from + ' — ' + to + ' · фактические строки WB', detailColumns, detailRows, [90, 100, 140, 240, 150, 70, 105, 130, 105, 105, 95, 100, 100, 100, 120]));
+    } catch (privateError) {
+      console.info('Private WB finance data is not available for export:', privateError?.message || privateError);
+    }
+    try {
+      const ads = await selectAllRows(sb.from('wb_advertising_metrics').select('advert_id,nm_id,date,placement,conversion_type,views,clicks,ctr,cpc,spend,add_to_cart,orders,conversion_rate,units,attributed_sales,canceled,avg_position,drr_percent').gte('date', from).lte('date', to).order('date', { ascending: true }));
+      adsCount = ads.length;
+      if (ads.length) {
+        const columns = ['Дата', 'Кампания', 'Артикул WB', 'Размещение', 'Атрибуция', 'Показы', 'Клики', 'CTR, %', 'CPC, ₽', 'Расход, ₽', 'Корзины', 'Заказы', 'Конверсия, %', 'Шт.', 'Атрибутированный оборот, ₽', 'Отмены', 'Позиция', 'ДРР, %'];
+        const rows = ads.map(row => [row.date, String(row.advert_id || ''), String(row.nm_id || ''), row.placement, row.conversion_type, Number(row.views) || 0, Number(row.clicks) || 0, Number(row.ctr) || 0, Number(row.cpc) || 0, Number(row.spend) || 0, Number(row.add_to_cart) || 0, Number(row.orders) || 0, Number(row.conversion_rate) || 0, Number(row.units) || 0, Number(row.attributed_sales) || 0, Number(row.canceled) || 0, Number(row.avg_position) || 0, Number(row.drr_percent) || 0]);
+        sheets.push(spreadsheetMlSheet('Реклама WB', from + ' — ' + to + ' · атрибуция показана отдельными строками', columns, rows, [90, 100, 100, 110, 120, 80, 80, 90, 90, 105, 85, 75, 110, 70, 160, 75, 90, 90]));
+      }
+    } catch (privateError) {
+      console.info('Private WB advertising data is not available for export:', privateError?.message || privateError);
+    }
+    if (!sheets.length) throw new Error('За выбранный период нет данных для отчёта');
+    const xml = '<?xml version="1.0" encoding="UTF-8"?><?mso-application progid="Excel.Sheet"?>' +
+      '<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">' +
+      '<Styles><Style ss:ID="Header"><Font ss:Bold="1" ss:Color="#FFFFFF"/><Interior ss:Color="#402D52" ss:Pattern="Solid"/></Style><Style ss:ID="Title"><Font ss:Bold="1" ss:Color="#FFFFFF" ss:Size="12"/><Interior ss:Color="#402D52" ss:Pattern="Solid"/></Style></Styles>' + sheets.join('') + '</Workbook>';
+    const blob = new Blob([xml], { type: 'application/vnd.ms-excel;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `wb-funnel-${from}-${to}.csv`;
+    link.download = 'wb-analytics-' + from + '-' + to + '.xls';
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    content.textContent = `Выгружено строк: ${funnel.length}. Это отчёт по воронке заказов и выкупов WB, не финансовый отчёт реализации.`;
+    content.textContent = 'Excel-книга готова · листов: ' + sheets.length + ' · воронка: ' + funnel.length + ' строк · фактические финансовые операции: ' + financeCount + ' · реклама: ' + adsCount + '. Заказы воронки не являются выплатой WB.';
   } catch (error) {
-    content.textContent = `Не удалось сформировать отчёт: ${error.message}`;
+    content.textContent = 'Не удалось сформировать отчёт: ' + error.message;
   }
 }
 

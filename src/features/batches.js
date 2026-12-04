@@ -143,6 +143,7 @@ function writeOffMaterial(matId, qty, strict = false) {
   if (!m.infinite && qty > 0) {
     m.stock = RusichAccounting.roundQuantity((+m.stock || 0) - qty, 3);
     m.updatedAt = new Date().toISOString();
+    if (typeof renderMaterials === 'function') renderMaterials();
   }
   save();
   return cost;
@@ -377,10 +378,11 @@ function completeStageN(bid, stageNum) {
       existingStock.costPerUnit = receipt.costPerUnit;
       existingStock.remaining = receipt.remaining;
       existingStock.remainingValue = receipt.remainingValue;
+      existingStock.lastReceiptQty = b.qty;
       existingStock.batchId = existingStock.batchId + ", " + b.id;
       existingStock.updatedAt = new Date().toISOString();
     } else {
-      data.stock.push({ id: uid()+"_"+b.id, batchId: b.id, productId: b.productId, productName: p.name, remaining: b.qty, remainingValue: b.totalCost, costPerUnit: newCostPerUnit });
+      data.stock.push({ id: uid()+"_"+b.id, batchId: b.id, productId: b.productId, productName: p.name, remaining: b.qty, lastReceiptQty: b.qty, remainingValue: b.totalCost, costPerUnit: newCostPerUnit });
     }
 
     if (b.groupId) {
@@ -703,10 +705,11 @@ function finishGroup(groupId) {
       existingStock.costPerUnit = receipt.costPerUnit;
       existingStock.remaining = receipt.remaining;
       existingStock.remainingValue = receipt.remainingValue;
+      existingStock.lastReceiptQty = b.qty;
       existingStock.batchId = existingStock.batchId + ", " + b.id;
       existingStock.updatedAt = new Date().toISOString();
     } else {
-      data.stock.push({ id: uid()+"_"+b.id, batchId: b.id, productId: b.productId, productName: b.productName, remaining: b.qty, remainingValue: totalCost, costPerUnit: +(totalCost / b.qty).toFixed(6) });
+      data.stock.push({ id: uid()+"_"+b.id, batchId: b.id, productId: b.productId, productName: b.productName, remaining: b.qty, lastReceiptQty: b.qty, remainingValue: totalCost, costPerUnit: +(totalCost / b.qty).toFixed(6) });
     }
   });
 

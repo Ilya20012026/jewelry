@@ -33,4 +33,5 @@ jobs:
       - name: Run WB API script
         env:
           WB_TOKEN: ${{ secrets.WB_TOKEN }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: python wb_api.py

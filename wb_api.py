@@ -12,6 +12,7 @@ WB_TOKEN = os.environ.get("WB_TOKEN")
 headers = {"Authorization": WB_TOKEN} if WB_TOKEN else {}
 SUPABASE_URL = "https://kjiybjmisztrwymkwwsg.supabase.co"
 SUPABASE_KEY = "sb_publishable_08SQ7121NYScNVQYffjjyg_mj-VWYv-"
+SUPABASE_SERVICE_ROLE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
 MOSCOW_TZ = timezone(timedelta(hours=3), "MSK")
 
 def now_moscow():
@@ -253,8 +254,9 @@ def fetch_prices():
         print(f"❌ Ошибка цен: {e}")
 
 def fetch_penalties():
-    print("⚖️ Получение данных о штрафах...")
-    print("ℹ️ Штрафы: метод финансовых отчетов требует ID отчета. Пропускаем сбор штрафов, чтобы не ломать синхронизацию.")
+    # Penalties/deductions are collected as signed line items in
+    # fetch_finance_reports(), together with storage, logistics and payouts.
+    print("ℹ️ Удержания будут взяты из финансового отчёта WB вместе с фактическими выплатами.")
     return []
 
 def fetch_returns():
@@ -313,9 +315,214 @@ def fetch_returns():
         return None
 
 def fetch_ad_stats():
-    print("📊 Получение статистики по рекламе...")
-    print("⚠️ Реклама: ваш токен WB не имеет прав на чтение кампаний (403). Сгенерируйте новый токен с категорией 'Продвижение' или пропустите этот блок.")
-    return []
+    """Сохраняет дневную статистику рекламы в таблицу, закрытую для anon."""
+    print("📊 Получение статистики рекламы WB...")
+    if not SUPABASE_SERVICE_ROLE_KEY:
+        print("🔒 Реклама не сохранена: настройте секрет GitHub SUPABASE_SERVICE_ROLE_KEY; финансовые данные не пишем в открытую таблицу.")
+        return False
+    try:
+        private_sb = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
+        count_url = "https://advert-api.wildberries.ru/adv/v1/promotion/count"
+        response = wb_get(count_url)
+        if response.status_code != 200:
+            print(f"⚠️ Кампании WB: {response.status_code} - {response.text[:200]}")
+            return False
+        campaigns = []
+        for group in response.json().get("adverts", []):
+            if int(group.get("status", 0)) not in (7, 9, 11):
+                continue
+            campaigns.extend(item.get("advertId") for item in group.get("advert_list", []) if item.get("advertId"))
+        campaign_ids = sorted({int(x) for x in campaigns})
+        if not campaign_ids:
+            print("ℹ️ Нет кампаний со статистикой за последние 31 день")
+            return True
+
+        begin_date, end_date, next_cursor = _next_history_window(private_sb, "advertising_backfill_next")
+        rows = []
+        batches = [campaign_ids[index:index + 50] for index in range(0, len(campaign_ids), 50)]
+        for batch_index, batch in enumerate(batches):
+            if batch_index:
+                time.sleep(20)
+            stats = wb_get(
+                "https://advert-api.wildberries.ru/api/advert/v4/fullstats",
+                params={"advertIds": ",".join(map(str, batch)), "beginDate": begin_date.isoformat(), "endDate": end_date.isoformat()},
+            )
+            if stats.status_code != 200:
+                print(f"⚠️ Реклама: {stats.status_code} - {stats.text[:200]}")
+                return False
+            payload = stats.json()
+            items = payload if isinstance(payload, list) else payload.get("rows", [])
+            for item in items:
+                if item.get("nmId") is None:
+                    continue
+                spend = float(item.get("sum") or 0)
+                attributed_sales = float(item.get("sumPrice") or 0)
+                rows.append({
+                    "advert_id": int(item["advertId"]),
+                    "nm_id": int(item["nmId"]) if item.get("nmId") is not None else None,
+                    "date": item["date"],
+                    "placement": item.get("placement") or "unknown",
+                    "conversion_type": item.get("conversionType") or "unknown",
+                    "currency": item.get("currency") or "RUB",
+                    "views": int(item.get("views") or 0), "clicks": int(item.get("clicks") or 0),
+                    "ctr": float(item.get("ctr") or 0), "cpc": float(item.get("cpc") or 0),
+                    "spend": spend, "add_to_cart": int(item.get("atbs") or 0),
+                    "orders": int(item.get("orders") or 0), "conversion_rate": float(item.get("cr") or 0),
+                    "units": int(item.get("shks") or 0), "attributed_sales": attributed_sales,
+                    "canceled": int(item.get("canceled") or 0), "avg_position": item.get("avgPos"),
+                    "drr_percent": round(spend / attributed_sales * 100, 4) if attributed_sales > 0 else None,
+                })
+        for start in range(0, len(rows), 500):
+            private_sb.table("wb_advertising_metrics").upsert(
+                rows[start:start + 500],
+                on_conflict="advert_id,nm_id,date,placement,conversion_type",
+            ).execute()
+        _set_private_state(private_sb, "advertising_backfill_next", next_cursor)
+        print(f"✅ Статистика рекламы сохранена: {len(rows)} строк за {begin_date} — {end_date}")
+        return True
+    except Exception as e:
+        print(f"❌ Ошибка статистики рекламы: {e}")
+        return False
+
+
+FINANCE_FIELDS = [
+    "rrdId", "reportId", "nmId", "vendorCode", "title", "subjectName", "docTypeName",
+    "quantity", "retailAmount", "forPay", "acquiringFee", "deliveryService", "penalty",
+    "additionalPayment", "paidStorage", "deduction", "paidAcceptance", "saleDt", "orderDt", "rrDt",
+]
+
+HISTORY_START = datetime(2024, 1, 29, tzinfo=MOSCOW_TZ).date()
+
+def _private_state(client, key):
+    result = client.table("wb_sync_state").select("value").eq("key", key).limit(1).execute()
+    rows = result.data or []
+    if isinstance(rows, dict):
+        return rows.get("value")
+    return rows[0].get("value") if rows else None
+
+def _set_private_state(client, key, value):
+    client.table("wb_sync_state").upsert({"key": key, "value": str(value), "updated_at": now_moscow().isoformat()}, on_conflict="key").execute()
+
+def _next_history_window(client, key):
+    today = now_moscow().date()
+    cursor = _private_state(client, key)
+    if cursor == "rolling":
+        return today - timedelta(days=30), today, "rolling"
+    start = datetime.strptime(cursor, "%Y-%m-%d").date() if cursor else HISTORY_START
+    if start > today:
+        return today - timedelta(days=30), today, "rolling"
+    end = min(start + timedelta(days=30), today)
+    next_cursor = end + timedelta(days=1)
+    return start, end, "rolling" if next_cursor > today else next_cursor.isoformat()
+
+def _number_or_none(value):
+    if value is None or value == "":
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+def fetch_finance_reports(days=31):
+    """Сохраняет фактические строки фин. отчёта, исключая персональные данные WB."""
+    print("💳 Получение финансового отчёта реализации WB...")
+    if not SUPABASE_SERVICE_ROLE_KEY:
+        print("🔒 Финансовые данные не сохранены: настройте секрет GitHub SUPABASE_SERVICE_ROLE_KEY; не публикуем их в доступную anon таблицу.")
+        return False
+    supabase = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
+    start_date, end_date, next_cursor = _next_history_window(supabase, "finance_backfill_next")
+    list_url = "https://finance-api.wildberries.ru/api/finance/v1/sales-reports/list"
+    url = "https://finance-api.wildberries.ru/api/finance/v1/sales-reports/detailed"
+    all_rows = []
+    rrd_id = 0
+    try:
+        reports_response = wb_post(list_url, json={
+            "dateFrom": start_date.isoformat(), "dateTo": end_date.isoformat(),
+            "limit": 1000, "offset": 0, "period": "daily",
+        })
+        if reports_response.status_code not in (200, 204):
+            print(f"⚠️ Сводка финансовых отчётов: {reports_response.status_code} - {reports_response.text[:200]}")
+            return False
+        summary_rows = []
+        if reports_response.status_code == 200:
+            reports = reports_response.json()
+            if isinstance(reports, dict):
+                reports = reports.get("data", reports.get("reports", []))
+            for report in reports or []:
+                # The API has general and per-purchase variants. Keep reportType=1
+                # only so a rollup can never double count the same sale.
+                if int(report.get("reportType") or 1) != 1 or report.get("reportId") is None:
+                    continue
+                summary_rows.append({
+                    "report_id": str(report["reportId"]), "report_type": 1,
+                    "date_from": report.get("dateFrom"), "date_to": report.get("dateTo"),
+                    "create_date": report.get("createDate"), "currency": report.get("currency"),
+                    "retail_amount_sum": _number_or_none(report.get("retailAmountSum")) or 0,
+                    "for_pay_sum": _number_or_none(report.get("forPaySum")) or 0,
+                    "delivery_service_sum": _number_or_none(report.get("deliveryServiceSum")) or 0,
+                    "paid_storage_sum": _number_or_none(report.get("paidStorageSum")) or 0,
+                    "paid_acceptance_sum": _number_or_none(report.get("paidAcceptanceSum")) or 0,
+                    "penalty_sum": _number_or_none(report.get("penaltySum")) or 0,
+                    "deduction_sum": _number_or_none(report.get("deductionSum")) or 0,
+                    "additional_payment_sum": _number_or_none(report.get("additionalPaymentSum")) or 0,
+                    "bank_payment_sum": _number_or_none(report.get("bankPaymentSum")) or 0,
+                })
+        for offset in range(0, len(summary_rows), 500):
+            supabase.table("wb_finance_reports").upsert(summary_rows[offset:offset + 500], on_conflict="report_id").execute()
+
+        # Finance methods have separate one-request-per-minute limits.
+        time.sleep(60)
+        while True:
+            response = wb_post(url, json={
+                "dateFrom": start_date.isoformat(), "dateTo": end_date.isoformat(),
+                "limit": 100000, "rrdId": rrd_id, "fields": FINANCE_FIELDS,
+            })
+            if response.status_code == 204:
+                break
+            if response.status_code != 200:
+                print(f"⚠️ Финансовый отчёт: {response.status_code} - {response.text[:200]}")
+                return False
+            page = response.json()
+            if not isinstance(page, list) or not page:
+                break
+            for item in page:
+                # Only allowlisted business fields are persisted; IDs such as srid,
+                # seller TIN, legal entity and bank details are deliberately omitted.
+                raw_id = item.get("rrdId")
+                if raw_id is None:
+                    continue
+                all_rows.append({
+                    "rrd_id": str(raw_id), "report_id": str(item.get("reportId") or "") or None,
+                    "nm_id": str(item.get("nmId") or "") or None,
+                    "vendor_code": item.get("vendorCode"), "title": item.get("title"),
+                    "subject_name": item.get("subjectName"), "document_type": item.get("docTypeName"),
+                    "quantity": int(item.get("quantity") or 0),
+                    "retail_amount": _number_or_none(item.get("retailAmount")),
+                    "for_pay": _number_or_none(item.get("forPay")),
+                    "acquiring_fee": _number_or_none(item.get("acquiringFee")),
+                    "delivery_service": _number_or_none(item.get("deliveryService")),
+                    "penalty": _number_or_none(item.get("penalty")),
+                    "additional_payment": _number_or_none(item.get("additionalPayment")),
+                    "paid_storage": _number_or_none(item.get("paidStorage")),
+                    "deduction": _number_or_none(item.get("deduction")),
+                    "paid_acceptance": _number_or_none(item.get("paidAcceptance")),
+                    "sale_date": (item.get("saleDt") or item.get("orderDt") or item.get("rrDt") or "")[:10] or None,
+                })
+            last_id = page[-1].get("rrdId")
+            if last_id is None or str(last_id) == str(rrd_id):
+                raise RuntimeError("WB вернул повторяющийся/пустой rrdId; останавливаю загрузку, чтобы не зациклиться")
+            rrd_id = last_id
+            if len(page) < 100000:
+                break
+            time.sleep(60)  # финансовый API: не чаще одного запроса в минуту
+        for start in range(0, len(all_rows), 500):
+            supabase.table("wb_finance_details").upsert(all_rows[start:start + 500], on_conflict="rrd_id").execute()
+        _set_private_state(supabase, "finance_backfill_next", next_cursor)
+        print(f"✅ Финансовые строки: {len(all_rows)}; сводки: {len(summary_rows)} за {start_date} — {end_date}; следующий период: {next_cursor}")
+        return True
+    except Exception as e:
+        print(f"❌ Ошибка финансового отчёта: {e}")
+        return False
 
 def sync_cards(supabase):
     """Выгружает все карточки курсором, а не только первую страницу из 100."""
@@ -398,9 +605,9 @@ if __name__ == "__main__":
         fetch_funnel(nm_ids)
         fetch_promotions()
         fetch_prices()
-        fetch_penalties()
         fetch_returns()
         fetch_ad_stats()
+        fetch_finance_reports()
 
         fbs_stocks = get_fbs_stocks(nm_ids)
         fbo_stocks = get_fbo_stocks(nm_ids)
