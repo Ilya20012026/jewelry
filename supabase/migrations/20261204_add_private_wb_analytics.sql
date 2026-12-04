@@ -24,7 +24,7 @@ create table if not exists public.wb_finance_reports (
 create table if not exists public.wb_finance_details (
   rrd_id bigint primary key,
   report_id bigint,
-  nm_id bigint not null,
+  nm_id bigint,
   vendor_code text,
   title text,
   subject_name text,

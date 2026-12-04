@@ -131,6 +131,28 @@ function applyTombstones(data, deletedMap) {
   return data;
 }
 
+/* Не восстанавливать сотрудников из локальной копии, если удаление помечено. */
+function preserveEmployeesIfCloudEmpty(merged, local) {
+  if (!Array.isArray(merged.employees) || merged.employees.length > 0 || !Array.isArray(local.employees)) return merged;
+  const deletedIds = new Set((merged.deleted?.employees || []).map(String));
+  const survivors = local.employees.filter(employee => !deletedIds.has(String(employee.id)));
+  if (survivors.length > 0) merged.employees = survivors;
+  return merged;
+}
+
+/* Удалённая сессия или старый клиент могли оставить физическую строку сотрудника. */
+async function deleteTombstonedEmployees(ids) {
+  const employeeIds = [...new Set((ids || []).map(String))];
+  if (!employeeIds.length) return { ok: true, count: 0 };
+  const sb = await initCloud();
+  if (!sb) return { ok: false, error: 'Нет клиента Supabase' };
+  for (let offset = 0; offset < employeeIds.length; offset += 500) {
+    const { error } = await sb.from('employees').delete().in('id', employeeIds.slice(offset, offset + 500));
+    if (error) return { ok: false, error: error.message };
+  }
+  return { ok: true, count: employeeIds.length };
+}
+
 /* ============================================================
    Основная синхронизация
    ============================================================ */
@@ -147,40 +169,45 @@ async function runAutosync(dataGetter, dataSetter) {
     // 0) Чистим старые tombstones (>30 дней) в облаке
     await cleanupOldTombstones();
 
-    // 1) Push локальных tombstones
+    // 1) Сначала подтягиваем удалённые отметки, иначе старая локальная копия
+    // успеет воскресить сотрудника до того, как узнает об удалении.
+    const delPull = await pullDeleted();
+    if (!delPull.ok) throw new Error('pull deleted: ' + delPull.error);
+    local = applyTombstones(local, delPull.data);
+    dataSetter(local);
+    try { await saveData(local); } catch (e) { console.warn('Autosync: не удалось сохранить полученные отметки удаления:', e); }
+
+    // 2) Push локальных и полученных tombstones.
     const delPush = await pushDeleted(local.deleted);
     if (!delPush.ok) throw new Error('push deleted: ' + delPush.error);
 
-    // 2) Push основных данных
+    // 3) Чистим возможные строки сотрудников, восстановленные старым клиентом.
+    const employeePurge = await deleteTombstonedEmployees(local.deleted.employees || []);
+    if (!employeePurge.ok) throw new Error('purge deleted employees: ' + employeePurge.error);
+
+    // 4) Push основных данных
     const pushRes = await pushAll(local);
     if (!pushRes.ok) throw new Error('push: ' + pushRes.error);
 
-    // 3) Pull основных данных
+    // 5) Pull основных данных
     const pullRes = await pullAll();
     if (!pullRes.ok) throw new Error('pull: ' + pullRes.error);
 
-    // 4) Pull tombstones
-    const delPull = await pullDeleted();
-    if (!delPull.ok) throw new Error('pull deleted: ' + delPull.error);
+    // 6) Подхватить конкурентные удаления, случившиеся во время синхронизации.
+    const latestDeletes = await pullDeleted();
+    if (!latestDeletes.ok) throw new Error('pull deleted: ' + latestDeletes.error);
 
-    // 5) Merge основных данных
+    // 7) Merge основных данных
     let merged = mergeByUpdatedAt(local, pullRes.data);
 
-    // 6) Применяем tombstones — удаляем всё, что помечено
-    merged = applyTombstones(merged, delPull.data);
+    // 8) Применяем tombstones — удаляем всё, что помечено.
+    merged = applyTombstones(merged, latestDeletes.data);
 
-    // 7) Обновляем updatedAt у локальных данных
+    // 9) Обновляем updatedAt у локальных данных.
     merged = stampUpdatedAt(merged);
 
-    // ЗАЩИТА ОТ ВЫЛЕТОВ: если облако вернуло 0 сотрудников, не затираем локальных
-    if (merged.employees && merged.employees.length === 0 && local.employees && local.employees.length > 0) {
-      merged.employees = local.employees;
-    }
-
-    // ЖЕСТКАЯ ЗАЩИТА: если в скачанных данных нет сотрудников, а локально они есть — возвращаем локальных
-    if (merged.employees && merged.employees.length === 0 && local.employees && local.employees.length > 0) {
-      merged.employees = local.employees;
-    }
+    // Защита от случайного обнуления списка не должна отменять явные удаления.
+    merged = preserveEmployeesIfCloudEmpty(merged, local);
     
     // То же самое для чатов (чтобы не пропадали)
     if (merged.chats && merged.chats.length === 0 && local.chats && local.chats.length > 0) {

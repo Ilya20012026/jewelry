@@ -117,28 +117,44 @@ async function addEmployee() {
 async function delEmployee(id) {
   if (!confirm("Удалить сотрудника навсегда? (Он исчезнет из базы)")) return;
 
-  // 1. Помечаем удаленным в локальных данных
+  // Сначала сохраняем локальный tombstone: если облачная операция прервётся,
+  // синхронизация не должна вернуть сотрудника из старой копии базы.
   markDeleted(data, "employees", id);
-
-  // 2. Стираем из локальной памяти
-  data.employees = (data.employees || []).filter(e => String(e.id) !== String(id));
-
-  // 3. Отправляем запрос на жесткое удаление в базу
-  try {
-    const sb = await initCloud();
-    if (sb) {
-      await sb.from('employees').delete().eq('id', id);
-      // Также удаляем из таблицы deleted, чтобы не висел мусор
-      await sb.from('deleted').delete().eq('table_name', 'employees').eq('id', id);
-      showToast("Сотрудник успешно удален", "success");
-    }
-  } catch (e) {
-    console.error("Ошибка удаления:", e);
-    alert("Не удалось удалить из облака: " + e.message);
+  renderEmployees();
+  try { await saveData(data); }
+  catch (error) {
+    console.error("Не удалось сохранить удаление локально:", error);
+    showToast("Не удалось сохранить удаление на этом устройстве. Сотрудник не удалён.", "error");
+    return;
   }
 
-  save(true);
-  renderEmployees();
+  if (!navigator.onLine) {
+    if (window.__scheduleAutosync) window.__scheduleAutosync();
+    showToast("Сотрудник скрыт на этом устройстве. Удаление из облака ожидает интернет.", "warn");
+    return;
+  }
+
+  try {
+    const sb = await initCloud();
+    if (!sb) throw new Error("Supabase недоступен");
+
+    const tombstones = await pushDeleted(data.deleted || {});
+    if (!tombstones.ok) throw new Error("Не удалось сохранить запрет на восстановление: " + tombstones.error);
+
+    const { error: deleteError } = await sb.from("employees").delete().eq("id", id);
+    if (deleteError) throw new Error(deleteError.message);
+
+    const { data: remainingEmployee, error: verifyError } = await sb.from("employees")
+      .select("id").eq("id", id).maybeSingle();
+    if (verifyError) throw new Error("Не удалось проверить результат удаления: " + verifyError.message);
+    if (remainingEmployee) throw new Error("Сотрудник всё ещё присутствует в облачной базе");
+
+    showToast("Сотрудник удалён из приложения и облака", "success");
+  } catch (error) {
+    console.error("Ошибка облачного удаления:", error);
+    if (window.__scheduleAutosync) window.__scheduleAutosync();
+    showToast("Сотрудник скрыт локально; удаление в облаке не подтверждено. Маркер сохранён, повтор синхронизации запланирован.", "warn");
+  }
 }
 
 let _currentEditEmployeeId = null;
