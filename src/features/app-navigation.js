@@ -83,8 +83,8 @@ function showMain(mainId, btn) {
     const compBtn = document.querySelector("#company-tabs button[onclick*='calendar']");
     if (compTab) compTab.classList.add("active");
     if (compBtn) compBtn.classList.add("active");
-    const chatListCard = document.querySelector("#company-chat > .card");
-    if (chatListCard) chatListCard.style.display = "block";
+    const chatShell = document.querySelector("#company-chat .messenger-shell");
+    if (chatShell) chatShell.style.display = "grid";
   }
   else if (mainId === "service") {
     const servTab = document.getElementById("sku");

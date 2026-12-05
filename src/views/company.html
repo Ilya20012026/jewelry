@@ -108,40 +108,47 @@
     </div>
 
     <div id="company-chat" class="tab">
-      <div class="card">
-        <h3>Сообщения</h3>
-        <div class="row" style="margin-bottom:16px">
-          <button class="action" onclick="createCustomChat()" style="width:auto;">+ Создать чат</button>
-        </div>
-        <div id="chats_list"></div>
-        <p id="chats_empty" class="hint" style="display:none;">Нет чатов. Нажмите «+ Создать чат».</p>
-      </div>
-      <div class="card" id="chat_window" style="display:none">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:16px;">
-          <button class="action" onclick="closeChatWindow()" style="width:auto;">← Назад к списку</button>
-          <h3 id="chat_title" style="margin:0; border:none; padding:0;"></h3>
-          <button class="action danger master-hidden" onclick="deleteCurrentChat()" style="width:auto;">× Удалить чат</button>
-        </div>
-        <div id="chat_participants_bar" class="row" style="margin-bottom:16px;padding:12px;background:rgba(255,255,255,0.05);border-radius:var(--r-md);">
-          <span style="font-size:13px;color:rgba(255,255,255,0.5);">Участники:</span>
-          <span id="chat_participants_list"></span>
-          <select id="chat_add_participant" class="master-hidden" style="min-width:180px;">
-            <option value="">— Добавить участника —</option>
-          </select>
-          <button class="action master-hidden" onclick="addChatParticipant()" style="width:auto;">+ Добавить</button>
-        </div>
-        <div id="chat_messages" style="max-height:500px;overflow-y:auto;padding:12px;background:rgba(255,255,255,0.02);border:1px solid rgba(255,255,255,0.05);border-radius:var(--r-md);margin-bottom:12px;"></div>
-        <div class="row" style="flex-wrap: nowrap; gap: 8px; align-items: flex-end;">
-          <button class="action" onclick="closeChatWindow()" style="padding: 8px 12px; flex-shrink: 0; width:auto;" title="Назад к списку">←</button>
-          <textarea id="chat_input" placeholder="Написать сообщение... (Shift+Enter — новая строка)"
-            rows="1"
-            style="flex:1; min-width: 100px; resize: none; max-height: 120px; overflow-y: auto; font-family: var(--font-body); font-size: 13px; padding: 10px 16px; border-radius: var(--r-md);"
-            oninput="this.style.height='auto'; this.style.height=Math.min(this.scrollHeight,120)+'px';"></textarea>
-          <input id="chat_file" type="file" style="display:none" onchange="uploadChatFile(this)">
-          <button class="action" onclick="document.getElementById('chat_file').click()" style="padding: 8px 12px; flex-shrink: 0; width:auto;">📎</button>
-          <button class="action ok" onclick="sendMessage()" style="flex-shrink: 0; width:auto;">➤</button>
-        </div>
-        <div id="chat_file_status" style="font-size:13px;color:rgba(255,255,255,0.5);margin-top:6px;"></div>
+      <div class="messenger-shell">
+        <aside class="messenger-sidebar" aria-label="Список чатов">
+          <div class="messenger-sidebar-heading">
+            <div><h3>Сообщения</h3><p id="chat_list_summary" class="hint">Внутренний мессенджер команды</p></div>
+            <button class="action master-hidden" onclick="createCustomChat()" title="Создать чат" aria-label="Создать чат">＋</button>
+          </div>
+          <div class="messenger-new-chat master-hidden">
+            <input id="chat_new_title" type="text" maxlength="80" placeholder="Название нового чата" aria-label="Название нового чата">
+            <button class="action" onclick="createCustomChat()">Создать</button>
+          </div>
+          <label class="messenger-search"><span aria-hidden="true">⌕</span><input id="chat_search" type="search" placeholder="Поиск по чатам и сообщениям" oninput="renderChats()"></label>
+          <div class="messenger-filters" role="group" aria-label="Фильтр чатов">
+            <button class="active" data-chat-filter="all" onclick="setChatFilter('all',this)">Все</button>
+            <button data-chat-filter="unread" onclick="setChatFilter('unread',this)">Непрочитанные</button>
+            <button data-chat-filter="pinned" onclick="setChatFilter('pinned',this)">Закреплённые</button>
+          </div>
+          <div id="chats_list" class="messenger-chat-list"></div>
+          <p id="chats_empty" class="messenger-empty hint" style="display:none;">Чатов пока нет. Создайте чат или очистите фильтр.</p>
+        </aside>
+        <section id="chat_window" class="messenger-conversation" aria-label="Переписка">
+          <div id="chat_empty_state" class="messenger-welcome"><span class="messenger-welcome-icon">✉</span><h3>Рабочие обсуждения</h3><p class="hint">Выберите чат слева, чтобы продолжить переписку команды.</p></div>
+          <div id="chat_active_view" class="messenger-active-view" style="display:none">
+            <header class="messenger-conversation-header">
+              <button class="action messenger-back" onclick="closeChatWindow()" aria-label="Назад к чатам">←</button>
+              <div class="messenger-conversation-title"><h3 id="chat_title"></h3><div id="chat_participants_bar" class="messenger-participants">
+                <span id="chat_participants_list"></span>
+                <select id="chat_add_participant" class="master-hidden" aria-label="Добавить участника"><option value="">Добавить участника…</option></select>
+                <button class="action master-hidden" onclick="addChatParticipant()">＋</button>
+              </div></div>
+              <button class="action danger master-hidden" onclick="deleteCurrentChat()" title="Удалить чат" aria-label="Удалить чат">×</button>
+            </header>
+            <div id="chat_messages" class="messenger-messages" aria-live="polite"></div>
+            <div class="messenger-composer">
+              <input id="chat_file" type="file" style="display:none" onchange="uploadChatFile(this)">
+              <button class="action messenger-attach" onclick="document.getElementById('chat_file').click()" title="Прикрепить файл" aria-label="Прикрепить файл">＋</button>
+              <textarea id="chat_input" placeholder="Написать сообщение… · Enter — отправить, Shift+Enter — новая строка" rows="1" aria-label="Текст сообщения" oninput="this.style.height='auto'; this.style.height=Math.min(this.scrollHeight,144)+'px';"></textarea>
+              <button id="chat_send_btn" class="action ok messenger-send" onclick="sendMessage()" aria-label="Отправить сообщение">➤</button>
+            </div>
+            <div id="chat_file_status" class="messenger-file-status" aria-live="polite"></div>
+          </div>
+        </section>
       </div>
     </div>
 
@@ -149,13 +156,29 @@
       <div class="card">
         <h3 style="color: #cb11ab; border-bottom-color: rgba(203, 17, 171, 0.3);">Wildberries</h3>
         <div class="tabs" style="background: transparent; padding: 0 0 16px 0;">
-          <button class="active" onclick="showWbTab('stocks', this)">Остатки</button>
-          <button onclick="showWbTab('seo', this)">SEO и Запросы</button>
-          <button onclick="showWbTab('prices', this)">Цены и Акции</button>
-          <button onclick="showWbTab('reports', this)">Отчеты</button>
+          <button id="wb_tab_overview" class="active" onclick="showWbTab('overview', this)">Обзор</button>
+          <button id="wb_tab_stocks" onclick="showWbTab('stocks', this)">Остатки</button>
+          <button id="wb_tab_seo" onclick="showWbTab('seo', this)">Воронка</button>
+          <button id="wb_tab_prices" onclick="showWbTab('prices', this)">Продажи, финансы и реклама</button>
+          <button id="wb_tab_reports" onclick="showWbTab('reports', this)">Выгрузка</button>
         </div>
 
-        <div id="wb-stocks" class="tab active">
+        <div id="wb-overview" class="tab active">
+          <div class="wb-overview-toolbar">
+            <div><h4>Обзор Wildberries</h4><p class="hint">Воронка заказов и остатки WB показаны раздельно от фактических выплат.</p></div>
+            <div class="wb-period-filter"><label for="wb_overview_from">Период</label><input type="date" id="wb_overview_from" onchange="renderWbOverview()"><span>—</span><input type="date" id="wb_overview_to" onchange="renderWbOverview()"><button class="action" onclick="renderWbOverview()">Обновить</button></div>
+          </div>
+          <p id="wb_overview_status" class="wb-data-status" aria-live="polite">Загрузка…</p>
+          <div id="wb_overview_summary" class="wb-overview-kpis"></div>
+          <div class="wb-overview-grid">
+            <section class="wb-overview-panel"><div class="wb-panel-heading"><div><h5>Динамика воронки</h5><p class="hint">Заказы и выкупы WB по дням</p></div></div><div class="wb-overview-chart-wrap"><canvas id="chart_wb_overview"></canvas></div></section>
+            <section class="wb-overview-panel"><div class="wb-panel-heading"><div><h5>Конверсия этапов</h5><p class="hint">Рассчитана по суммам периода</p></div></div><div id="wb_overview_funnel" class="wb-funnel-steps"></div></section>
+          </div>
+          <section class="wb-overview-panel wb-top-products"><div class="wb-panel-heading"><div><h5>Товары с наибольшим объёмом заказов</h5><p class="hint">Сумма из воронки — оценка, не выплата продавцу</p></div><button class="action" onclick="showWbTab('seo',document.getElementById('wb_tab_seo'))">Подробная аналитика</button></div><div class="wb-table-scroll"><table><thead><tr><th>Товар</th><th>Артикул</th><th>Показы</th><th>Корзины</th><th>Заказы</th><th>Выкупы</th><th>Выкуп от заказов</th><th>Сумма заказов · оценка</th></tr></thead><tbody id="wb_overview_products"></tbody></table></div></section>
+          <div class="wb-overview-note"><span aria-hidden="true">ⓘ</span><span id="wb_overview_private_status">Показатели финансового отчёта, удержаний и рекламы выводятся отдельно и только через защищённый доступ.</span><button class="action" onclick="showWbTab('prices',document.getElementById('wb_tab_prices'))">Финансы и реклама</button></div>
+        </div>
+
+        <div id="wb-stocks" class="tab">
           <p class="hint">Сравнение остатков на Wildberries и на вашем складе</p>
           <div class="row" style="margin-bottom:16px;">
             <button class="action" onclick="renderWbStocks()" style="width:auto; background: #cb11ab; border-color: #cb11ab; color: white; box-shadow: 0 4px 12px rgba(203, 17, 171, 0.3);">🔄 Обновить все</button>

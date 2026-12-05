@@ -109,6 +109,96 @@ function loadWbSeo() {
   renderSeoDashboard();
 }
 
+let chartWbOverview = null;
+
+async function renderWbOverview() {
+  const status = document.getElementById('wb_overview_status');
+  const summary = document.getElementById('wb_overview_summary');
+  const funnelView = document.getElementById('wb_overview_funnel');
+  const productsView = document.getElementById('wb_overview_products');
+  if (!status || !summary || !funnelView || !productsView) return;
+  status.textContent = 'Загружаю воронку и остатки WB…';
+  const fromEl = document.getElementById('wb_overview_from');
+  const toEl = document.getElementById('wb_overview_to');
+  const today = new Date();
+  const from = fromEl?.value || _toDateStr(new Date(Date.now() - 29 * 86400000));
+  const to = toEl?.value || _toDateStr(today);
+  if (fromEl && !fromEl.value) fromEl.value = from;
+  if (toEl && !toEl.value) toEl.value = to;
+  if (from > to) { status.textContent = 'Проверьте период: дата начала позже даты окончания.'; return; }
+  try {
+    const sb = await initCloud();
+    if (!sb) throw new Error('Нет подключения к облаку');
+    const [funnel, cards, latestStockResult] = await Promise.all([
+      selectAllRows(sb.from('wb_funnel').select('*').gte('date', from).lte('date', to).order('date', { ascending: true })),
+      selectAllRows(sb.from('wb_cards').select('nm_id,title,vendor_code')),
+      sb.from('wb_stocks').select('date').order('date', { ascending: false }).limit(1).maybeSingle()
+    ]);
+    if (latestStockResult.error) throw latestStockResult.error;
+    const stockDate = latestStockResult.data?.date;
+    const stocks = stockDate ? await selectAllRows(sb.from('wb_stocks').select('fbs_quantity,fbo_quantity').eq('date', stockDate)) : [];
+    const cardMap = new Map(cards.map(card => [String(card.nm_id), card]));
+    const unique = new Map();
+    funnel.forEach(row => unique.set(`${row.date}_${row.nm_id}`, row));
+    const rows = [...unique.values()];
+    const totals = rows.reduce((sum, row) => {
+      sum.views += Number(row.view_count) || 0; sum.opens += Number(row.open_count) || 0;
+      sum.carts += Number(row.cart_count) || 0; sum.orders += Number(row.order_count) || 0;
+      sum.orderSum += Number(row.order_sum) || 0; sum.buyouts += Number(row.buyout_count) || 0;
+      sum.cancels += Number(row.cancel_count) || 0; return sum;
+    }, { views: 0, opens: 0, carts: 0, orders: 0, orderSum: 0, buyouts: 0, cancels: 0 });
+    const inventory = stocks.reduce((sum, row) => ({ fbs: sum.fbs + (Number(row.fbs_quantity) || 0), fbo: sum.fbo + (Number(row.fbo_quantity) || 0) }), { fbs: 0, fbo: 0 });
+    const money = value => `${Number(value || 0).toLocaleString('ru-RU', { maximumFractionDigits: 0 })} ₽`;
+    const count = value => Number(value || 0).toLocaleString('ru-RU');
+    const kpis = [
+      ['Показы карточек', count(totals.views), 'За выбранный период'],
+      ['Добавления в корзину', count(totals.carts), 'По данным воронки WB'],
+      ['Заказы WB', count(totals.orders), money(totals.orderSum) + ' · оценка воронки'],
+      ['Выкупы', count(totals.buyouts), `${totals.orders ? (totals.buyouts / totals.orders * 100).toFixed(1) : '0.0'}% от заказов`],
+      ['Остаток на WB', count(inventory.fbs + inventory.fbo), `FBS ${count(inventory.fbs)} · FBO ${count(inventory.fbo)}${stockDate ? ' · ' + stockDate : ''}`]
+    ];
+    summary.innerHTML = kpis.map(([label, value, note]) => `<article class="wb-overview-kpi"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong><small>${escapeHtml(note)}</small></article>`).join('');
+    const steps = [
+      ['Показы', totals.views, null], ['Переходы', totals.opens, totals.views ? totals.opens / totals.views * 100 : 0],
+      ['Корзины', totals.carts, totals.opens ? totals.carts / totals.opens * 100 : 0], ['Заказы', totals.orders, totals.carts ? totals.orders / totals.carts * 100 : 0],
+      ['Выкупы', totals.buyouts, totals.orders ? totals.buyouts / totals.orders * 100 : 0]
+    ];
+    funnelView.innerHTML = steps.map(([label, value, rate]) => `<div class="wb-funnel-step"><span>${escapeHtml(label)}</span><strong>${count(value)}</strong><small>${rate == null ? 'этап воронки' : `${rate.toFixed(1)}% от предыдущего этапа`}</small></div>`).join('');
+    const byProduct = new Map();
+    rows.forEach(row => {
+      const key = String(row.nm_id); const target = byProduct.get(key) || { nmId: key, views: 0, carts: 0, orders: 0, buyouts: 0, amount: 0 };
+      target.views += Number(row.view_count) || 0; target.carts += Number(row.cart_count) || 0;
+      target.orders += Number(row.order_count) || 0; target.buyouts += Number(row.buyout_count) || 0; target.amount += Number(row.order_sum) || 0;
+      byProduct.set(key, target);
+    });
+    const topProducts = [...byProduct.values()].sort((a, b) => b.orders - a.orders || b.amount - a.amount).slice(0, 10);
+    productsView.innerHTML = topProducts.length ? topProducts.map(row => {
+      const card = cardMap.get(row.nmId) || {};
+      return `<tr><td>${escapeHtml(card.title || 'Название не найдено')}</td><td>${escapeHtml(card.vendor_code || row.nmId)}</td><td>${count(row.views)}</td><td>${count(row.carts)}</td><td>${count(row.orders)}</td><td>${count(row.buyouts)}</td><td>${row.orders ? (row.buyouts / row.orders * 100).toFixed(1) : '0.0'}%</td><td>${money(row.amount)}</td></tr>`;
+    }).join('') : '<tr><td colspan="8" class="hint">За выбранный период нет данных воронки.</td></tr>';
+    const days = new Map();
+    rows.forEach(row => {
+      const day = days.get(row.date) || { orders: 0, buyouts: 0 };
+      day.orders += Number(row.order_count) || 0; day.buyouts += Number(row.buyout_count) || 0; days.set(row.date, day);
+    });
+    const canvas = document.getElementById('chart_wb_overview');
+    if (chartWbOverview) { chartWbOverview.destroy(); chartWbOverview = null; }
+    if (canvas && typeof Chart !== 'undefined') chartWbOverview = new Chart(canvas, {
+      type: 'line', data: { labels: [...days.keys()], datasets: [
+        { label: 'Заказы воронки', data: [...days.values()].map(day => day.orders), borderColor: '#a78bfa', backgroundColor: 'rgba(167,139,250,.12)', fill: true, tension: .28 },
+        { label: 'Выкупы воронки', data: [...days.values()].map(day => day.buyouts), borderColor: '#34d399', backgroundColor: 'transparent', tension: .28 }
+      ] }, options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false }, plugins: { legend: { labels: { color: '#ddd' } } }, scales: { x: { ticks: { color: '#999', maxTicksLimit: 10 } }, y: { beginAtZero: true, ticks: { color: '#999', precision: 0 } } } }
+    });
+    const privateStatus = document.getElementById('wb_overview_private_status');
+    if (privateStatus) privateStatus.textContent = 'Фактические выплаты, удержания и рекламные расходы доступны на соседней вкладке только при наличии защищённой сессии. Суммы воронки — оценка продаж, не финансовый итог.';
+    status.textContent = `Период ${from} — ${to} · строк воронки: ${rows.length} · остатки обновлены: ${stockDate || 'нет данных'}.`;
+  } catch (error) {
+    console.error('Ошибка сводки WB:', error);
+    status.textContent = 'Не удалось загрузить аналитику: ' + (error.message || 'ошибка подключения');
+    summary.innerHTML = ''; funnelView.innerHTML = ''; productsView.innerHTML = '<tr><td colspan="8" class="hint">Данные не загружены.</td></tr>';
+  }
+}
+
 async function renderFinanceDashboard() {
   const table = document.getElementById('finance-sales-table');
   const filterSelect = document.getElementById('fin_filter_product');
@@ -592,11 +682,16 @@ async function generateWbReport() {
     }
     let financeCount = 0;
     let adsCount = 0;
+    let financeReports = [];
+    let financeDetails = [];
+    let adMetrics = [];
     try {
       const [reports, details] = await Promise.all([
         selectAllRows(sb.from('wb_finance_reports').select('report_id,report_type,date_from,date_to,currency,retail_amount_sum,for_pay_sum,delivery_service_sum,paid_storage_sum,paid_acceptance_sum,penalty_sum,deduction_sum,additional_payment_sum,bank_payment_sum').gte('date_from', from).lte('date_to', to).eq('report_type', 1)),
         selectAllRows(sb.from('wb_finance_details').select('rrd_id,report_id,nm_id,vendor_code,title,document_type,quantity,retail_amount,for_pay,acquiring_fee,delivery_service,penalty,additional_payment,paid_storage,deduction,paid_acceptance,sale_date').gte('sale_date', from).lte('sale_date', to).order('sale_date', { ascending: true })),
       ]);
+      financeReports = reports;
+      financeDetails = details;
       financeCount = details.length;
       const reportColumns = ['ID отчёта', 'С даты', 'По дату', 'Оборот, ₽', 'К перечислению за товары, ₽', 'Логистика, ₽', 'Хранение, ₽', 'Приёмка, ₽', 'Штрафы, ₽', 'Удержания, ₽', 'Доп. начисления, ₽', 'Фактически к перечислению, ₽'];
       const reportRows = reports.map(row => [String(row.report_id), row.date_from, row.date_to, Number(row.retail_amount_sum) || 0, Number(row.for_pay_sum) || 0, Number(row.delivery_service_sum) || 0, Number(row.paid_storage_sum) || 0, Number(row.paid_acceptance_sum) || 0, Number(row.penalty_sum) || 0, Number(row.deduction_sum) || 0, Number(row.additional_payment_sum) || 0, Number(row.bank_payment_sum) || 0]);
@@ -609,6 +704,7 @@ async function generateWbReport() {
     }
     try {
       const ads = await selectAllRows(sb.from('wb_advertising_metrics').select('advert_id,nm_id,date,placement,conversion_type,views,clicks,ctr,cpc,spend,add_to_cart,orders,conversion_rate,units,attributed_sales,canceled,avg_position,drr_percent').gte('date', from).lte('date', to).order('date', { ascending: true }));
+      adMetrics = ads;
       adsCount = ads.length;
       if (ads.length) {
         const columns = ['Дата', 'Кампания', 'Артикул WB', 'Размещение', 'Атрибуция', 'Показы', 'Клики', 'CTR, %', 'CPC, ₽', 'Расход, ₽', 'Корзины', 'Заказы', 'Конверсия, %', 'Шт.', 'Атрибутированный оборот, ₽', 'Отмены', 'Позиция', 'ДРР, %'];
@@ -619,6 +715,38 @@ async function generateWbReport() {
       console.info('Private WB advertising data is not available for export:', privateError?.message || privateError);
     }
     if (!sheets.length) throw new Error('За выбранный период нет данных для отчёта');
+    const funnelTotals = funnel.reduce((sum, row) => {
+      sum.views += Number(row.view_count) || 0; sum.clicks += Number(row.open_count) || 0;
+      sum.carts += Number(row.cart_count) || 0; sum.orders += Number(row.order_count) || 0;
+      sum.orderAmount += Number(row.order_sum) || 0; sum.buyouts += Number(row.buyout_count) || 0;
+      sum.cancels += Number(row.cancel_count) || 0; return sum;
+    }, { views: 0, clicks: 0, carts: 0, orders: 0, orderAmount: 0, buyouts: 0, cancels: 0 });
+    const latestReport = [...financeReports].sort((a, b) => String(b.date_to || '').localeCompare(String(a.date_to || '')))[0];
+    const financeTotal = (key) => financeReports.reduce((sum, row) => sum + (Number(row[key]) || 0), 0);
+    const adTotal = (key) => adMetrics.reduce((sum, row) => sum + (Number(row[key]) || 0), 0);
+    const summaryRows = [
+      ['Период отчёта', from + ' — ' + to, 'Заданный пользователем период'],
+      ['Показы карточек', funnelTotals.views, 'Воронка WB; накопленные дневные показатели'],
+      ['Переходы в карточки', funnelTotals.clicks, 'Воронка WB'],
+      ['Добавления в корзину', funnelTotals.carts, 'Воронка WB'],
+      ['Заказы воронки, шт.', funnelTotals.orders, 'Не равно фактическим продажам или выплате'],
+      ['Сумма заказов воронки, ₽', funnelTotals.orderAmount, 'Оценка WB; не складывать с фактической выплатой'],
+      ['Выкупы воронки, шт.', funnelTotals.buyouts, 'Аналитическая воронка; сверяйте с финансовым отчётом'],
+      ['Отмены воронки, шт.', funnelTotals.cancels, 'Аналитическая воронка'],
+      ['Отчётов о реализации, шт.', financeReports.length, 'Общие финансовые отчёты WB типа 1'],
+      ['К перечислению по сводкам, ₽', financeTotal('bank_payment_sum'), 'Сумма банковских выплат по отчётам за период'],
+      ['Оборот по финансовым сводкам, ₽', financeTotal('retail_amount_sum'), 'Фактические финансовые отчёты WB'],
+      ['Логистика, ₽', financeTotal('delivery_service_sum'), 'Финансовые отчёты WB'],
+      ['Штрафы, ₽', financeTotal('penalty_sum'), 'Финансовые отчёты WB'],
+      ['Удержания, ₽', financeTotal('deduction_sum'), 'Финансовые отчёты WB'],
+      ['Хранение, ₽', financeTotal('paid_storage_sum'), 'Финансовые отчёты WB'],
+      ['Расход на рекламу, ₽', adTotal('spend'), 'Сумма сохранённых рекламных метрик; атрибуция кампаний не считается прибылью'],
+      ['Атрибутированные продажи рекламы, ₽', adTotal('attributed_sales'), 'Отдельная атрибуционная метрика; не прибавляется к выплатам WB'],
+      ['Строк финансовых операций', financeDetails.length, 'Детализация вынесена на отдельный лист'],
+      ['Строк рекламных метрик', adMetrics.length, 'Детализация вынесена на отдельный лист'],
+      ['Последний конец фин. отчёта', latestReport?.date_to || 'Нет данных', latestReport ? 'Сводные суммы выше агрегированы по выгруженным общим отчётам' : 'За период сводки WB не найдены'],
+    ];
+    sheets.unshift(spreadsheetMlSheet('Сводка', from + ' — ' + to + ' · сначала прочитайте примечания в третьем столбце', ['Показатель', 'Значение', 'Как читать'], summaryRows, [230, 165, 430]));
     const xml = '<?xml version="1.0" encoding="UTF-8"?><?mso-application progid="Excel.Sheet"?>' +
       '<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">' +
       '<Styles><Style ss:ID="Header"><Font ss:Bold="1" ss:Color="#FFFFFF"/><Interior ss:Color="#402D52" ss:Pattern="Solid"/></Style><Style ss:ID="Title"><Font ss:Bold="1" ss:Color="#FFFFFF" ss:Size="12"/><Interior ss:Color="#402D52" ss:Pattern="Solid"/></Style></Styles>' + sheets.join('') + '</Workbook>';

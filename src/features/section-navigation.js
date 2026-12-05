@@ -34,24 +34,29 @@ function showCompanyTab(id, btn) {
   if (id === "chat") {
     renderChats();
     if (!_currentChatId) {
-      document.getElementById("chat_window").style.display = "none";
-      document.querySelector("#company-chat > .card").style.display = "block";
+      document.getElementById('chat_active_view').style.display = 'none';
+      document.getElementById('chat_empty_state').style.display = 'flex';
+      document.getElementById('company-chat').classList.remove('has-active-chat');
     }
   } else if (id === "analytics") {
-    // Показываем вкладку "Остатки" внутри аналитики
-    const wbStocksBtn = document.querySelector('#company-analytics .tabs button[onclick*="stocks"]');
-    if (wbStocksBtn) {
-      showWbTab('stocks', wbStocksBtn);
+    // При входе показываем сводный экран аналитики WB
+    const wbOverviewBtn = document.getElementById('wb_tab_overview');
+    if (wbOverviewBtn) {
+      showWbTab('overview', wbOverviewBtn);
     }
   } else {
-    document.getElementById("chat_window").style.display = "none";
+    const activeView = document.getElementById('chat_active_view');
+    const emptyState = document.getElementById('chat_empty_state');
+    if (activeView) activeView.style.display = 'none';
+    if (emptyState) emptyState.style.display = 'flex';
+    document.getElementById('company-chat')?.classList.remove('has-active-chat');
     _currentChatId = null;
   }
 }
 
 function showWbTab(id, btn) {
   // Находим родительский контейнер аналитики через кнопку
-  const analyticsSection = btn.closest('#company-analytics');
+  const analyticsSection = btn?.closest('#company-analytics') || document.getElementById('company-analytics');
   if (!analyticsSection) return;
 
   // Скрываем все вкладки Wildberries только внутри этого раздела (только прямые дети)
@@ -68,11 +73,16 @@ function showWbTab(id, btn) {
   });
 
   // Показываем выбранную вкладку и активируем кнопку
-  document.getElementById('wb-' + id).classList.add('active');
+  const target = document.getElementById('wb-' + id);
+  if (!target) return;
+  target.classList.add('active');
   if (btn) btn.classList.add('active');
 
   // Загружаем данные для выбранной вкладки
   switch(id) {
+    case 'overview':
+      renderWbOverview();
+      break;
     case 'stocks':
       renderWbStocks();
       break;

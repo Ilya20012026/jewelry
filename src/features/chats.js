@@ -1,6 +1,48 @@
 let _currentChatId = null;
 let _pendingChatFile = null;
 let _notificationsPanelVisible = false;
+let _chatFilter = 'all';
+let _chatSendInFlight = false;
+
+const CHAT_READ_KEY_PREFIX = 'rusich_chat_reads_v1_';
+
+function getChatReadState(userId = getCurrentUser()?.id) {
+  if (userId == null) return {};
+  try { return JSON.parse(localStorage.getItem(CHAT_READ_KEY_PREFIX + String(userId)) || '{}') || {}; }
+  catch (_) { return {}; }
+}
+
+function markChatRead(chatId, messages = (data.messages || []).filter(message => String(message.chat_id) === String(chatId))) {
+  const user = getCurrentUser();
+  if (!user || !chatId) return;
+  const latest = messages.reduce((newest, message) => !newest || new Date(message.created_at || 0) > new Date(newest.created_at || 0) ? message : newest, null);
+  if (!latest) return;
+  const state = getChatReadState(user.id);
+  state[String(chatId)] = latest.created_at || new Date().toISOString();
+  try { localStorage.setItem(CHAT_READ_KEY_PREFIX + String(user.id), JSON.stringify(state)); } catch (_) {}
+}
+
+function countUnreadChatMessages(chatId, messages, userId, readState) {
+  const readAt = readState[String(chatId)] ? new Date(readState[String(chatId)]).getTime() : 0;
+  if (!Number.isFinite(readAt)) return messages.filter(message => String(message.sender_id) !== String(userId)).length;
+  return messages.filter(message => String(message.sender_id) !== String(userId) && new Date(message.created_at || 0).getTime() > readAt).length;
+}
+
+function setChatFilter(filter, button) {
+  _chatFilter = ['all', 'unread', 'pinned'].includes(filter) ? filter : 'all';
+  document.querySelectorAll('.messenger-filters [data-chat-filter]').forEach(item => item.classList.toggle('active', item === button || item.dataset.chatFilter === _chatFilter));
+  renderChats();
+}
+
+function formatChatListTime(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const now = new Date();
+  return date.toDateString() === now.toDateString()
+    ? date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+    : date.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
+}
 
 function renderChats() {
   const listEl = document.getElementById("chats_list");
@@ -14,40 +56,103 @@ function renderChats() {
     const myChatIds = new Set((data.chat_participants || []).filter(p => String(p.employee_id) === String(user.id)).map(p => String(p.chat_id)));
     chats = chats.filter(c => myChatIds.has(String(c.id)) || c.type === "announcements" || c.type === "general");
   }
-  const lastMessage = chatId => (data.messages || []).filter(message => String(message.chat_id) === String(chatId))
-    .sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0))[0];
+  const messagesByChat = new Map();
+  (data.messages || []).forEach(message => {
+    const key = String(message.chat_id);
+    if (!messagesByChat.has(key)) messagesByChat.set(key, []);
+    messagesByChat.get(key).push(message);
+  });
+  const participantsByChat = new Map();
+  (data.chat_participants || []).forEach(participant => {
+    const key = String(participant.chat_id);
+    participantsByChat.set(key, (participantsByChat.get(key) || 0) + 1);
+  });
+  const readState = getChatReadState(user.id);
+  const search = (document.getElementById('chat_search')?.value || '').trim().toLocaleLowerCase('ru-RU');
   chats.sort((a, b) => {
     if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-    return new Date(lastMessage(b.id)?.created_at || b.updatedAt || 0) - new Date(lastMessage(a.id)?.created_at || a.updatedAt || 0);
+    const aLast = (messagesByChat.get(String(a.id)) || []).reduce((last, item) => !last || new Date(item.created_at || 0) > new Date(last.created_at || 0) ? item : last, null);
+    const bLast = (messagesByChat.get(String(b.id)) || []).reduce((last, item) => !last || new Date(item.created_at || 0) > new Date(last.created_at || 0) ? item : last, null);
+    return new Date(bLast?.created_at || b.updatedAt || 0) - new Date(aLast?.created_at || a.updatedAt || 0);
   });
 
-  if (chats.length === 0) { listEl.innerHTML = `<p class="hint">Нет чатов. Нажмите «+ Создать чат».</p>`; return; }
+  const unreadTotal = chats.reduce((total, chat) => total + countUnreadChatMessages(chat.id, messagesByChat.get(String(chat.id)) || [], user.id, readState), 0);
+  const summary = document.getElementById('chat_list_summary');
+  if (summary) summary.textContent = unreadTotal ? `${chats.length} чатов · ${unreadTotal} непрочитанных` : `${chats.length} чатов · всё прочитано`;
+
+  chats = chats.filter(chat => {
+    const messages = messagesByChat.get(String(chat.id)) || [];
+    const unread = countUnreadChatMessages(chat.id, messages, user.id, readState);
+    if (_chatFilter === 'unread' && !unread) return false;
+    if (_chatFilter === 'pinned' && !chat.pinned) return false;
+    if (search) {
+      const haystack = [chat.title, ...messages.slice(-40).map(message => message.text || message.file_name || '')].join(' ').toLocaleLowerCase('ru-RU');
+      if (!haystack.includes(search)) return false;
+    }
+    return true;
+  });
+  const empty = document.getElementById('chats_empty');
+  if (empty) empty.style.display = chats.length ? 'none' : 'block';
+  if (!chats.length) { listEl.innerHTML = ''; return; }
 
   listEl.innerHTML = chats.map(c => {
-    const parts = (data.chat_participants || []).filter(p => String(p.chat_id) === String(c.id));
-    const partsCount = parts.length;
-    const chatMessages = (data.messages || []).filter(m => String(m.chat_id) === String(c.id));
+    const chatMessages = messagesByChat.get(String(c.id)) || [];
     const msgCount = chatMessages.length;
     const latest = chatMessages.reduce((newest, message) => !newest || new Date(message.created_at || 0) > new Date(newest.created_at || 0) ? message : newest, null);
     const preview = latest ? (latest.text || (latest.file_name ? '📎 ' + latest.file_name : 'Вложение')).replace(/\s+/g, ' ').slice(0, 76) : 'Начните переписку';
-    return `<div class="chat-item ${c.pinned ? 'pinned' : ''}" onclick="openChat('${c.id}')">
-        <div class="chat-item-info">
-          <div class="chat-item-title">${escapeHtml(c.title || "Без названия")}</div>
-          <div class="chat-item-preview">${escapeHtml(preview)}</div>
-          <div class="chat-item-meta">${partsCount > 0 ? partsCount + " участн." : "без участников"} ${msgCount > 0 ? " · " + msgCount + " сообщ." : ""}</div>
-        </div>${c.pinned ? '<span class="chat-item-badge">закреплён</span>' : ''}</div>`;
+    const unread = countUnreadChatMessages(c.id, chatMessages, user.id, readState);
+    const chatId = escapeHtml(String(c.id));
+    const active = String(c.id) === String(_currentChatId);
+    const typeLabel = c.type === 'announcements' ? 'Объявления' : c.type === 'general' ? 'Общий чат' : `${participantsByChat.get(String(c.id)) || 0} участников`;
+    return `<div class="chat-item ${c.pinned ? 'pinned' : ''} ${active ? 'active' : ''} ${unread ? 'has-unread' : ''}" role="button" tabindex="0" aria-current="${active ? 'true' : 'false'}" data-chat-id="${chatId}" onclick="openChat(this.dataset.chatId)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openChat(this.dataset.chatId)}">
+        <span class="chat-item-avatar" aria-hidden="true">${c.type === 'announcements' ? '◈' : c.type === 'general' ? '◎' : '✉'}</span>
+        <span class="chat-item-info">
+          <span class="chat-item-heading"><span class="chat-item-title">${escapeHtml(c.title || "Без названия")}</span><time class="chat-item-time">${formatChatListTime(latest?.created_at || c.updatedAt)}</time></span>
+          <span class="chat-item-preview">${escapeHtml(preview)}</span>
+          <span class="chat-item-meta">${escapeHtml(typeLabel)}${msgCount ? ` · ${msgCount} сообщ.` : ''}</span>
+        </span>
+        <span class="chat-item-trailing">${unread ? `<span class="chat-unread-badge" aria-label="${unread} непрочитанных">${unread > 99 ? '99+' : unread}</span>` : ''}${c.pinned ? '<span class="chat-item-badge" title="Закреплён">◆</span>' : ''}${isAdmin && c.type !== 'announcements' && c.type !== 'general' ? `<span class="chat-item-actions"><button class="chat-list-action" title="${c.pinned ? 'Открепить' : 'Закрепить'}" aria-label="${c.pinned ? 'Открепить чат' : 'Закрепить чат'}" onclick="event.stopPropagation();toggleChatPin('${chatId}')">${c.pinned ? '★' : '☆'}</button><button class="chat-list-action" title="В архив" aria-label="Архивировать чат" onclick="event.stopPropagation();archiveChat('${chatId}')">⌄</button></span>` : ''}</span>
+      </div>`;
   }).join("");
+}
+
+function toggleChatPin(chatId) {
+  const chat = (data.chats || []).find(item => String(item.id) === String(chatId));
+  if (!chat || getCurrentUser()?.role !== 'admin') return;
+  chat.pinned = !chat.pinned;
+  chat.updatedAt = new Date().toISOString();
+  save(true);
+  renderChats();
+}
+
+function archiveChat(chatId) {
+  const chat = (data.chats || []).find(item => String(item.id) === String(chatId));
+  if (!chat || getCurrentUser()?.role !== 'admin' || ['announcements', 'general'].includes(chat.type)) return;
+  chat.archived = true;
+  chat.updatedAt = new Date().toISOString();
+  if (String(_currentChatId) === String(chat.id)) closeChatWindow();
+  save(true);
+  renderChats();
+  showToast('Чат перенесён в архив', 'success');
 }
 
 function createCustomChat() {
   const user = getCurrentUser();
   if (!user || user.role !== "admin") return alert("Только руководитель может создавать чаты");
-  const title = prompt("Название чата:");
-  if (!title || !title.trim()) return;
+  const titleInput = document.getElementById('chat_new_title');
+  const title = titleInput ? titleInput.value.trim() : prompt("Название чата:");
+  if (!title || !title.trim()) { titleInput?.focus(); return; }
   const newChat = { id: "c_" + Date.now() + "_" + Math.floor(Math.random()*1000), type: "custom", title: title.trim(), linked_id: null, linked_type: null, pinned: false, created_by: String(user.id), updatedAt: new Date().toISOString() };
   data.chats = data.chats || []; data.chats.push(newChat);
-  save(); renderChats(); showToast("✅ Чат создан: " + title, "success");
+  if (titleInput) titleInput.value = '';
+  data.chat_participants = data.chat_participants || [];
+  data.chat_participants.push({ chat_id: newChat.id, employee_id: String(user.id) });
+  save(true); renderChats(); openChat(newChat.id); showToast("Чат создан: " + title, "success");
 }
+
+document.getElementById('chat_new_title')?.addEventListener('keydown', event => {
+  if (event.key === 'Enter') { event.preventDefault(); createCustomChat(); }
+});
 
 async function openTaskChat(linkedId, title) {
   const user = getCurrentUser();
@@ -61,27 +166,7 @@ async function openTaskChat(linkedId, title) {
     save(); renderChats(); showToast("✅ Чат для задачи создан", "success");
   }
 
-  // 1. Переключаем главный раздел на "Компания"
-  const companyBtn = document.querySelector(".main-tabs button[onclick*='company']");
-  if (companyBtn) showMain("company", companyBtn);
-
-  // 2. Находим кнопку "Сообщения" в верхней панели и нажимаем её
-  const companyTabs = document.getElementById('company-tabs');
-  if (companyTabs) {
-    const chatBtn = Array.from(companyTabs.querySelectorAll('button')).find(b => b.textContent.includes('Сообщения'));
-    if (chatBtn) {
-      // Вызываем showCompanyTab, чтобы правильно переключить вкладку
-      showCompanyTab('chat', chatBtn);
-    }
-  }
-
-  // 3. Открываем сам чат
-  _currentChatId = chat.id;
-  document.getElementById("chat_title").textContent = chat.title || "Без названия";
-  document.querySelector("#company-chat > .card").style.display = "none";
-  document.getElementById("chat_window").style.display = "block";
-  renderChatParticipants(chat.id);
-  renderChatMessages(chat.id);
+  openChat(chat.id);
 }
 
 function deleteCurrentChat() {
@@ -105,42 +190,21 @@ function openChat(chatId) {
   const companyBtn = document.querySelector(".main-tabs button[onclick*='company']");
   if (companyBtn) showMain("company", companyBtn);
 
-  // 2. Принудительно скрываем ВСЕ вкладки внутри раздела "Компания"
-  document.querySelectorAll("#main-company > .tab").forEach(t => {
-    t.classList.remove("active");
-    t.style.display = "none";
-  });
-
-  // 3. Снимаем активность со всех кнопок в верхней панели (company-tabs)
   const companyTabs = document.getElementById('company-tabs');
-  if (companyTabs) {
-    companyTabs.querySelectorAll('button').forEach(b => b.classList.remove('active'));
-  }
-
-  // 4. Включаем только вкладку "Сообщения"
-  const chatTab = document.getElementById("company-chat");
-  if (chatTab) {
-    chatTab.classList.add("active");
-    chatTab.style.display = "block";
-  }
-
-  // 5. Активируем кнопку "Сообщения" в верхней панели
-  if (companyTabs) {
-    const chatBtn = Array.from(companyTabs.querySelectorAll('button')).find(b => b.textContent.includes('Сообщения'));
-    if (chatBtn) chatBtn.classList.add('active');
-  }
-
-  // 6. Устанавливаем ID чата и показываем окно переписки
-  _currentChatId = chatId;
-  document.getElementById("chat_title").textContent = chat.title || "Без названия";
-
-  // Скрываем карточку со списком чатов и показываем окно чата
-  const chatListCard = document.querySelector("#company-chat > .card");
-  if (chatListCard) chatListCard.style.display = "none";
-  document.getElementById("chat_window").style.display = "block";
-
+  const chatBtn = companyTabs && Array.from(companyTabs.querySelectorAll('button')).find(b => b.textContent.includes('Сообщения'));
+  if (typeof showCompanyTab === 'function') showCompanyTab('chat', chatBtn);
+  _currentChatId = String(chatId);
+  document.getElementById('company-chat')?.classList.add('has-active-chat');
+  const emptyState = document.getElementById('chat_empty_state');
+  const activeView = document.getElementById('chat_active_view');
+  if (emptyState) emptyState.style.display = 'none';
+  if (activeView) activeView.style.display = 'flex';
+  const title = document.getElementById("chat_title");
+  if (title) title.textContent = chat.title || "Без названия";
   renderChatParticipants(chatId);
   renderChatMessages(chatId);
+  markChatRead(chatId);
+  renderChats();
   const input = document.getElementById('chat_input');
   if (input && !input.dataset.enterSendBound) {
     input.addEventListener('keydown', event => {
@@ -156,11 +220,11 @@ function openChat(chatId) {
 
 function closeChatWindow() {
   _currentChatId = null;
-  document.getElementById("chat_window").style.display = "none";
-
-  // Возвращаем карточку со списком чатов
-  const chatListCard = document.querySelector("#company-chat > .card");
-  if (chatListCard) chatListCard.style.display = "block";
+  document.getElementById('company-chat')?.classList.remove('has-active-chat');
+  const activeView = document.getElementById('chat_active_view');
+  const emptyState = document.getElementById('chat_empty_state');
+  if (activeView) activeView.style.display = 'none';
+  if (emptyState) emptyState.style.display = 'flex';
 
   // Если мы не в архиве чатов, перерисовываем основной список
   const archivedChatsTab = document.getElementById("service-archive_chats");
@@ -176,30 +240,33 @@ function renderChatMessages(chatId) {
   const messages = (data.messages || []).filter(m => String(m.chat_id) === String(chatId)).sort((a, b) => (a.created_at ? new Date(a.created_at).getTime() : 0) - (b.created_at ? new Date(b.created_at).getTime() : 0));
   if (messages.length === 0) { el.innerHTML = `<p class="hint" style="text-align:center;">Пока нет сообщений. Напишите первым!</p>`; return; }
 
+  let lastDay = '';
   el.innerHTML = messages.map(m => {
     const isOwn = String(m.sender_id) === myId;
-    const timeStr = m.created_at ? new Date(m.created_at).toLocaleString("ru-RU", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" }) : "";
+    const messageDate = m.created_at ? new Date(m.created_at) : null;
+    const dayKey = messageDate && !Number.isNaN(messageDate.getTime()) ? localDateKey(messageDate) : '';
+    const dayLabel = dayKey === localDateKey() ? 'Сегодня' : dayKey === localDateKey(new Date(Date.now() - 86400000)) ? 'Вчера' : messageDate?.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }) || '';
+    const divider = dayKey && dayKey !== lastDay ? `<div class="chat-day-divider"><span>${escapeHtml(dayLabel)}</span></div>` : '';
+    lastDay = dayKey || lastDay;
+    const timeStr = messageDate && !Number.isNaN(messageDate.getTime()) ? messageDate.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }) : "";
     let fileHtml = "";
     if (m.file_url) {
       const isImage = (m.file_type || "").startsWith("image/") || /\.(jpg|jpeg|png|gif|webp)$/i.test(m.file_name || "");
-      if (isImage) fileHtml = `<div class="chat-message-file"><img src="${escapeHtml(m.file_url)}" onclick="window.open('${escapeHtml(m.file_url)}','_blank')" alt=""></div>`;
-      else fileHtml = `<div class="chat-message-file">📎 <a href="${escapeHtml(m.file_url)}" target="_blank">${escapeHtml(m.file_name || "Файл")}</a></div>`;
+      if (isImage) fileHtml = `<div class="chat-message-file"><img src="${escapeHtml(m.file_url)}" onclick="window.open(this.src,'_blank','noopener')" alt="${escapeHtml(m.file_name || 'Изображение')}" loading="lazy"></div>`;
+      else fileHtml = `<a class="chat-message-attachment" href="${escapeHtml(m.file_url)}" target="_blank" rel="noopener noreferrer"><span aria-hidden="true">📎</span><span>${escapeHtml(m.file_name || "Файл")}</span></a>`;
     }
     const senderEmp = (data.employees || []).find(emp => String(emp.id) === String(m.sender_id));
-    const avatarHtml = senderEmp ? getAvatarHtml(senderEmp, 24) : getAvatarHtml({id: m.sender_id, name: m.sender_name || "—"}, 24);
-    return `<div class="chat-message ${isOwn ? 'own' : ''}">
-        <div class="chat-message-header" style="display:flex; align-items:center; gap:8px;">
-          ${avatarHtml}
-          <span class="chat-message-sender">${escapeHtml(m.sender_name || "—")}</span>
-          <span class="chat-message-time">${timeStr}</span>
-        </div>
-        ${m.text ? `<div class="chat-message-text">${escapeHtml(m.text)}</div>` : ""}${fileHtml}</div>`;
+    const avatarHtml = senderEmp ? getAvatarHtml(senderEmp, 28) : getAvatarHtml({id: m.sender_id, name: m.sender_name || "—"}, 28);
+    return `${divider}<article class="chat-message ${isOwn ? 'own' : ''}">
+        <div class="chat-message-header">${avatarHtml}<span class="chat-message-sender">${escapeHtml(m.sender_name || "—")}</span><time class="chat-message-time">${timeStr}</time></div>
+        ${m.text ? `<div class="chat-message-text">${escapeHtml(m.text)}</div>` : ""}${fileHtml}</article>`;
   }).join("");
   el.scrollTop = el.scrollHeight;
+  if (String(_currentChatId) === String(chatId)) markChatRead(chatId, messages);
 }
 
 async function sendMessage() {
-  if (!_currentChatId) return;
+  if (!_currentChatId || _chatSendInFlight) return;
   let user = getCurrentUser();
   if (!user) {
     try { const sb = await initCloud(); if (sb) { const { data: remote } = await sb.from("employees").select("*"); if (remote && remote.length > 0) { data.employees = remote; await saveData(data); user = getCurrentUser(); } } } catch (e) { console.error("Ошибка pull employees:", e); }
@@ -207,6 +274,9 @@ async function sendMessage() {
   if (!user) { const raw = localStorage.getItem("jewelry_auth"); if (raw) { try { user = JSON.parse(raw); } catch(e) {} } if (!user) return alert("Войдите заново"); }
   const input = document.getElementById("chat_input"); const text = (input.value || "").trim();
   if (!text && !_pendingChatFile) return;
+  _chatSendInFlight = true;
+  const sendButton = document.getElementById('chat_send_btn');
+  if (sendButton) sendButton.disabled = true;
   const msg = { id: "m_" + Date.now() + "_" + Math.floor(Math.random()*1000), chat_id: _currentChatId, sender_id: String(user.id), sender_name: user.name + (user.role === "admin" ? " (админ)" : ""), text: text || null, file_url: _pendingChatFile ? _pendingChatFile.url : null, file_name: _pendingChatFile ? _pendingChatFile.name : null, file_type: _pendingChatFile ? _pendingChatFile.type : null, created_at: new Date().toISOString(), updatedAt: new Date().toISOString() };
   data.messages = data.messages || []; data.messages.push(msg);
 
@@ -237,16 +307,32 @@ async function sendMessage() {
     }
   });
 
+  const chatId = _currentChatId;
   input.value = "";
   input.style.height = "auto";
   _pendingChatFile = null; document.getElementById("chat_file_status").textContent = "";
-  save(); renderChatMessages(_currentChatId);
-  try { const sb = await initCloud(); if (sb) { await sb.from('messages').upsert(msg); } } catch (e) { console.error("Ошибка мгновенной отправки:", e); }
+  try {
+    await saveData(data);
+    renderChatMessages(chatId); renderChats();
+    const sb = navigator.onLine ? await initCloud() : null;
+    if (!sb) throw new Error('Соединение с облаком недоступно');
+    const { error } = await sb.from('messages').upsert(msg);
+    if (error) throw error;
+    showToast('Сообщение отправлено', 'success');
+  } catch (e) {
+    console.error("Ошибка мгновенной отправки:", e);
+    if (window.__scheduleAutosync) window.__scheduleAutosync();
+    showToast('Сообщение сохранено на устройстве и будет отправлено после восстановления связи', 'warn');
+  } finally {
+    _chatSendInFlight = false;
+    if (sendButton) sendButton.disabled = false;
+  }
 }
 
 async function uploadChatFile(input) {
   const file = input.files[0]; if (!file) return;
   const statusEl = document.getElementById("chat_file_status");
+  if (file.size > 20 * 1024 * 1024) { statusEl.textContent = 'Файл превышает лимит 20 МБ'; statusEl.style.color = '#f87171'; input.value = ''; return; }
   statusEl.textContent = "Загрузка файла: " + file.name + "..."; statusEl.style.color = "#b7791f";
   try {
     const sb = await initCloud(); if (!sb) throw new Error("Нет клиента Supabase");
