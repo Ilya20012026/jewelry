@@ -185,6 +185,12 @@ function openChat(chatId) {
   const user = getCurrentUser(); if (!user) return;
   const chat = (data.chats || []).find(c => String(c.id) === String(chatId));
   if (!chat) return alert("Чат не найден");
+  if (_pendingChatFile?.chatId && String(_pendingChatFile.chatId) !== String(chatId)) {
+    _pendingChatFile = null;
+    const fileStatus = document.getElementById('chat_file_status');
+    if (fileStatus) fileStatus.textContent = '';
+    showToast('Незавершённое вложение сброшено при переходе в другой чат.', 'info');
+  }
 
   // 1. Переключаем главный раздел на "Компания"
   const companyBtn = document.querySelector(".main-tabs button[onclick*='company']");
@@ -285,7 +291,7 @@ async function sendMessage() {
   let match;
   const mentionedNames = new Set();
 
-  while ((match = mentionRegex.exec(msg.text)) !== null) {
+  while (msg.text && (match = mentionRegex.exec(msg.text)) !== null) {
     mentionedNames.add(match[1]);
   }
 
@@ -341,7 +347,7 @@ async function uploadChatFile(input) {
     const { error: uploadError } = await sb.storage.from('chat-files').upload(fileName, file, { cacheControl: '3600', upsert: false });
     if (uploadError) throw uploadError;
     const { data: urlData } = sb.storage.from('chat-files').getPublicUrl(fileName);
-    _pendingChatFile = { url: urlData.publicUrl, name: file.name, type: file.type || "application/octet-stream" };
+    _pendingChatFile = { url: urlData.publicUrl, name: file.name, type: file.type || "application/octet-stream", chatId: String(_currentChatId) };
     statusEl.textContent = "✅ Файл готов к отправке: " + file.name; statusEl.style.color = "#2f855a";
   } catch (e) { console.error("Ошибка загрузки:", e); statusEl.textContent = "❌ Ошибка: " + e.message; statusEl.style.color = "#c53030"; }
 }
