@@ -112,18 +112,29 @@ function delChecklistItem(index) {
 }
 
 // 3. Логика приветствия (вызывается при входе)
+function getShiftPromptDismissalKey(userId, date = localDateKey()) {
+  return `rusich_shift_prompt_dismissed_v1_${String(userId)}_${date}`;
+}
+
+function dismissShiftPrompt(userId, date = localDateKey()) {
+  try { localStorage.setItem(getShiftPromptDismissalKey(userId, date), '1'); } catch (_) {}
+}
+
 function checkShiftStart() {
   const user = getCurrentUser();
   if (!user) return;
   const modal = document.getElementById("shift_start_modal");
   if (!modal || modal.style.display === "flex") return;
   const today = localDateKey();
+  try {
+    if (localStorage.getItem(getShiftPromptDismissalKey(user.id, today)) === '1') return;
+  } catch (_) {}
 
   // Проверяем, есть ли уже запись о смене на сегодня
   const existingShift = (data.shifts || []).find(s => String(s.employee_id) === String(user.id) && s.date === today);
 
-  // Если уже открыта (active) или закрыта (closed) — ничего не показываем
-  if (existingShift && (existingShift.status === "active" || existingShift.status === "closed")) return;
+  // Если уже зарегистрирована или сотрудник выбрал «Просто зашел» — не повторяем плашку.
+  if (existingShift && ["active", "closed", "passing"].includes(existingShift.status)) return;
 
   const ss = user.shift_settings || {};
   if (ss.enabled === false) return; // Если контроль выключен — ничего не показываем
@@ -145,6 +156,7 @@ function checkShiftStart() {
     const btnContainer = document.querySelector("#shift_start_modal button");
     btnContainer.textContent = "Понятно, зайти";
     btnContainer.onclick = () => {
+      dismissShiftPrompt(user.id, today);
       document.getElementById("shift_start_modal").style.display = "none";
     };
 
@@ -259,6 +271,7 @@ async function startWorkDay(isPassing = false) {
     if (existing) data.shifts[existingIndex] = shift;
     else data.shifts.push(shift);
     save();
+    if (isPassing) dismissShiftPrompt(user.id, today);
     document.getElementById('shift_start_modal').style.display = 'none';
     showToast(isPassing ? '👀 Вы зашли просто посмотреть. Смена не открыта.' : '🚀 Рабочий день начат!', isPassing ? 'info' : 'success');
   } finally {

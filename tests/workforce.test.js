@@ -102,6 +102,55 @@ test('shift checklist completion is snapshotted with timestamp and employee iden
   assert.deepEqual(saves, [true]);
 });
 
+test('a shift marked as visit-only does not reopen the shift prompt on the same day', () => {
+  const user = { id: 7, name: 'Илья', shift_settings: { enabled: true } };
+  const modal = { style: { display: 'none' } };
+  const context = {
+    data: { shifts: [{ id: 's-1', employee_id: 7, date: '2026-12-05', status: 'passing' }] },
+    Date,
+    getCurrentUser: () => user,
+    localDateKey: () => '2026-12-05',
+    localStorage: { getItem: () => null, setItem() {} },
+    document: { getElementById: id => id === 'shift_start_modal' ? modal : null },
+    setInterval() {},
+  };
+  vm.createContext(context);
+  runFeature(context, 'shifts.js');
+
+  context.checkShiftStart();
+  assert.equal(modal.style.display, 'none');
+});
+
+test('dismissing the early shift reminder suppresses it for that user and day', () => {
+  const user = { id: 7, name: 'Илья', shift_settings: { enabled: true, work_start: '09:30' } };
+  const modal = { style: { display: 'none' } };
+  const button = { textContent: '', onclick: null };
+  const tasks = { innerHTML: '' };
+  const stored = new Map();
+  const context = {
+    data: { shifts: [], settings: [{}] },
+    Date: class extends Date { constructor(...args) { super(...(args.length ? args : [2026, 11, 5, 8, 0])); } },
+    getCurrentUser: () => user,
+    localDateKey: () => '2026-12-05',
+    localStorage: { getItem: key => stored.get(key) || null, setItem: (key, value) => stored.set(key, value) },
+    getTasksForDay: () => [],
+    document: {
+      getElementById(id) { return id === 'shift_start_modal' ? modal : id === 'shift_greeting' || id === 'shift_status_text' ? { textContent: '' } : tasks; },
+      querySelector(selector) { assert.equal(selector, '#shift_start_modal button'); return button; },
+    },
+    setInterval() {},
+  };
+  vm.createContext(context);
+  runFeature(context, 'shifts.js');
+
+  context.checkShiftStart();
+  assert.equal(modal.style.display, 'flex');
+  button.onclick();
+  assert.equal(modal.style.display, 'none');
+  context.checkShiftStart();
+  assert.equal(modal.style.display, 'none');
+});
+
 test('backup import validates structure and fills missing built-in collections without dropping WB data', () => {
   const elements = new Map();
   const alerts = [];
