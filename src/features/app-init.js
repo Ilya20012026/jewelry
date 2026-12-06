@@ -6,6 +6,9 @@ async function initApp() {
     ensureDeletedStruct(data);
     stampUpdatedAt(data);
     renderAll();
+    if (typeof renderIndividualOrderMaterialSelect === 'function') renderIndividualOrderMaterialSelect();
+    if (typeof renderIndividualOrders === 'function') renderIndividualOrders();
+    if (typeof loadIndividualOrdersCloud === 'function') loadIndividualOrdersCloud();
 
     (async () => {
       try {
@@ -122,6 +125,10 @@ async function initApp() {
     }
 
     console.log("✅ Приложение запущено.");
+    if (typeof importWbFbsOrders === 'function') {
+      importWbFbsOrders();
+      setInterval(importWbFbsOrders, 5 * 60 * 1000);
+    }
 
   } catch (e) {
     console.error("Критическая ошибка инициализации:", e);

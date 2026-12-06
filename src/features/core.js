@@ -7,7 +7,8 @@ const EMPTY_DATA = {
   boards: [], columns: [], board_tasks: [],
   notifications: [],
   settings: [{ id: "main", work_start: "09:30", lunch_start: "13:00", lunch_end: "13:45", work_end: "16:40", checklist: ["Помыть стол", "Убрать инструменты"] }],
-  shifts: []
+  shifts: [],
+  individual_orders: [], individual_order_archive: []
 };
 
 let data = JSON.parse(JSON.stringify(EMPTY_DATA));

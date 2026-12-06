@@ -56,6 +56,17 @@
     </div>
 
     <div id="batches" class="tab">
+      <div class="card">
+        <h3>Индивидуальные заказы · квитанция БО‑10</h3>
+        <p class="hint">Создайте заказ, распечатайте квитанцию и завершите его после выполнения — материал спишется один раз в отдельный журнал.</p>
+        <div class="row"><input id="io_customer" placeholder="ФИО заказчика" style="flex:2"><input id="io_phone" placeholder="Телефон" style="flex:1"><input id="io_due" type="date" title="Срок готовности"></div>
+        <div class="row"><input id="io_item" placeholder="Изделие / описание заказа" style="flex:2"><input id="io_metal" placeholder="Металл, проба" style="flex:1"><input id="io_weight" type="number" min="0" step="0.001" placeholder="Вес, г" style="width:130px"></div>
+        <div class="row"><input id="io_work" placeholder="Работы / пожелания" style="flex:2"><input id="io_total" type="number" min="0" step="0.01" placeholder="Стоимость, ₽" style="width:150px"><input id="io_prepay" type="number" min="0" step="0.01" placeholder="Предоплата, ₽" style="width:150px"></div>
+        <div class="row"><select id="io_material" style="flex:2"></select><input id="io_material_qty" type="number" min="0" step="0.001" placeholder="Материал, кол-во" style="width:160px"><button class="action" onclick="addIndividualOrderMaterial()">Добавить расход</button></div>
+        <div id="io_material_rows" class="hint"></div>
+        <div class="row"><input id="io_note" placeholder="Примечание производства" style="flex:2"><button class="action ok" onclick="createIndividualOrder()">Создать БО‑10</button></div>
+        <div id="individual_orders_list"></div>
+      </div>
       <details class="card" style="padding: 0; overflow: hidden;">
         <summary style="padding: 20px 24px; cursor: pointer; list-style: none; display: flex; justify-content: space-between; align-items: center;">
           <h3 style="margin: 0; border: none; padding: 0;">СОЗДАТЬ ПРОИЗВОДСТВЕННОЕ ЗАДАНИЕ</h3>

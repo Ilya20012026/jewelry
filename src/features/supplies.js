@@ -1,6 +1,56 @@
 let _pendingSupplyPdf = null;
 let _pendingSupplyPhotos = [];
 
+let _wbFbsImportBusy = false;
+async function importWbFbsOrders() {
+  if (_wbFbsImportBusy || !navigator.onLine) return;
+  _wbFbsImportBusy = true;
+  try {
+    const sb = await initCloud(); if (!sb) return;
+    const { data: orders, error } = await sb.from('wb_fbs_orders').select('*').order('created_at', { ascending: true }).limit(500);
+    if (error) throw error;
+    data.supplies = data.supplies || []; data.tasks = data.tasks || [];
+    let added = 0;
+    for (const order of orders || []) {
+      if ((data.supplies || []).some(s => String(s.wbOrderId) === String(order.id))) continue;
+      const product = (data.products || []).find(p => String(p.article || '').trim().toLowerCase() === String(order.article || '').trim().toLowerCase());
+      const stockItem = product && (data.stock || []).find(st => String(st.productId) === String(product.id) && +st.remaining >= 1);
+      const date = order.created_at ? localDateKey(new Date(order.created_at)) : localDateKey();
+      const id = uid();
+      const title = `Поставка ФБС · заказ WB ${order.id}`;
+      const itemName = product ? `${product.article ? product.article + ' · ' : ''}${product.name}` : (order.article || `nmId ${order.nm_id || 'неизвестен'}`);
+      const supply = {
+        id, title, date, counterparty_id: null, counterparty_name: 'Wildberries · ФБС', responsible: '',
+        status: 'new', items: [{ stockId: stockItem ? stockItem.id : null, qty: 1, productName: itemName }],
+        photos: [], note: `Заказ WB #${order.id}; артикул ${order.article || '—'}; nmId ${order.nm_id || '—'}; цена ${(+order.price || 0).toLocaleString('ru-RU')} ₽; склад ${(order.warehouse_names || []).join(', ') || order.warehouse_id || '—'}${!stockItem ? '; изделие/остаток не сопоставлены — требуется проверить карточку и склад' : ''}`,
+        wbOrderId: String(order.id), wbArticle: order.article || '', wbNmId: order.nm_id, wbPrice: order.price,
+        updatedAt: new Date().toISOString()
+      };
+      data.supplies.push(supply);
+      data.tasks.push({ id: uid(), type: 'supply_task', title, date_start: date, date_end: date, responsible: '', note: supply.note, done: false, supplyId: id, wbOrderId: String(order.id), updatedAt: new Date().toISOString() });
+      added++;
+    }
+    if (added) {
+      save();
+      if (typeof renderSupplies === 'function') renderSupplies();
+      if (typeof renderCalendar === 'function') renderCalendar();
+      showToast(`Получено новых заказов WB ФБС: ${added}`, 'info');
+    }
+  } catch (error) {
+    console.warn('WB FBS импорт недоступен. Проверьте миграцию и доступ к wb_fbs_orders:', error.message);
+  } finally { _wbFbsImportBusy = false; }
+}
+
+function shipFbsSupply(id) {
+  const supply = (data.supplies || []).find(s => String(s.id) === String(id));
+  if (!supply || !supply.wbOrderId) return;
+  if (supply.status === 'done') return showToast('Заказ уже списан со склада', 'info');
+  supply.status = 'sent';
+  supply.shippedAt = new Date().toISOString();
+  save();
+  finishSupply(id);
+}
+
 // Обновляем функцию инициализации приложения для загрузки категорий
 
 
@@ -292,7 +342,7 @@ function renderSupplies() {
   } else {
     listEl.innerHTML = active.map(s => {
       // Находим контрагента по ID
-      let counterpartyName = "Контрагент не выбран";
+      let counterpartyName = s.counterparty_name || "Контрагент не выбран";
       if (s.counterparty_id) {
         const counterparty = data.contractors.find(c => String(c.id) === String(s.counterparty_id));
         counterpartyName = counterparty ? counterparty.name : "Контрагент не найден";
@@ -307,11 +357,13 @@ function renderSupplies() {
             <div style="font-size:13px; margin-bottom:8px; color: #09090b;">
               <b>Состав:</b> ${(s.items || []).map(i => `${escapeHtml(i.productName)} × ${i.qty}`).join(', ')}
             </div>
+            ${s.wbOrderId ? `<div style="font-size:12px;color:#444;margin-bottom:8px;"><b>Заказ WB:</b> #${escapeHtml(s.wbOrderId)} · ${s.wbArticle ? `артикул ${escapeHtml(s.wbArticle)} · ` : ''}${(+s.wbPrice || 0).toLocaleString('ru-RU')} ₽${s.items?.some(i => !i.stockId) ? ' · <b style="color:#c53030">Не сопоставлен остаток — списание заблокировано</b>' : ''}</div>` : ''}
             ${s.pdfUrl ? `<a href="${s.pdfUrl}" target="_blank" style="font-size:12px; color:#2b6cb0;">📎 Скачать PDF</a>` : ''}
           </div>
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
             <button class="action" style="background: var(--accent); color: #fff; border: none;" onclick="openSupplyChat('${s.id}', '${escapeHtml(s.title)}')">💬 Чат</button>
-            ${s.status === 'new' ? `<button class="action warn" style="background: #b7791f; color: #fff; border: none;" onclick="markSupplyBox('${s.id}')">📦 Собрано</button>` : ''}
+            ${s.wbOrderId ? `<button class="action ok" style="background:#2f855a;color:#fff;border:none;" onclick="shipFbsSupply('${s.id}')">✔ Поставил · списать</button>` : ''}
+            ${!s.wbOrderId && s.status === 'new' ? `<button class="action warn" style="background: #b7791f; color: #fff; border: none;" onclick="markSupplyBox('${s.id}')">📦 Собрано</button>` : ''}
             ${s.status === 'box' ? `<button class="action warn" style="background: #b7791f; color: #fff; border: none;" onclick="markSupplySent('${s.id}')">🚚 Отправлено</button>` : ''}
             ${s.status === 'sent' ? `<button class="action ok" style="background: #2f855a; color: #fff; border: none;" onclick="finishSupply('${s.id}')">✔ Завершить</button>` : ''}
             <button class="action danger master-hidden" style="background: #c53030; color: #fff; border: none;" onclick="deleteSupply('${s.id}')">× Удалить</button>
@@ -329,7 +381,7 @@ function renderSupplies() {
   } else {
     document.getElementById("supplies_archive_list").innerHTML = archive.map(s => {
       // Находим контрагента по ID
-      let counterpartyName = "Контрагент не выбран";
+      let counterpartyName = s.counterparty_name || "Контрагент не выбран";
       if (s.counterparty_id) {
         const counterparty = data.contractors.find(c => String(c.id) === String(s.counterparty_id));
         counterpartyName = counterparty ? counterparty.name : "Контрагент не найден";
@@ -484,7 +536,7 @@ function openArchivedSupply(supplyId) {
   }
 
   // Находим контрагента по ID
-  let counterpartyName = "Контрагент не выбран";
+  let counterpartyName = s.counterparty_name || "Контрагент не выбран";
   let counterpartyDetails = "";
   if (s.counterparty_id) {
     const counterparty = data.contractors.find(c => String(c.id) === String(s.counterparty_id));
@@ -643,10 +695,10 @@ function finishSupply(id) {
       id: uid(), stockItemId: item.stockItemId,
       date: now.toLocaleString(), dateIso,
       productName: item.productName,
+      channel: s.wbOrderId ? 'WB FBS' : 'Поставка', wbOrderId: s.wbOrderId || null,
       batchId: item.batchId,
       qty: item.qty,
       price: 0, sum: 0,
-      channel: 'Поставка',
       note: 'Списано по поставке: ' + s.title,
       cost: item.cost,
       profit: -item.cost,

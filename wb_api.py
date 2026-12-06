@@ -150,6 +150,42 @@ def get_fbo_stocks(nm_ids):
         print(f"❌ Ошибка FBO: {e}")
         return None
 
+def sync_fbs_new_orders(supabase=None):
+    """Read-only import of new FBS assembly orders; never changes WB order status."""
+    if not WB_TOKEN:
+        raise RuntimeError("Не задан обязательный секрет WB_TOKEN")
+    try:
+        response = wb_get("https://marketplace-api.wildberries.ru/api/v3/orders/new")
+        if response.status_code != 200:
+            print(f"❌ FBS-заказы WB: {response.status_code} - {response.text[:200]}")
+            return False
+        orders = response.json().get("orders", [])
+        rows = []
+        for order in orders:
+            order_id = order.get("id")
+            if order_id is None:
+                continue
+            # Не выгружаем адрес, комментарии, штрихкоды, UID корзины и прочие
+            # данные клиента — только поля для складской обработки.
+            rows.append({
+                "id": int(order_id),
+                "nm_id": int(order["nmId"]) if order.get("nmId") is not None else None,
+                "article": str(order.get("article") or ""),
+                "created_at": order.get("createdAt"),
+                "price": int(order.get("finalPrice") or order.get("price") or 0),
+                "warehouse_id": int(order["warehouseId"]) if order.get("warehouseId") is not None else None,
+                "warehouse_names": order.get("offices") or [],
+                "updated_at": now_moscow().isoformat(),
+            })
+        client = supabase or create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY or SUPABASE_KEY)
+        if rows:
+            client.table("wb_fbs_orders").upsert(rows, on_conflict="id").execute()
+        print(f"✅ Новые FBS-заказы импортированы: {len(rows)}")
+        return True
+    except Exception as e:
+        print(f"❌ Ошибка чтения FBS-заказов: {e}")
+        return False
+
 def save_to_supabase(nm_ids, fbs_stocks, fbo_stocks, cards_by_nm=None):
     print("\n⏳ Сохраняем остатки в Supabase...")
     if fbs_stocks is None or fbo_stocks is None:
@@ -582,7 +618,11 @@ if __name__ == "__main__":
     if not WB_TOKEN:
         raise SystemExit("Не задан обязательный секрет WB_TOKEN. Добавьте токен в окружение запуска.")
 
-    supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
+    supabase = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY or SUPABASE_KEY)
+    if os.environ.get("WB_FBS_ONLY") == "1":
+        if not sync_fbs_new_orders(supabase):
+            raise SystemExit("Синхронизация новых FBS-заказов завершилась ошибкой.")
+        raise SystemExit(0)
 
     # 1. Сначала загружаем все страницы карточек WB.
     if not sync_cards(supabase):

@@ -25,9 +25,11 @@ function addMaterial() {
 
   const price = Number(document.getElementById("m_price").value || 0);
   const stockVal = Number(document.getElementById("m_stock").value || 0);
+  const minStock = Number(document.getElementById("m_min_stock").value || 0);
   const density = Number(document.getElementById("m_density").value || 0);
   if (!Number.isFinite(price) || price < 0) return alert("Цена за единицу должна быть неотрицательным числом");
   if (!Number.isFinite(stockVal) || stockVal < 0) return alert("Остаток должен быть неотрицательным числом");
+  if (!Number.isFinite(minStock) || minStock < 0) return alert("Минимальный остаток должен быть неотрицательным числом");
   if (!Number.isFinite(density) || density < 0) return alert("Плотность должна быть неотрицательным числом");
 
   const receiptQty = stockVal >= 999999 ? null : stockVal;
@@ -38,6 +40,7 @@ function addMaterial() {
     unit: document.getElementById("m_unit").value || "г",
     price,
     stock: stockVal || 0,
+    minStock: RusichAccounting.roundQuantity(minStock, 3),
     lastAddedQty: receiptQty,
     // Если ввели 999999 или больше - считаем материал бесконечным
     infinite: (stockVal >= 999999),
@@ -46,6 +49,7 @@ function addMaterial() {
   });
 
   ["m_name","m_brand","m_price","m_stock","m_density"].forEach(id => document.getElementById(id).value = "");
+  document.getElementById("m_min_stock").value = "0";
   document.getElementById("m_type").value = "";
   save(); renderMaterials(); renderAllMaterialSelects();
   showToast("✅ Материал добавлен", "success");
@@ -97,13 +101,13 @@ function topUp(id) {
 function renderMaterials() {
   const sortedMaterials = [...data.materials].sort(sortByArticle);
   const normalMaterials = sortedMaterials.filter(m => !m.infinite);
-  const lowMaterials = normalMaterials.filter(m => RusichAccounting.isLowRelativeToBaseline(m.stock, m.lastAddedQty));
+  const lowMaterials = normalMaterials.filter(m => Number(m.minStock) > 0 && (+m.stock || 0) <= Number(m.minStock));
   const totalValue = RusichAccounting.sumMoney(normalMaterials.map(m => (+m.stock || 0) * (+m.price || 0))) || 0;
   const summary = document.getElementById('materials_summary');
   if (summary) summary.innerHTML = [
     ['Позиций материалов', sortedMaterials.length.toLocaleString('ru-RU')],
     ['Стоимость остатков по учётной цене', `${fmt(totalValue)} ₽`],
-    ['Низкий остаток (≤30% от последнего пополнения)', lowMaterials.length ? `🔴 ${lowMaterials.length}` : '0'],
+    ['Ниже заданного минимума', lowMaterials.length ? `🔴 ${lowMaterials.length}` : '0'],
   ].map(([label, value]) => `<div class="box"><div class="label">${label}</div><div class="value">${value}</div></div>`).join('');
   document.getElementById("m_table").innerHTML = sortedMaterials.map(m => {
     const isInfinite = m.infinite === true;
@@ -115,9 +119,8 @@ function renderMaterials() {
                        m.type === 'consumable' ? 'Расходник' :
                        m.type === 'packaging' ? 'Упаковка' :
                        m.type === 'energy' ? 'Электроэнергия' : '—';
-    const baseline = Number(m.lastAddedQty);
-    const isLow = !isInfinite && RusichAccounting.isLowRelativeToBaseline(m.stock, baseline);
-    const balanceRatio = baseline > 0 ? Math.max(0, (+m.stock || 0) / baseline * 100) : null;
+    const minStock = Math.max(0, Number(m.minStock) || 0);
+    const isLow = !isInfinite && minStock > 0 && (+m.stock || 0) <= minStock;
     return `
     <tr class="${isLow ? 'stock-low-row' : ''}">
       <td>${escapeHtml(m.name)}</td>
@@ -126,11 +129,26 @@ function renderMaterials() {
       <td>${escapeHtml(m.brand) || "—"}</td>
       <td>${escapeHtml(m.unit)}</td>
       <td>${fmt(m.price)} ₽</td>
-      <td>${stockDisplay}${isLow ? `<span class="stock-low-badge" title="Осталось ${fmt(balanceRatio, 0)}% от последнего пополнения">Низкий остаток · ${fmt(balanceRatio, 0)}%</span>` : ''}</td>
+      <td>${stockDisplay}${isLow ? `<span class="stock-low-badge" title="Минимум: ${fmt(minStock, 3)} ${escapeHtml(m.unit)}">Низкий остаток · минимум ${fmt(minStock, 3)}</span>` : ''}</td>
+      <td><input aria-label="Минимальный остаток ${escapeHtml(m.name)}" type="number" min="0" step="0.001" value="${minStock}" onchange="setMaterialMinStock('${String(m.id).replace(/'/g, "\\'")}', this.value)" style="width:110px"></td>
       <td><button class="action" onclick="topUp(${m.id})">+</button></td>
       <td><button class="action danger master-hidden" onclick="delMaterial(${m.id})">×</button></td>
     </tr>`;
   }).join("");
+}
+
+function setMaterialMinStock(id, rawValue) {
+  const material = matById(id);
+  const value = Number(String(rawValue).replace(',', '.'));
+  if (!material || !Number.isFinite(value) || value < 0) {
+    showToast("Минимальный остаток должен быть числом от нуля", "error");
+    renderMaterials();
+    return;
+  }
+  material.minStock = RusichAccounting.roundQuantity(value, 3);
+  material.updatedAt = new Date().toISOString();
+  save();
+  renderMaterials();
 }
 
 function fillSelect(id) {
