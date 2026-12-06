@@ -1,8 +1,8 @@
 name: WB FBS New Orders Sync
 
 on:
-  schedule:
-    - cron: '*/5 * * * *'
+  # Enable the schedule after WB_TOKEN has Marketplace scope and the
+  # SUPABASE_SERVICE_ROLE_KEY repository secret is configured.
   workflow_dispatch:
 
 permissions:
