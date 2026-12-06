@@ -47,3 +47,24 @@ project ref до отправки запросов и не выводит сод
 `migrations/20261204_add_private_wb_analytics.sql` создаёт таблицы сводок и строк финансовых отчётов, рекламных метрик и курсора исторической догрузки. Миграция включает RLS, принудительно включает RLS, отзывает доступ `public`/`anon`/`authenticated` и оставляет доступ только `service_role`.
 
 Фоновая загрузка `wb_api.py` ожидает GitHub Actions secret `SUPABASE_SERVICE_ROLE_KEY`. Он не должен попадать в браузер, логи или исходники. Публичный frontend key намеренно не может читать финансовые/рекламные таблицы; для их отображения в приложении сначала нужна серверная авторизация. Не снимайте RLS и не добавляйте `anon` policy, чтобы «заработала» страница аналитики.
+
+## Публикация аналитики и автоматизаций WB
+
+Целевой проект этого приложения: `kjiybjmisztrwymkwwsg` (`https://kjiybjmisztrwymkwwsg.supabase.co`). Не запускайте эти миграции в проекте Yvelirika.
+
+После сверки уже применённых миграций примените новые файлы из `migrations/` через SQL Editor целевого проекта в таком порядке:
+
+1. `20261206_add_chat_read_receipts.sql`
+2. `20261206_add_wb_order_archive_link.sql`
+3. `20261206_add_wb_order_feed.sql`
+4. `20261206_add_wb_promotion_financials.sql`
+5. `20261207_add_wb_customer_service_summary.sql`
+6. `20261207_add_wb_price_ranges.sql`
+7. `20261207_add_wb_search_product_metrics.sql`
+8. `20261207_add_wb_statistics_reports.sql`
+
+Не выполняйте файл повторно, если Supabase уже зарегистрировал его как применённый. Базовые миграции до `20261206` также должны быть применены; особенно проверьте `20261204_add_private_wb_analytics.sql` и `20261206_add_wb_fbs_orders.sql`.
+
+Для GitHub Actions в репозитории `Ilya20012026/jewelry` нужен repository secret `SUPABASE_SERVICE_ROLE_KEY` с service-role ключом именно проекта `kjiybjmisztrwymkwwsg`. В подключении GitHub сейчас найдено только имя секрета `WB_TOKEN`; значение ключа Supabase в рабочем окружении отсутствует. Добавьте ключ непосредственно в **Settings → Secrets and variables → Actions**. Не вставляйте его в чат или исходники. Без этого FBS-заказы, закрытые финансовые таблицы и фоновые аналитические импорты останутся недоступны; не включайте публичные политики доступа для обхода ограничения.
+
+После добавления секрета запустите `WB FBS New Orders Sync` и `WB Stock Sync` вручную в Actions и проверьте их успешные результаты. Публикация GitHub Pages происходит отдельно и не заменяет эти шаги.
