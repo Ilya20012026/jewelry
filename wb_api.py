@@ -172,7 +172,9 @@ def sync_fbs_new_orders(supabase=None):
                 "nm_id": int(order["nmId"]) if order.get("nmId") is not None else None,
                 "article": str(order.get("article") or ""),
                 "created_at": order.get("createdAt"),
-                "price": int(order.get("finalPrice") or order.get("price") or 0),
+                # WB monetary fields are integer minor units (x100). Prefer the seller-country conversion.
+                "price": round(int(order.get("convertedFinalPrice") if order.get("convertedFinalPrice") is not None else order.get("finalPrice") if order.get("finalPrice") is not None else order.get("price") or 0) / 100, 2),
+                "currency_code": int(order.get("convertedCurrencyCode") or order.get("currencyCode") or 643),
                 "warehouse_id": int(order["warehouseId"]) if order.get("warehouseId") is not None else None,
                 "warehouse_names": order.get("offices") or [],
                 "updated_at": now_moscow().isoformat(),

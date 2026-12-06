@@ -5,7 +5,8 @@ create table if not exists public.wb_fbs_orders (
   nm_id bigint,
   article text not null default '',
   created_at timestamptz,
-  price bigint not null default 0,
+  price numeric(12,2) not null default 0,
+  currency_code integer not null default 643,
   warehouse_id bigint,
   warehouse_names jsonb not null default '[]'::jsonb,
   updated_at timestamptz not null default now()

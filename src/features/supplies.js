@@ -23,7 +23,7 @@ async function importWbFbsOrders() {
         id, title, date, counterparty_id: null, counterparty_name: 'Wildberries · ФБС', responsible: '',
         status: 'new', items: [{ stockId: stockItem ? stockItem.id : null, qty: 1, productName: itemName }],
         photos: [], note: `Заказ WB #${order.id}; артикул ${order.article || '—'}; nmId ${order.nm_id || '—'}; цена ${(+order.price || 0).toLocaleString('ru-RU')} ₽; склад ${(order.warehouse_names || []).join(', ') || order.warehouse_id || '—'}${!stockItem ? '; изделие/остаток не сопоставлены — требуется проверить карточку и склад' : ''}`,
-        wbOrderId: String(order.id), wbArticle: order.article || '', wbNmId: order.nm_id, wbPrice: order.price,
+        wbOrderId: String(order.id), wbArticle: order.article || '', wbNmId: order.nm_id, wbPrice: order.price, wbCurrencyCode: order.currency_code || 643,
         updatedAt: new Date().toISOString()
       };
       data.supplies.push(supply);
@@ -357,7 +357,7 @@ function renderSupplies() {
             <div style="font-size:13px; margin-bottom:8px; color: #09090b;">
               <b>Состав:</b> ${(s.items || []).map(i => `${escapeHtml(i.productName)} × ${i.qty}`).join(', ')}
             </div>
-            ${s.wbOrderId ? `<div style="font-size:12px;color:#444;margin-bottom:8px;"><b>Заказ WB:</b> #${escapeHtml(s.wbOrderId)} · ${s.wbArticle ? `артикул ${escapeHtml(s.wbArticle)} · ` : ''}${(+s.wbPrice || 0).toLocaleString('ru-RU')} ₽${s.items?.some(i => !i.stockId) ? ' · <b style="color:#c53030">Не сопоставлен остаток — списание заблокировано</b>' : ''}</div>` : ''}
+            ${s.wbOrderId ? `<div style="font-size:12px;color:#444;margin-bottom:8px;"><b>Заказ WB:</b> #${escapeHtml(s.wbOrderId)} · ${s.wbArticle ? `артикул ${escapeHtml(s.wbArticle)} · ` : ''}${(+s.wbPrice || 0).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2})} ${String(s.wbCurrencyCode || 643)==='643'?'₽':`(валюта ${escapeHtml(s.wbCurrencyCode)})`}${s.items?.some(i => !i.stockId) ? ' · <b style="color:#c53030">Не сопоставлен остаток — списание заблокировано</b>' : ''}</div>` : ''}
             ${s.pdfUrl ? `<a href="${s.pdfUrl}" target="_blank" style="font-size:12px; color:#2b6cb0;">📎 Скачать PDF</a>` : ''}
           </div>
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
