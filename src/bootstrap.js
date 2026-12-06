@@ -24,6 +24,7 @@
     'src/features/individual-orders.js',
     'src/features/inventory.js',
     'src/features/marketplace.js',
+    'src/features/wb-order-feed.js',
     'src/features/private-wb-analytics.js',
     'src/features/app-init.js',
     'src/features/contractors.js',

@@ -3,7 +3,7 @@ const EMPTY_DATA = {
   materials: [], products: [], cycles: [], opokas: [],
   batches: [], stock: [], archive: [],
   tasks: [], employees: [], groups: [],
-  chats: [], messages: [], chat_participants: [],
+  chats: [], messages: [], chat_participants: [], chat_reads: [],
   boards: [], columns: [], board_tasks: [],
   notifications: [],
   settings: [{ id: "main", work_start: "09:30", lunch_start: "13:00", lunch_end: "13:45", work_end: "16:40", checklist: ["Помыть стол", "Убрать инструменты"] }],

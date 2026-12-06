@@ -1,8 +1,11 @@
 name: WB FBS New Orders Sync
 
 on:
-  # Enable the schedule after WB_TOKEN has Marketplace scope and the
-  # SUPABASE_SERVICE_ROLE_KEY repository secret is configured.
+  schedule:
+    # Marketplace orders arrive as soon as WB assembles an FBS order.
+    # Repeated read-only imports are idempotent and let the app create the
+    # matching calendar task without waiting for a manual Actions run.
+    - cron: '*/15 * * * *'
   workflow_dispatch:
 
 permissions:

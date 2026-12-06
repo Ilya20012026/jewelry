@@ -56,7 +56,9 @@ async function initApp() {
           else data[table].push(payload.new);
         }
       }
+      if (table === 'chat_reads') renderChats();
       if (table === 'messages' || table === 'chat_participants') {
+        if (table === 'messages' && payload?.eventType === 'INSERT') notifyIncomingChatMessage(payload.new);
         if (typeof _currentChatId !== 'undefined' && _currentChatId) { renderChatMessages(_currentChatId); renderChatParticipants(_currentChatId); }
         renderChats();
       }
@@ -99,6 +101,8 @@ async function initApp() {
 
     setInterval(() => { checkScheduledTasks(); }, 60000);
 
+    // Realtime delivers new messages immediately; this low-frequency fetch
+    // remains as a reconnect/fallback path. Avoid polling Postgres every 1.5 s.
     setInterval(async () => {
       if (typeof _currentChatId !== 'undefined' && _currentChatId && navigator.onLine) {
         try {
@@ -108,13 +112,13 @@ async function initApp() {
             latestMessages.reverse(); let hasNew = false;
             latestMessages.forEach(msg => {
               const exists = (data.messages || []).find(m => String(m.id) === String(msg.id));
-              if (!exists) { data.messages.push(msg); hasNew = true; }
+              if (!exists) { data.messages.push(msg); hasNew = true; notifyIncomingChatMessage(msg); }
             });
             if (hasNew) { renderChatMessages(_currentChatId); renderChats(); setTimeout(() => { renderChatMessages(_currentChatId); }, 100); }
           }
         } catch (e) { console.error('❌ Ошибка таймера чата:', e); }
       }
-    }, 1500);
+    }, 15000);
 
     // Загружаем категории контрагентов при старте
     if (typeof loadCategoriesToSelects === 'function') {

@@ -11,7 +11,12 @@ async function renderPrivateWbFinance(sb, fromDate, toDate) {
   const adsSummary = document.getElementById('wb_ads_summary');
   const penaltyTable = document.getElementById('finance-penalties-table');
   const adsTable = document.getElementById('finance-ads-table');
+  const promotionFinanceTable = document.getElementById('wb_promotion_financials_table');
   const money = value => (Number(value) || 0).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ₽';
+  const timestampBounds = typeof wbMoscowTimestampBounds === 'function' ? wbMoscowTimestampBounds(fromDate, toDate) : {
+    from: new Date(`${fromDate}T00:00:00+03:00`).toISOString(),
+    to: new Date(`${toDate}T23:59:59.999+03:00`).toISOString(),
+  };
 
   try {
     const [reports, details] = await Promise.all([
@@ -51,7 +56,14 @@ async function renderPrivateWbFinance(sb, fromDate, toDate) {
   }
 
   try {
-    const ads = await selectAllRows(sb.from('wb_advertising_metrics').select('advert_id,nm_id,date,placement,conversion_type,views,clicks,spend,orders,attributed_sales').gte('date', fromDate).lte('date', toDate).order('date', { ascending: false }));
+    const [ads, balances, budgets, limits, spendRows, topupRows] = await Promise.all([
+      selectAllRows(sb.from('wb_advertising_metrics').select('advert_id,nm_id,date,placement,conversion_type,views,clicks,spend,orders,attributed_sales').gte('date', fromDate).lte('date', toDate).order('date', { ascending: false })),
+      selectAllRows(sb.from('wb_promotion_balances').select('snapshot_at,currency,balance,settlement_net,bonus').order('snapshot_at', { ascending: false }).limit(1)),
+      selectAllRows(sb.from('wb_promotion_budgets').select('advert_id,currency,budget_total,updated_at')),
+      selectAllRows(sb.from('wb_promotion_daily_limits').select('advert_id,enabled,daily_limit_minor,spent_today_minor,currency,valid,required_limit_minor')),
+      selectAllRows(sb.from('wb_promotion_spend').select('event_id,event_at,advert_id,campaign_name,amount,payment_type,currency').gte('event_at', timestampBounds.from).lte('event_at', timestampBounds.to).order('event_at', { ascending: false })),
+      selectAllRows(sb.from('wb_promotion_topups').select('event_id,event_at,amount,currency,payment_type,status_id,card_status').gte('event_at', timestampBounds.from).lte('event_at', timestampBounds.to).order('event_at', { ascending: false })),
+    ]);
     const direct = ads.filter(row => row.conversion_type === 'direct');
     const total = field => direct.reduce((value, row) => value + (Number(row[field]) || 0), 0);
     const spend = total('spend');
@@ -64,6 +76,10 @@ async function renderPrivateWbFinance(sb, fromDate, toDate) {
         ['ДРР по прямой атрибуции', drr, 'Расход / рекламный оборот · не прибыльность'],
         ['Прямые заказы', total('orders').toLocaleString('ru-RU')],
         ['Показы / клики', total('views').toLocaleString('ru-RU') + ' / ' + total('clicks').toLocaleString('ru-RU')],
+        ['Баланс кабинета продвижения', balances[0] ? money(balances[0].balance) : 'Нет снимка', balances[0] ? `Обновлён ${new Date(balances[0].snapshot_at).toLocaleString('ru-RU')}` : 'Появится после следующей синхронизации'],
+        ['Пополнения за период', money(topupRows.reduce((value, row) => value + (Number(row.amount) || 0), 0)), `${topupRows.length} операций; пополнение не считается рекламным расходом`],
+        ['Бюджет активных кампаний', money(budgets.reduce((value, row) => value + (Number(row.budget_total) || 0), 0)), `${budgets.length} кампаний · последняя синхронизация`],
+        ['Дневные лимиты', limits.length ? `${limits.filter(row => row.enabled).length} включено` : 'Нет данных', limits.length ? `Потрачено сегодня: ${money(limits.reduce((value, row) => value + (Number(row.spent_today_minor) || 0) / 100, 0))} · WB передаёт поля в копейках` : 'Зависит от типа токена WB'],
       ]);
       if (adsTable) adsTable.innerHTML = ads.slice(0, 1000).map(row => {
         const rowSpend = Number(row.spend) || 0;
@@ -71,10 +87,31 @@ async function renderPrivateWbFinance(sb, fromDate, toDate) {
         const rowDrr = rowSales > 0 ? (rowSpend / rowSales * 100).toFixed(2) + ' %' : '—';
         return '<tr><td>' + escapeHtml(String(row.advert_id) + ' · ' + (row.placement || '—') + ' · ' + (row.conversion_type || '—')) + '</td><td>' + escapeHtml(row.date || '—') + '</td><td>' + money(rowSpend) + '</td><td>' + (Number(row.orders) || 0) + '</td><td>' + money(rowSales) + '</td><td>' + rowDrr + '</td></tr>';
       }).join('');
+      if (promotionFinanceTable) {
+        const rows = [
+          ...spendRows.map(row => ({date:row.event_at, type:'Списание WB', campaign:row.campaign_name || row.advert_id || 'Кампания', amount:row.amount, currency:row.currency || 'RUB', note:row.payment_type || '—'})),
+          ...topupRows.map(row => ({date:row.event_at, type:'Пополнение', campaign:'Баланс продвижения', amount:row.amount, currency:row.currency || 'RUB', note:row.card_status || row.status_id || row.payment_type || '—'})),
+        ].sort((a,b) => new Date(b.date || 0) - new Date(a.date || 0));
+        promotionFinanceTable.innerHTML = rows.length ? rows.slice(0, 1000).map(row => `<tr><td>${escapeHtml(row.date ? new Date(row.date).toLocaleString('ru-RU') : '—')}</td><td>${escapeHtml(row.type)}</td><td>${escapeHtml(String(row.campaign))}</td><td>${money(row.amount)} ${escapeHtml(row.currency)}</td><td>${escapeHtml(String(row.note))}</td></tr>`).join('') : '<tr><td colspan="5" class="hint">Выгрузка списаний и пополнений за период пуста.</td></tr>';
+      }
     } else {
       if (adsStatus) adsStatus.textContent = 'Рекламная статистика WB пока не загружена.';
-      renderPrivateKpis(adsSummary, [['Реклама WB', 'Нет данных', 'После синхронизации появятся расходы, показы, заказы и ДРР.']]);
+      renderPrivateKpis(adsSummary, [
+        ['Рекламная статистика', 'Нет данных', 'После синхронизации появятся показы, клики, заказы и ДРР.'],
+        ['Списания за период', money(spendRows.reduce((value, row) => value + (Number(row.amount) || 0), 0)), `${spendRows.length} операций из истории Promotion API`],
+        ['Баланс кабинета продвижения', balances[0] ? money(balances[0].balance) : 'Нет снимка'],
+        ['Пополнения за период', money(topupRows.reduce((value, row) => value + (Number(row.amount) || 0), 0)), `${topupRows.length} операций; не расходы`],
+        ['Бюджет кампаний', money(budgets.reduce((value, row) => value + (Number(row.budget_total) || 0), 0)), `${budgets.length} кампаний`],
+        ['Дневные лимиты', limits.length ? `${limits.filter(row => row.enabled).length} включено` : 'Нет данных', limits.length ? `Потрачено сегодня: ${money(limits.reduce((value, row) => value + (Number(row.spent_today_minor) || 0) / 100, 0))}` : 'Доступность зависит от типа токена'],
+      ]);
       if (adsTable) adsTable.innerHTML = '<tr><td colspan="6" class="hint">Нет рекламных данных за период.</td></tr>';
+      if (promotionFinanceTable) {
+        const rows = [
+          ...spendRows.map(row => ({date:row.event_at, type:'Списание WB', campaign:row.campaign_name || row.advert_id || 'Кампания', amount:row.amount, currency:row.currency || 'RUB', note:row.payment_type || '—'})),
+          ...topupRows.map(row => ({date:row.event_at, type:'Пополнение', campaign:'Баланс продвижения', amount:row.amount, currency:row.currency || 'RUB', note:row.card_status || row.status_id || row.payment_type || '—'})),
+        ].sort((a,b) => new Date(b.date || 0) - new Date(a.date || 0));
+        promotionFinanceTable.innerHTML = rows.length ? rows.slice(0, 1000).map(row => `<tr><td>${escapeHtml(row.date ? new Date(row.date).toLocaleString('ru-RU') : '—')}</td><td>${escapeHtml(row.type)}</td><td>${escapeHtml(String(row.campaign))}</td><td>${money(row.amount)} ${escapeHtml(row.currency)}</td><td>${escapeHtml(String(row.note))}</td></tr>`).join('') : '<tr><td colspan="5" class="hint">Выгрузка списаний и пополнений за период пуста.</td></tr>';
+      }
     }
   } catch (error) {
     if (adsStatus) adsStatus.textContent = 'Рекламные расходы закрыты от анонимного доступа до настройки серверной авторизации.';

@@ -696,6 +696,7 @@ function finishSupply(id) {
       date: now.toLocaleString(), dateIso,
       productName: item.productName,
       channel: s.wbOrderId ? 'WB FBS' : 'Поставка', wbOrderId: s.wbOrderId || null,
+      wbNmId: s.wbNmId == null ? null : String(s.wbNmId), wbOrderKey: null,
       batchId: item.batchId,
       qty: item.qty,
       price: 0, sum: 0,

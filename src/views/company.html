@@ -112,7 +112,7 @@
         <aside class="messenger-sidebar" aria-label="Список чатов">
           <div class="messenger-sidebar-heading">
             <div><h3>Сообщения</h3><p id="chat_list_summary" class="hint">Внутренний мессенджер команды</p></div>
-            <button class="action master-hidden" onclick="createCustomChat()" title="Создать чат" aria-label="Создать чат">＋</button>
+            <div style="display:flex;gap:6px;align-items:center"><button id="chat_notifications_button" class="action" onclick="enableBrowserChatNotifications()" title="Включить уведомления о новых сообщениях">🔔</button><button class="action master-hidden" onclick="createCustomChat()" title="Создать чат" aria-label="Создать чат">＋</button></div>
           </div>
           <div class="messenger-new-chat master-hidden">
             <input id="chat_new_title" type="text" maxlength="80" placeholder="Название нового чата" aria-label="Название нового чата">
@@ -174,6 +174,31 @@
             <section class="wb-overview-panel"><div class="wb-panel-heading"><div><h5>Динамика воронки</h5><p class="hint">Заказы и выкупы WB по дням</p></div></div><div class="wb-overview-chart-wrap"><canvas id="chart_wb_overview"></canvas></div></section>
             <section class="wb-overview-panel"><div class="wb-panel-heading"><div><h5>Конверсия этапов</h5><p class="hint">Рассчитана по суммам периода</p></div></div><div id="wb_overview_funnel" class="wb-funnel-steps"></div></section>
           </div>
+          <section class="wb-overview-panel" style="margin-top:16px;">
+            <div class="wb-panel-heading"><div><h5>Статусы заказов, выкупов и возвратов</h5><p class="hint">Лента WB за 30 дней. Цена продавца — оборот до удержаний, не выплата.</p></div><button class="action" onclick="renderWbOrderFeed()">Обновить</button></div>
+            <div id="wb_order_feed_summary" class="wb-overview-kpis"></div>
+            <p id="wb_order_feed_status" class="wb-data-status" aria-live="polite">Загрузка ленты…</p>
+            <details class="wb-detail-card"><summary>Операции по заказам · сверить с архивом</summary>
+              <div class="wb-table-scroll"><table><thead><tr><th>Изменён</th><th>Товар</th><th>Склад WB</th><th>Статус</th><th>Цена продавца</th><th>Учёт в архиве</th></tr></thead><tbody id="wb_order_feed_table"></tbody></table></div>
+            </details>
+            <div class="wb-overview-note"><span aria-hidden="true">ⓘ</span><span>Заказы в статусе «создан» не считаются продажей и не списываются в архив. Выкуп и возврат регистрируются отдельными идемпотентными строками; возврат WB сам по себе не подтверждает, что изделие физически вернулось на ваш склад.</span></div>
+          </section>
+          <section class="wb-overview-panel" style="margin-top:16px;">
+            <div class="wb-panel-heading"><div><h5>Обращения и чаты покупателей WB</h5><p class="hint">Счётчики вопросов, отзывов и входящих сообщений без имён, текста переписки и персональных данных.</p></div></div>
+            <div id="wb_customer_service_summary" class="wb-overview-kpis"><article class="wb-overview-kpi"><span>Обращения</span><strong>Загрузка…</strong><small>Безопасная сводка WB</small></article></div>
+            <p id="wb_customer_service_updated" class="wb-data-status" aria-live="polite"></p>
+          </section>
+          <section class="wb-overview-panel" style="margin-top:16px;">
+            <div class="wb-panel-heading"><div><h5>Основные отчёты WB · Статистика</h5><p class="hint">Предварительный мониторинг заказов и продаж; суммы не являются выплатой и не участвуют в финансовом учёте.</p></div></div>
+            <div id="wb_statistics_summary" class="wb-overview-kpis"><article class="wb-overview-kpi"><span>Статистика WB</span><strong>Загрузка…</strong><small>Агрегаты за выбранный период</small></article></div>
+            <p id="wb_statistics_updated" class="wb-data-status" aria-live="polite"></p>
+          </section>
+          <section class="wb-overview-panel" style="margin-top:16px;">
+            <div class="wb-panel-heading"><div><h5>Позиции и качество карточек в поиске</h5><p class="hint">Рейтинг, видимость и позиции WB Search Report. Требуется подписка «Джем».</p></div></div>
+            <div id="wb_search_metrics_summary" class="wb-overview-kpis"></div>
+            <p id="wb_search_metrics_updated" class="wb-data-status" aria-live="polite"></p>
+            <details class="wb-detail-card"><summary>Карточки в поисковой выдаче</summary><div class="wb-table-scroll"><table><thead><tr><th>Товар</th><th>Артикул</th><th>Средняя позиция</th><th>Изменение</th><th>Рейтинг</th><th>Видимость</th><th>Переходы</th><th>Корзины</th><th>Заказы</th></tr></thead><tbody id="wb_search_metrics_table"></tbody></table></div></details>
+          </section>
           <section class="wb-overview-panel wb-top-products"><div class="wb-panel-heading"><div><h5>Товары с наибольшим объёмом заказов</h5><p class="hint">Сумма из воронки — оценка, не выплата продавцу</p></div><button class="action" onclick="showWbTab('seo',document.getElementById('wb_tab_seo'))">Подробная аналитика</button></div><div class="wb-table-scroll"><table><thead><tr><th>Товар</th><th>Артикул</th><th>Показы</th><th>Корзины</th><th>Заказы</th><th>Выкупы</th><th>Выкуп от заказов</th><th>Сумма заказов · оценка</th></tr></thead><tbody id="wb_overview_products"></tbody></table></div></section>
           <div class="wb-overview-note"><span aria-hidden="true">ⓘ</span><span id="wb_overview_private_status">Показатели финансового отчёта, удержаний и рекламы выводятся отдельно и только через защищённый доступ.</span><button class="action" onclick="showWbTab('prices',document.getElementById('wb_tab_prices'))">Финансы и реклама</button></div>
         </div>
@@ -280,6 +305,7 @@
             <h5>Реклама WB</h5>
             <p id="wb_ads_access_status" class="hint" aria-live="polite">ДРР рассчитывается как расход / оборот заказов, атрибутированных рекламой.</p>
             <div id="wb_ads_summary" class="summary wb-kpi-grid"></div>
+            <details class="wb-detail-card"><summary>Списания и пополнения рекламного баланса</summary><div class="wb-table-scroll"><table><thead><tr><th>Дата</th><th>Операция</th><th>Кампания / источник</th><th>Сумма</th><th>Тип</th></tr></thead><tbody id="wb_promotion_financials_table"><tr><td colspan="5" class="hint">Данные появятся после синхронизации Promotion API.</td></tr></tbody></table></div></details>
           </section>
 
           <div style="margin-top: 20px;">
@@ -309,15 +335,14 @@
                 <thead>
                   <tr>
                     <th>Артикул</th>
-                    <th>Цена</th>
+                    <th>Цена по размерам · от–до</th>
                     <th>Скидка</th>
-                    <th>Цена со скидкой</th>
+                    <th>Цена со скидкой · от–до</th>
                     <th>Клубная скидка</th>
-                    <th>Карантин</th>
                   </tr>
                 </thead>
                 <tbody id="finance-prices-table">
-                  <tr><td colspan="6" style="text-align:center;padding:20px;color:rgba(255,255,255,0.5);">Данные загружаются...</td></tr>
+                  <tr><td colspan="5" style="text-align:center;padding:20px;color:rgba(255,255,255,0.5);">Данные загружаются...</td></tr>
                 </tbody>
               </table>
             </div>

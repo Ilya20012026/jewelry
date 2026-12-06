@@ -12,14 +12,70 @@ function getChatReadState(userId = getCurrentUser()?.id) {
   catch (_) { return {}; }
 }
 
+function getCloudChatReadState(userId) {
+  return Object.fromEntries((data.chat_reads || [])
+    .filter(row => String(row.employee_id) === String(userId))
+    .map(row => [String(row.chat_id), row.read_at]));
+}
+
+function mergedChatReadState(userId) {
+  const state = getChatReadState(userId);
+  for (const [chatId, cloudReadAt] of Object.entries(getCloudChatReadState(userId))) {
+    if (!state[chatId] || Date.parse(cloudReadAt || 0) > Date.parse(state[chatId] || 0)) state[chatId] = cloudReadAt;
+  }
+  return state;
+}
+
+async function enableBrowserChatNotifications() {
+  const button = document.getElementById('chat_notifications_button');
+  if (!('Notification' in window)) {
+    if (button) button.title = 'Браузер не поддерживает уведомления';
+    return showToast('Браузер не поддерживает уведомления', 'warn');
+  }
+  const permission = Notification.permission === 'default' ? await Notification.requestPermission() : Notification.permission;
+  if (permission !== 'granted') return showToast('Разрешите уведомления в настройках браузера', 'warn');
+  if (button) { button.textContent = 'Уведомления включены'; button.disabled = true; }
+  showToast('Уведомления о сообщениях включены на этом устройстве', 'success');
+}
+
+function notifyIncomingChatMessage(message) {
+  const user = getCurrentUser();
+  if (!user || !message || String(message.sender_id) === String(user.id) || !('Notification' in window) || Notification.permission !== 'granted') return;
+  if (String(_currentChatId || '') === String(message.chat_id) && document.visibilityState === 'visible') return;
+  const seenKey = `rusich_chat_notified_${String(user.id)}`;
+  let seen = [];
+  try { seen = JSON.parse(sessionStorage.getItem(seenKey) || '[]'); } catch (_) {}
+  if (seen.includes(String(message.id))) return;
+  seen.push(String(message.id));
+  try { sessionStorage.setItem(seenKey, JSON.stringify(seen.slice(-200))); } catch (_) {}
+  const chat = (data.chats || []).find(item => String(item.id) === String(message.chat_id));
+  const notification = new Notification(chat?.title || 'Новое сообщение', {
+    body: `${message.sender_name || 'Сотрудник'}: ${String(message.text || 'Отправил(а) вложение').slice(0, 180)}`,
+    tag: `rusich-chat-${message.chat_id}`,
+  });
+  notification.onclick = () => { window.focus(); openChat(message.chat_id); notification.close(); };
+}
+
 function markChatRead(chatId, messages = (data.messages || []).filter(message => String(message.chat_id) === String(chatId))) {
   const user = getCurrentUser();
   if (!user || !chatId) return;
   const latest = messages.reduce((newest, message) => !newest || new Date(message.created_at || 0) > new Date(newest.created_at || 0) ? message : newest, null);
   if (!latest) return;
-  const state = getChatReadState(user.id);
-  state[String(chatId)] = latest.created_at || new Date().toISOString();
+  const readAt = latest.created_at || new Date().toISOString();
+  const state = mergedChatReadState(user.id);
+  state[String(chatId)] = readAt;
   try { localStorage.setItem(CHAT_READ_KEY_PREFIX + String(user.id), JSON.stringify(state)); } catch (_) {}
+  data.chat_reads = data.chat_reads || [];
+  const id = `${String(chatId)}:${String(user.id)}`;
+  const receipt = { id, chat_id: String(chatId), employee_id: String(user.id), read_at: readAt, updatedAt: new Date().toISOString() };
+  const existing = data.chat_reads.findIndex(row => String(row.id) === id);
+  if (existing < 0 || Date.parse(data.chat_reads[existing].read_at || 0) < Date.parse(readAt)) {
+    if (existing < 0) data.chat_reads.push(receipt); else data.chat_reads[existing] = receipt;
+    save();
+    if (navigator.onLine) initCloud().then(sb => sb && sb.from('chat_reads').upsert(receipt, { onConflict: 'id' }))
+      .then(result => { if (result?.error) console.warn('Не удалось синхронизировать прочтение сообщения:', result.error.message); })
+      .catch(error => console.warn('Синхронизация прочтения сообщения:', error.message));
+  }
 }
 
 function countUnreadChatMessages(chatId, messages, userId, readState) {
@@ -67,7 +123,7 @@ function renderChats() {
     const key = String(participant.chat_id);
     participantsByChat.set(key, (participantsByChat.get(key) || 0) + 1);
   });
-  const readState = getChatReadState(user.id);
+  const readState = mergedChatReadState(user.id);
   const search = (document.getElementById('chat_search')?.value || '').trim().toLocaleLowerCase('ru-RU');
   chats.sort((a, b) => {
     if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;

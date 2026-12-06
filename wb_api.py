@@ -2,7 +2,7 @@ import requests
 import os
 import time
 import hashlib
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from supabase import create_client
 
 # ============================================================
@@ -154,6 +154,8 @@ def sync_fbs_new_orders(supabase=None):
     """Read-only import of new FBS assembly orders; never changes WB order status."""
     if not WB_TOKEN:
         raise RuntimeError("Не задан обязательный секрет WB_TOKEN")
+    if supabase is None and not SUPABASE_SERVICE_ROLE_KEY:
+        raise RuntimeError("Для FBS-заказов задайте SUPABASE_SERVICE_ROLE_KEY; публичный ключ доступен только на чтение")
     try:
         response = wb_get("https://marketplace-api.wildberries.ru/api/v3/orders/new")
         if response.status_code != 200:
@@ -179,7 +181,7 @@ def sync_fbs_new_orders(supabase=None):
                 "warehouse_names": order.get("offices") or [],
                 "updated_at": now_moscow().isoformat(),
             })
-        client = supabase or create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY or SUPABASE_KEY)
+        client = supabase or create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
         if rows:
             client.table("wb_fbs_orders").upsert(rows, on_conflict="id").execute()
         print(f"✅ Новые FBS-заказы импортированы: {len(rows)}")
@@ -187,6 +189,193 @@ def sync_fbs_new_orders(supabase=None):
     except Exception as e:
         print(f"❌ Ошибка чтения FBS-заказов: {e}")
         return False
+
+def _wb_order_digest(srid):
+    return hashlib.sha256(("rusich-wb-order:" + str(srid)).encode("utf-8")).hexdigest()
+
+def _wb_order_operation_id(order_key, status):
+    digest = hashlib.sha256(f"{order_key}:{status}".encode("utf-8")).digest()
+    return int.from_bytes(digest[:8], "big") & ((1 << 52) - 1)
+
+def _canonical_archive_order_status(status):
+    # WB may refine a return into a defective return. It is still one returned
+    # unit in the archive, so both lifecycle labels share one idempotency key.
+    return "return" if str(status) in ("return", "returnDefective") else str(status)
+
+def _rows_in_pages(query, page_size=1000):
+    rows = []
+    offset = 0
+    while True:
+        result = query.range(offset, offset + page_size - 1).execute()
+        page = result.data or []
+        rows.extend(page)
+        if len(page) < page_size:
+            break
+        offset += len(page)
+    return rows
+
+def _sync_wb_order_archive(client, orders, now):
+    eligible = [row for row in orders if row.get("status") in ("buyout", "return", "returnDefective")]
+    if not eligible:
+        return 0
+    cards = _rows_in_pages(client.table("wb_cards").select("nm_id,vendor_code,title"))
+    card_map = {str(card.get("nm_id")): card for card in cards}
+    operations = _rows_in_pages(client.table("wb_order_archive_operations").select("*"))
+    current_return_keys = {
+        _wb_order_digest(row.get("srid"))
+        for row in eligible
+        if row.get("status") in ("return", "returnDefective") and row.get("srid")
+    }
+    legacy_defective = [row for row in operations if str(row.get("wb_order_status")) == "returnDefective" and str(row.get("wb_order_key")) in current_return_keys]
+    for row in legacy_defective:
+        client.table("wb_order_archive_operations").delete().eq("id", row.get("id")).execute()
+    if legacy_defective:
+        removed_ids = {str(row.get("id")) for row in legacy_defective}
+        operations = [row for row in operations if str(row.get("id")) not in removed_ids]
+    operation_map = {(str(row.get("wb_order_key")), _canonical_archive_order_status(row.get("wb_order_status"))): row for row in operations}
+    outbound = _rows_in_pages(client.table("archive").select("id,channel,productName,cost,dateIso,wbNmId,wbOrderKey").eq("channel", "WB FBS"))
+    products = _rows_in_pages(client.table("products").select("id,article,name"))
+    products_by_article = {str(item.get("article") or "").strip().casefold(): item for item in products if item.get("article")}
+    saved = 0
+    used_outbound = set()
+    for order in eligible:
+        srid = str(order.get("srid") or "")
+        if not srid:
+            continue
+        key = _wb_order_digest(srid)
+        source_status = str(order.get("status"))
+        status = _canonical_archive_order_status(source_status)
+        unique = (key, status)
+        nm_id = str(order.get("nm_id") or "")
+        card = card_map.get(nm_id, {})
+        article = str(card.get("vendor_code") or "")
+        product = products_by_article.get(article.strip().casefold())
+        name = str((product or {}).get("name") or card.get("title") or (article or nm_id or "Товар WB"))
+        date_value = order.get("created_at") if status == "buyout" else (order.get("status_updated_at") or order.get("created_at"))
+        date_iso = str(date_value or now.isoformat())[:10]
+        gross = abs(_number_or_none(order.get("seller_price")) or 0)
+        is_return = status != "buyout"
+        sale = operation_map.get((key, "buyout"))
+        cost = None
+        if is_return and sale and sale.get("cost_known") and sale.get("cost") is not None:
+            cost = abs(float(sale["cost"]))
+        elif not is_return:
+            candidates = []
+            for entry in outbound:
+                if str(entry.get("id")) in used_outbound or entry.get("wbOrderKey"):
+                    continue
+                same_nm = str(entry.get("wbNmId") or "") == nm_id and bool(nm_id)
+                legacy_name_match = bool(article and article.casefold() in str(entry.get("productName") or "").casefold())
+                if same_nm or legacy_name_match:
+                    candidates.append(entry)
+            def distance(entry):
+                try:
+                    return abs((date.fromisoformat(str(entry.get("dateIso") or date_iso)[:10]) - date.fromisoformat(date_iso)).days)
+                except ValueError:
+                    return 10**9
+            candidates.sort(key=distance)
+            if candidates and candidates[0].get("cost") is not None:
+                selected = candidates[0]
+                cost = abs(float(selected["cost"]))
+                used_outbound.add(str(selected["id"]))
+                client.table("archive").update({"wbOrderKey": key}).eq("id", selected["id"]).execute()
+        signed_sum = -gross if is_return else gross
+        signed_cost = -cost if is_return and cost is not None else cost
+        signed_profit = None if signed_cost is None else signed_sum - signed_cost
+        label = "Возврат · брак" if source_status == "returnDefective" else "Возврат" if is_return else "Выкуп"
+        record = {
+            "id": _wb_order_operation_id(key, status), "wb_order_key": key, "wb_order_status": status,
+            "nm_id": nm_id or None, "warehouse_name": order.get("warehouseName"), "product_name": name, "article": article or None,
+            "date": date_iso, "qty": 1, "price": -gross if is_return else gross,
+            "sum": signed_sum, "cost": signed_cost, "cost_known": cost is not None,
+            "profit": signed_profit, "channel": "Возврат WB" if is_return else "Поставщик WB",
+            "note": f"{label} WB · цена продавца до удержаний, не выплата.{'' if cost is not None else ' Себестоимость не сопоставлена с отгрузкой.'}",
+            "updated_at": now.isoformat(),
+        }
+        client.table("wb_order_archive_operations").upsert(record, on_conflict="wb_order_key,wb_order_status").execute()
+        operation_map[unique] = record
+        saved += 1
+    return saved
+
+def sync_order_feed():
+    """Store WB order lifecycle privately; publish only aggregates and hashed archive operations."""
+    if not WB_TOKEN:
+        raise RuntimeError("Не задан обязательный секрет WB_TOKEN")
+    if not SUPABASE_SERVICE_ROLE_KEY:
+        print("🔒 Лента заказов не сохранена: требуется SUPABASE_SERVICE_ROLE_KEY для закрытой таблицы WB.")
+        return False
+    client = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
+    now = datetime.now(timezone.utc)
+    start = (now - timedelta(days=30)).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    end = now.replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    offset = 0
+    snapshot_time = None
+    saved = 0
+    all_orders = []
+    limit = 10000
+    while True:
+        pagination = {"offset": offset, "limit": limit}
+        if snapshot_time:
+            pagination["snapshotTime"] = snapshot_time
+        response = wb_post("https://seller-analytics-api.wildberries.ru/api/analytics/v1/order-feed", json={
+            "selectedPeriod": {"start": start, "end": end},
+            "pagination": pagination,
+        })
+        if response.status_code != 200:
+            print(f"⚠️ Лента статусов WB: {response.status_code} - {response.text[:200]}")
+            return False
+        payload = response.json().get("data", {})
+        orders = payload.get("orders", []) or []
+        snapshot_time = payload.get("snapshotTime") or snapshot_time
+        currency = str(payload.get("currency") or "RUB")
+        rows = []
+        all_orders.extend(orders)
+        for order in orders:
+            srid = order.get("srid")
+            if not srid:
+                continue
+            # Customer destination and identity are intentionally excluded.
+            rows.append({
+                "srid": str(srid),
+                "nm_id": str(order.get("nmId") or "") or None,
+                "chrt_id": str(order.get("chrtId") or "") or None,
+                "created_at": order.get("createdAt"),
+                "status_updated_at": order.get("updatedAt"),
+                "status": str(order.get("status") or "unknown"),
+                "cancel_type": order.get("cancelType"),
+                "warehouse_name": order.get("warehouseName"),
+                "warehouse_region": order.get("warehouseRegion"),
+                "is_mp": order.get("isMp"),
+                "seller_price": _number_or_none(order.get("sellerPrice")),
+                "currency": currency,
+                "is_b2b": bool(order.get("isB2b", False)),
+                "updated_at": now_moscow().isoformat(),
+            })
+        for batch_start in range(0, len(rows), 500):
+            client.table("wb_order_feed").upsert(rows[batch_start:batch_start + 500], on_conflict="srid").execute()
+        saved += len(rows)
+        if len(orders) < limit:
+            break
+        offset += len(orders)
+        # WB limits this snapshot-paginated report to one request per minute.
+        time.sleep(61)
+    # Build a compact non-identifying daily view. The raw srid stays service-role only.
+    daily = {}
+    for order in all_orders:
+        status = str(order.get("status") or "unknown")
+        day = str(order.get("updatedAt") or order.get("createdAt") or "")[:10]
+        if not day:
+            continue
+        bucket = daily.setdefault((day, status), {"period_date": day, "status": status, "order_count": 0, "seller_price_sum": 0.0, "updated_at": now_moscow().isoformat()})
+        bucket["order_count"] += 1
+        bucket["seller_price_sum"] += _number_or_none(order.get("sellerPrice")) or 0
+    cutoff = (now - timedelta(days=31)).date().isoformat()
+    client.table("wb_order_feed_daily").delete().gte("period_date", cutoff).execute()
+    if daily:
+        client.table("wb_order_feed_daily").upsert(list(daily.values()), on_conflict="period_date,status").execute()
+    operations = _sync_wb_order_archive(client, all_orders, now)
+    print(f"✅ Лента заказов WB обновлена: {saved} строк за 30 дней; операций в архив добавлено: {operations}; сумма — цена продавца до удержаний, не выплата.")
+    return True
 
 def save_to_supabase(nm_ids, fbs_stocks, fbo_stocks, cards_by_nm=None):
     print("\n⏳ Сохраняем остатки в Supabase...")
@@ -256,38 +445,51 @@ def fetch_promotions():
 def fetch_prices():
     print("💰 Получение данных о ценах...")
     url = "https://discounts-prices-api.wildberries.ru/api/v2/list/goods/filter"
-    params = {"limit": 1000, "offset": 0}
     try:
-        response = wb_get(url, params=params)
-        if response.status_code == 200:
-            data = response.json()
-            # ВОТ ЗДЕСЬ ИСПРАВЛЕНИЕ: ищем listGoods, а не goods
-            goods = data.get("data", {}).get("listGoods", [])
-
-            if not goods:
-                print("ℹ️ В ответе нет данных о ценах (список пуст)")
+        # У продавца может быть больше 1000 карточек, поэтому читаем все страницы.
+        # offset передаётся числом из API, а пустая страница завершает обход.
+        goods = []
+        offset = 0
+        while True:
+            response = wb_get(url, params={"limit": 1000, "offset": offset})
+            if response.status_code != 200:
+                print(f"⚠️ Цены: {response.status_code} - {response.text[:500]}")
                 return
+            page = response.json().get("data", {}).get("listGoods", []) or []
+            goods.extend(page)
+            if len(page) < 1000:
+                break
+            offset += len(page)
 
-            supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
-            rows = []
-            for good in goods:
-                # Берем цену из первого размера (sizes)
-                size = good.get("sizes", [{}])[0] if good.get("sizes") else {}
+        if not goods:
+            print("ℹ️ В ответе нет данных о ценах (список пуст)")
+            return
 
-                rows.append({
-                    "nm_id": str(good.get("nmID")),
-                    "price": size.get("price", 0),
-                    "discount": good.get("discount", 0),
-                    "discounted_price": size.get("discountedPrice", 0),
-                    "club_discount": good.get("clubDiscount", 0),
-                    "quarantine": False # В этом ответе нет поля quarantine, ставим False
-                })
-
-            if rows:
-                supabase.table("wb_prices").upsert(rows, on_conflict="nm_id").execute()
-                print(f"✅ Цены сохранены: {len(rows)} записей")
-        else:
-            print(f"⚠️ Цены: {response.status_code} - {response.text[:500]}")
+        supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
+        rows = []
+        for good in goods:
+            sizes = good.get("sizes", []) or []
+            prices = [_number_or_none(size.get("price")) for size in sizes]
+            prices = [value for value in prices if value is not None]
+            discounted = [_number_or_none(size.get("discountedPrice")) for size in sizes]
+            discounted = [value for value in discounted if value is not None]
+            nm_id = good.get("nmID")
+            if nm_id is None:
+                continue
+            rows.append({
+                "nm_id": str(nm_id),
+                "price": min(prices) if prices else 0,
+                "discount": good.get("discount", 0),
+                "discounted_price": min(discounted) if discounted else 0,
+                "club_discount": good.get("clubDiscount", 0),
+                "min_price": min(prices) if prices else None,
+                "max_price": max(prices) if prices else None,
+                "discounted_min_price": min(discounted) if discounted else None,
+                "discounted_max_price": max(discounted) if discounted else None,
+            })
+        for start in range(0, len(rows), 500):
+            supabase.table("wb_prices").upsert(rows[start:start + 500], on_conflict="nm_id").execute()
+        print(f"✅ Цены сохранены: {len(rows)} записей")
     except Exception as e:
         print(f"❌ Ошибка цен: {e}")
 
@@ -421,6 +623,387 @@ def fetch_ad_stats():
     except Exception as e:
         print(f"❌ Ошибка статистики рекламы: {e}")
         return False
+
+def fetch_promotion_financials():
+    """Read-only Promotion account, campaign budgets, daily limits and histories."""
+    if not WB_TOKEN:
+        raise RuntimeError("Не задан обязательный секрет WB_TOKEN")
+    if not SUPABASE_SERVICE_ROLE_KEY:
+        print("🔒 Финансы продвижения не сохранены: нужен SUPABASE_SERVICE_ROLE_KEY.")
+        return False
+    client = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
+    today = now_moscow().date()
+    start = today - timedelta(days=30)
+    end = today
+    now = now_moscow().isoformat()
+    ok = True
+
+    balance_response = wb_get("https://advert-api.wildberries.ru/adv/v1/balance")
+    if balance_response.status_code == 200:
+        balance = balance_response.json()
+        client.table("wb_promotion_balances").insert({
+            "snapshot_at": now, "currency": str(balance.get("currency") or "RUB"),
+            "balance": _number_or_none(balance.get("balance")) or 0,
+            "settlement_net": _number_or_none(balance.get("net")) or 0,
+            "bonus": _number_or_none(balance.get("bonus")) or 0,
+            "cashbacks": balance.get("cashbacks") or [],
+        }).execute()
+    else:
+        print(f"⚠️ Баланс продвижения: {balance_response.status_code} - {balance_response.text[:180]}")
+        ok = False
+
+    campaign_response = wb_get("https://advert-api.wildberries.ru/adv/v1/promotion/count")
+    campaign_ids = set()
+    if campaign_response.status_code == 200:
+        for group in campaign_response.json().get("adverts", []):
+            for item in group.get("advert_list", []):
+                try:
+                    campaign_ids.add(int(item.get("advertId")))
+                except (TypeError, ValueError):
+                    continue
+    else:
+        print(f"⚠️ ID рекламных кампаний: {campaign_response.status_code} - {campaign_response.text[:180]}")
+        ok = False
+
+    ids = sorted(campaign_ids)
+    for offset in range(0, len(ids), 50):
+        batch = ids[offset:offset + 50]
+        response = wb_post("https://advert-api.wildberries.ru/api/advert/v2/budget", json={"advertIds": batch})
+        if response.status_code != 200:
+            print(f"⚠️ Остатки бюджетов кампаний: {response.status_code} - {response.text[:180]}")
+            ok = False
+            continue
+        payload = response.json()
+        items = payload.get("adverts", []) if isinstance(payload, dict) else payload
+        rows = [{"advert_id": int(item["advertId"]), "currency": item.get("currency") or "RUB", "budget_total": _number_or_none(item.get("total")) or 0, "updated_at": now} for item in items or [] if item.get("advertId") is not None]
+        if rows:
+            client.table("wb_promotion_budgets").upsert(rows, on_conflict="advert_id").execute()
+
+    # Read-only endpoint is available only to Personal/Service tokens. A 403
+    # means this token type cannot expose daily caps; no write endpoint is called.
+    for offset in range(0, len(ids), 100):
+        batch = ids[offset:offset + 100]
+        response = wb_get("https://advert-api.wildberries.ru/api/advert/v0/daily-limits", params={"advertIds": ",".join(map(str, batch))})
+        if response.status_code == 403:
+            print("ℹ️ Настройки дневных рекламных лимитов недоступны этому типу токена.")
+            break
+        if response.status_code != 200:
+            print(f"⚠️ Дневные лимиты рекламы: {response.status_code} - {response.text[:180]}")
+            ok = False
+            continue
+        items = response.json().get("adverts", [])
+        rows = [{
+            "advert_id": int(item["advertId"]), "enabled": bool(item.get("enabled")),
+            "daily_limit_minor": int(item.get("dailyLimit") or 0), "spent_today_minor": int(item.get("spentToday") or 0),
+            "currency": item.get("currency") or "RUB", "carry_over_enabled": bool(item.get("carryOverEnabled")),
+            "valid": bool(item.get("valid", True)), "required_limit_minor": int(item.get("requiredLimit") or 0),
+            "updated_at": now,
+        } for item in items if item.get("advertId") is not None]
+        if rows:
+            client.table("wb_promotion_daily_limits").upsert(rows, on_conflict="advert_id").execute()
+
+    for endpoint, table, kind in (
+        ("https://advert-api.wildberries.ru/adv/v1/upd", "wb_promotion_spend", "spend"),
+        ("https://advert-api.wildberries.ru/adv/v1/payments", "wb_promotion_topups", "topup"),
+    ):
+        response = wb_get(endpoint, params={"from": start.isoformat(), "to": end.isoformat()})
+        if response.status_code == 204:
+            continue
+        if response.status_code != 200:
+            print(f"⚠️ История {kind} рекламы: {response.status_code} - {response.text[:180]}")
+            ok = False
+            continue
+        payload = response.json()
+        items = payload if isinstance(payload, list) else payload.get("data", [])
+        rows = []
+        for item in items or []:
+            if kind == "spend":
+                identity = "|".join(str(item.get(field) or "") for field in ("updNum", "updTime", "advertId", "updSum"))
+                rows.append({
+                    "event_id": hashlib.sha256(identity.encode("utf-8")).hexdigest(),
+                    "event_at": item.get("updTime"), "advert_id": item.get("advertId"),
+                    "campaign_name": item.get("campName"), "amount": _number_or_none(item.get("updSum")) or 0,
+                    "currency": "RUB", "payment_type": item.get("paymentType"), "advert_type": item.get("advertType"),
+                    "advert_status": item.get("advertStatus"), "updated_at": now,
+                })
+            else:
+                identity = str(item.get("id") or hashlib.sha256(str(item).encode("utf-8")).hexdigest())
+                rows.append({
+                    "event_id": identity, "event_at": item.get("date"),
+                    "amount": _number_or_none(item.get("sum")) or 0, "currency": item.get("currency") or "RUB",
+                    "payment_type": item.get("type"), "status_id": item.get("statusId"), "card_status": item.get("cardStatus"),
+                    "updated_at": now,
+                })
+        for chunk in range(0, len(rows), 500):
+            client.table(table).upsert(rows[chunk:chunk + 500], on_conflict="event_id").execute()
+    print(f"✅ Read-only данные продвижения обработаны: кампаний {len(ids)}, период расходов/пополнений {start} — {end}.")
+    return ok
+
+def fetch_customer_service_counts():
+    """Store safe aggregate counts; never persist buyer chat text or identities."""
+    if not WB_TOKEN:
+        raise RuntimeError("Не задан обязательный секрет WB_TOKEN")
+    if not SUPABASE_SERVICE_ROLE_KEY:
+        print("🔒 Сводка отзывов и вопросов не сохранена: нужен SUPABASE_SERVICE_ROLE_KEY.")
+        return False
+    client = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
+    endpoints = {
+        "questions": "https://feedbacks-api.wildberries.ru/api/v1/questions/count-unanswered",
+        "feedbacks": "https://feedbacks-api.wildberries.ru/api/v1/feedbacks/count-unanswered",
+        "new": "https://feedbacks-api.wildberries.ru/api/v1/new-feedbacks-questions",
+    }
+    payloads = {}
+    for key, endpoint in endpoints.items():
+        response = wb_get(endpoint)
+        if response.status_code != 200:
+            print(f"ℹ️ Сводка покупательских обращений недоступна ({key}): {response.status_code} - {response.text[:160]}")
+            return False
+        payloads[key] = response.json().get("data", {})
+        time.sleep(0.35)
+    questions = payloads["questions"] if isinstance(payloads["questions"], dict) else {}
+    feedbacks = payloads["feedbacks"] if isinstance(payloads["feedbacks"], dict) else {}
+    new = payloads["new"] if isinstance(payloads["new"], dict) else {}
+    current_day = now_moscow().date().isoformat()
+    chat_next_cursor = None
+    record = {
+        "period_date": current_day,
+        "questions_unanswered": int(questions.get("countUnanswered") or 0),
+        "questions_unanswered_today": int(questions.get("countUnansweredToday") or 0),
+        "feedbacks_unanswered": int(feedbacks.get("countUnanswered") or 0),
+        "feedbacks_unanswered_today": int(feedbacks.get("countUnansweredToday") or 0),
+        "has_new_questions": bool(new.get("hasNewQuestions")),
+        "has_new_feedbacks": bool(new.get("hasNewFeedbacks")),
+        "updated_at": now_moscow().isoformat(),
+    }
+
+    # Buyer Chat events are handled in memory. Persist only SHA-256 digests of
+    # incoming event ids and per-day counts, never chat ids, names or text.
+    chat_cursor_key = "buyer_chat_events_next"
+    chat_cursor = _private_state(client, chat_cursor_key)
+    chat_params = {"next": chat_cursor} if chat_cursor else None
+    try:
+        chat_response = wb_get("https://buyer-chat-api.wildberries.ru/api/v1/seller/events", params=chat_params)
+    except Exception as error:
+        chat_response = None
+        print(f"ℹ️ Счётчик чатов покупателей временно недоступен: {error}")
+    if chat_response is not None and chat_response.status_code == 200:
+        chat_payload = chat_response.json()
+        chat_result = chat_payload.get("result") or (chat_payload.get("data") or {}).get("result") or {}
+        events = chat_result.get("events", []) or []
+        candidates = []
+        for event in events:
+            message = event.get("message") or {}
+            if event.get("eventType") != "message" or event.get("sender") != "client":
+                continue
+            identity = str(event.get("eventID") or "")
+            if not identity:
+                identity = str(event.get("chatID") or "") + ":" + str(event.get("addTimestamp") or message.get("addTimestamp") or "")
+            if not identity.strip(":"):
+                continue
+            timestamp = event.get("addTimestamp") or message.get("addTimestamp")
+            try:
+                event_day = datetime.fromtimestamp(int(timestamp) / 1000, tz=timezone.utc).astimezone(MOSCOW_TZ).date().isoformat()
+            except (TypeError, ValueError, OSError):
+                event_day = current_day
+            candidates.append({
+                "event_hash": hashlib.sha256(("rusich-buyer-chat-event:" + identity).encode("utf-8")).hexdigest(),
+                "event_date": event_day,
+            })
+        new_by_day = {}
+        for start in range(0, len(candidates), 200):
+            chunk = candidates[start:start + 200]
+            hashes = [item["event_hash"] for item in chunk]
+            existing = _rows_in_pages(client.table("wb_buyer_chat_event_digests").select("event_hash").in_("event_hash", hashes)) if hashes else []
+            known = {row["event_hash"] for row in existing}
+            fresh = [item for item in chunk if item["event_hash"] not in known]
+            if fresh:
+                client.table("wb_buyer_chat_event_digests").upsert(fresh, on_conflict="event_hash").execute()
+                for item in fresh:
+                    new_by_day[item["event_date"]] = new_by_day.get(item["event_date"], 0) + 1
+        event_days = set(new_by_day) | {item["event_date"] for item in candidates} | {current_day}
+        for event_day in event_days:
+            day_digests = _rows_in_pages(client.table("wb_buyer_chat_event_digests").select("event_hash").eq("event_date", event_day))
+            count_row = {
+                "period_date": event_day,
+                "incoming_buyer_messages": len(day_digests),
+                "updated_at": now_moscow().isoformat(),
+            }
+            if event_day == current_day:
+                record["incoming_buyer_messages"] = count_row["incoming_buyer_messages"]
+            else:
+                client.table("wb_customer_service_summary").upsert(count_row, on_conflict="period_date").execute()
+        chat_next_cursor = chat_result.get("next")
+        digest_cutoff = (now_moscow().date() - timedelta(days=365)).isoformat()
+        client.table("wb_buyer_chat_event_digests").delete().lt("event_date", digest_cutoff).execute()
+    else:
+        if chat_response is not None:
+            print(f"ℹ️ Счётчик чатов покупателей недоступен: {chat_response.status_code} - {chat_response.text[:160]}")
+        previous = client.table("wb_customer_service_summary").select("incoming_buyer_messages").eq("period_date", current_day).limit(1).execute().data or []
+        record["incoming_buyer_messages"] = int(previous[0].get("incoming_buyer_messages") or 0) if previous else 0
+    client.table("wb_customer_service_summary").upsert(record, on_conflict="period_date").execute()
+    if chat_next_cursor is not None:
+        _set_private_state(client, chat_cursor_key, chat_next_cursor)
+    print("✅ Обновлена безопасная сводка вопросов, отзывов и входящих сообщений без данных покупателей.")
+    return True
+
+def _statistics_datetime(value):
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=MOSCOW_TZ)
+        return parsed
+    except ValueError:
+        return None
+
+def fetch_statistics_reports():
+    """Store preliminary daily aggregates from Statistics Main Reports only."""
+    if not WB_TOKEN:
+        raise RuntimeError("Не задан обязательный секрет WB_TOKEN")
+    if not SUPABASE_SERVICE_ROLE_KEY:
+        print("🔒 Сводки Statistics API не сохранены: нужен SUPABASE_SERVICE_ROLE_KEY.")
+        return False
+    client = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
+    cutoff = now_moscow() - timedelta(days=89)
+    ok = True
+    for source in ("orders", "sales"):
+        key = f"statistics_{source}_last_change"
+        cursor = _private_state(client, key)
+        start = _statistics_datetime(cursor) if cursor else cutoff.replace(hour=0, minute=0, second=0, microsecond=0)
+        if start is None or start < cutoff:
+            start = cutoff
+        response = wb_get(
+            f"https://statistics-api.wildberries.ru/api/v1/supplier/{source}",
+            params={"dateFrom": start.isoformat(timespec="seconds"), "flag": 0},
+        )
+        if response.status_code != 200:
+            print(f"ℹ️ Основной отчёт Statistics ({source}) недоступен: {response.status_code} - {response.text[:180]}")
+            ok = False
+            continue
+        items = response.json() or []
+        rows = []
+        latest = start
+        for item in items:
+            srid = item.get("srid")
+            changed = _statistics_datetime(item.get("lastChangeDate"))
+            if changed and changed > latest:
+                latest = changed
+            if not srid:
+                continue
+            event_date = str(item.get("date") or "")[:10]
+            if not event_date:
+                continue
+            amount = item.get("finishedPrice")
+            if amount in (None, ""):
+                amount = item.get("priceWithDisc")
+            rows.append({
+                "source": source,
+                "srid_hash": hashlib.sha256(("rusich-statistics:" + str(srid)).encode("utf-8")).hexdigest(),
+                "event_date": event_date,
+                "last_change_at": changed.isoformat() if changed else None,
+                "nm_id": str(item.get("nmId") or "") or None,
+                "supplier_article": str(item.get("supplierArticle") or "") or None,
+                "warehouse_type": str(item.get("warehouseType") or "") or None,
+                "preliminary_price": _number_or_none(amount),
+                "is_cancel": bool(item.get("isCancel", False)),
+                "is_return": bool(item.get("isReturn", False)),
+                "updated_at": now_moscow().isoformat(),
+            })
+        for offset in range(0, len(rows), 500):
+            client.table("wb_statistics_rows").upsert(rows[offset:offset + 500], on_conflict="source,srid_hash").execute()
+        # A small overlap prevents loss when WB updates several rows at the same timestamp.
+        next_start = max(cutoff, latest - timedelta(seconds=2))
+        _set_private_state(client, key, next_start.isoformat(timespec="seconds"))
+        print(f"✅ Statistics {source}: получено {len(rows)} строк изменений с {start.isoformat(timespec='seconds')}.")
+        time.sleep(61)
+
+    private_rows = _rows_in_pages(client.table("wb_statistics_rows").select("source,event_date,preliminary_price,is_cancel,is_return").gte("event_date", cutoff.date().isoformat()))
+    daily = {}
+    for row in private_rows:
+        ident = (row["event_date"], row["source"])
+        bucket = daily.setdefault(ident, {
+            "period_date": row["event_date"], "source": row["source"], "row_count": 0,
+            "cancel_count": 0, "return_count": 0, "preliminary_price_sum": 0.0,
+            "updated_at": now_moscow().isoformat(),
+        })
+        bucket["row_count"] += 1
+        bucket["cancel_count"] += int(bool(row.get("is_cancel")))
+        bucket["return_count"] += int(bool(row.get("is_return")))
+        bucket["preliminary_price_sum"] += _number_or_none(row.get("preliminary_price")) or 0
+    client.table("wb_statistics_daily").delete().gte("period_date", cutoff.date().isoformat()).execute()
+    for offset in range(0, len(daily), 500):
+        client.table("wb_statistics_daily").upsert(list(daily.values())[offset:offset + 500], on_conflict="period_date,source").execute()
+    return ok
+
+def fetch_search_product_metrics():
+    """Fetch product search visibility/rank metrics (WB Jam-gated report)."""
+    if not WB_TOKEN or not SUPABASE_SERVICE_ROLE_KEY:
+        print("🔒 Поисковая аналитика не сохранена: нужны WB_TOKEN и SUPABASE_SERVICE_ROLE_KEY.")
+        return False
+    client = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
+    last_sync = _statistics_datetime(_private_state(client, "search_report_last_sync"))
+    now = now_moscow()
+    if last_sync and now - last_sync < timedelta(hours=2):
+        print("ℹ️ Поисковая аналитика WB обновляется раз в 2 часа; пропуск.")
+        return True
+    last_denied = _statistics_datetime(_private_state(client, "search_report_last_denied"))
+    if last_denied and now - last_denied < timedelta(hours=24):
+        print("ℹ️ WB Search Report ранее отказал по доступу; повторная проверка через 24 часа.")
+        return False
+    end = now.date()
+    start = end - timedelta(days=6)
+    past_end = start - timedelta(days=1)
+    past_start = past_end - timedelta(days=6)
+    response = wb_post("https://seller-analytics-api.wildberries.ru/api/v2/search-report/report", json={
+        "currentPeriod": {"start": start.isoformat(), "end": end.isoformat()},
+        "pastPeriod": {"start": past_start.isoformat(), "end": past_end.isoformat()},
+        "nmIds": [], "subjectIds": [], "brandNames": [], "tagIds": [],
+        "positionCluster": "all", "orderBy": {"field": "avgPosition", "mode": "asc"},
+        "includeSubstitutedSKUs": True, "includeSearchTexts": False,
+        "limit": 1000, "offset": 0,
+    })
+    if response.status_code != 200:
+        # This Analytics report requires the matching Jam subscription; a
+        # missing entitlement should not fail the rest of the WB collectors.
+        print(f"ℹ️ Рейтинг и позиции поиска WB недоступны: {response.status_code} - {response.text[:180]}")
+        if response.status_code in (401, 403, 402):
+            _set_private_state(client, "search_report_last_denied", now.isoformat())
+        return False
+    payload = response.json().get("data", {})
+    items = []
+    for group in payload.get("groups", []) or []:
+        for item in group.get("items", []) or []:
+            nm_id = item.get("nmId")
+            if nm_id is None:
+                continue
+            items.append({
+                "nm_id": str(nm_id), "snapshot_date": end.isoformat(),
+                "title": item.get("name"), "vendor_code": item.get("vendorCode"),
+                "main_photo": item.get("mainPhoto"), "is_advertised": bool(item.get("isAdvertised")),
+                "is_substituted_sku": bool(item.get("isSubstitutedSKU")),
+                "is_card_rated": bool(item.get("isCardRated")),
+                "rating": _number_or_none(item.get("rating")),
+                "feedback_rating": _number_or_none(item.get("feedbackRating")),
+                "price_min": _number_or_none((item.get("price") or {}).get("minPrice")),
+                "price_max": _number_or_none((item.get("price") or {}).get("maxPrice")),
+                "avg_position": _number_or_none((item.get("avgPosition") or {}).get("current")),
+                "avg_position_dynamic": _number_or_none((item.get("avgPosition") or {}).get("dynamics")),
+                "median_position": _number_or_none((item.get("medianPosition") or {}).get("current")),
+                "visibility": _number_or_none((item.get("visibility") or {}).get("current")),
+                "open_card": _number_or_none((item.get("openCard") or {}).get("current")),
+                "add_to_cart": _number_or_none((item.get("addToCart") or {}).get("current")),
+                "open_to_cart": _number_or_none((item.get("openToCart") or {}).get("current")),
+                "orders": _number_or_none((item.get("orders") or {}).get("current")),
+                "cart_to_order": _number_or_none((item.get("cartToOrder") or {}).get("current")),
+                "currency": payload.get("currency") or "RUB", "updated_at": now.isoformat(),
+            })
+    for offset in range(0, len(items), 500):
+        client.table("wb_search_product_metrics").upsert(items[offset:offset + 500], on_conflict="nm_id,snapshot_date").execute()
+    _set_private_state(client, "search_report_last_sync", now.isoformat())
+    _set_private_state(client, "search_report_last_denied", "")
+    print(f"✅ WB Search Report: сохранены показатели рейтинга/видимости {len(items)} карточек, период {start} — {end}.")
+    return True
 
 
 FINANCE_FIELDS = [
@@ -620,11 +1203,17 @@ if __name__ == "__main__":
     if not WB_TOKEN:
         raise SystemExit("Не задан обязательный секрет WB_TOKEN. Добавьте токен в окружение запуска.")
 
-    supabase = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY or SUPABASE_KEY)
     if os.environ.get("WB_FBS_ONLY") == "1":
+        if not SUPABASE_SERVICE_ROLE_KEY:
+            raise SystemExit("Для импорта FBS нужен секрет SUPABASE_SERVICE_ROLE_KEY целевого проекта Rusich.")
+        supabase = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
         if not sync_fbs_new_orders(supabase):
             raise SystemExit("Синхронизация новых FBS-заказов завершилась ошибкой.")
         raise SystemExit(0)
+
+    # Public key is intentionally used only for public stock/card tables.
+    # Private finance, advertising and FBS data create their own service-role clients.
+    supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
 
     # 1. Сначала загружаем все страницы карточек WB.
     if not sync_cards(supabase):
@@ -645,10 +1234,30 @@ if __name__ == "__main__":
         print(f"📋 Найдено в базе товаров: {len(nm_ids)}")
 
         fetch_funnel(nm_ids)
+        try:
+            sync_order_feed()
+        except Exception as e:
+            print(f"⚠️ Лента WB не обновлена: {e}")
         fetch_promotions()
         fetch_prices()
         fetch_returns()
         fetch_ad_stats()
+        try:
+            fetch_promotion_financials()
+        except Exception as e:
+            print(f"⚠️ Финансы продвижения недоступны: {e}")
+        try:
+            fetch_customer_service_counts()
+        except Exception as e:
+            print(f"⚠️ Сводка отзывов и вопросов недоступна: {e}")
+        try:
+            fetch_statistics_reports()
+        except Exception as e:
+            print(f"⚠️ Основные отчёты статистики недоступны: {e}")
+        try:
+            fetch_search_product_metrics()
+        except Exception as e:
+            print(f"⚠️ Рейтинг и поисковые позиции WB недоступны: {e}")
         fetch_finance_reports()
 
         fbs_stocks = get_fbs_stocks(nm_ids)

@@ -6,7 +6,7 @@
 const SUPABASE_URL = 'https://kjiybjmisztrwymkwwsg.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_08SQ7121NYScNVQYffjjyg_mj-VWYv-';
 
-const TABLES = ['materials','products','cycles','opokas','batches','stock','archive','tasks','employees','groups','chats','messages','chat_participants','boards','columns','board_tasks','supplies','contractor_categories','contractors','notifications','settings','shifts','wb_promotions','wb_prices','wb_penalties','wb_returns','wb_ad_stats','wb_cards','wb_stocks','wb_funnel'];
+const TABLES = ['materials','products','cycles','opokas','batches','stock','archive','tasks','employees','groups','chats','messages','chat_participants','chat_reads','boards','columns','board_tasks','supplies','contractor_categories','contractors','notifications','settings','shifts','wb_promotions','wb_prices','wb_penalties','wb_returns','wb_ad_stats','wb_cards','wb_stocks','wb_funnel'];
 const SKIP_FIELDS = ['updated_at', 'updatedAt'];
 const TOMBSTONE_TTL_DAYS = 30;
 
@@ -111,7 +111,9 @@ async function cleanupOldTombstones() {
   const sb = await initCloud();
   if (!sb) return;
   const cutoff = new Date(Date.now() - TOMBSTONE_TTL_DAYS * 86400000).toISOString();
-  const { error } = await sb.from('deleted').delete().lt('deleted_at', cutoff);
+  // Employee tombstones are permanent: removing them after 30 days lets an
+  // offline device with an old employee row resurrect a deleted account.
+  const { error } = await sb.from('deleted').delete().lt('deleted_at', cutoff).neq('table_name', 'employees');
   if (error) console.warn('cleanup tombstones:', error.message);
 }
 
@@ -284,7 +286,7 @@ async function initRealtime(onDataChanged) {
   const tablesToWatch = [
     'materials', 'products', 'cycles', 'opokas',
     'batches', 'stock', 'archive', 'tasks',
-    'employees', 'groups', 'chats', 'messages', 'chat_participants', 'notifications'
+    'employees', 'groups', 'chats', 'messages', 'chat_participants', 'chat_reads', 'notifications'
   ];
 
   const channel = sb.channel('realtime-sync');

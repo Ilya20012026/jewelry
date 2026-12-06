@@ -113,7 +113,7 @@ function renderArchive() {
     const costKnown = a.costKnown !== false && a.cost != null && Number.isFinite(Number(a.cost));
     const profitCls = Number(a.profit) >= 0 ? "profit" : "loss";
     const origin = a.source === 'wb_finance' ? 'WB · отчёт' : (a.batchId ? `#${a.batchId}` : '—');
-    const deleteAction = a.source === 'wb_finance' ? '' : `<button class="action danger master-hidden" onclick="delArchive('${escapeHtml(a.id)}')">×</button>`;
+    const deleteAction = a.source === 'wb_finance' || a.source === 'wb_order_feed' ? '' : `<button class="action danger master-hidden" onclick="delArchive('${escapeHtml(a.id)}')">×</button>`;
     return `<tr><td>${escapeHtml(a.date)}</td><td>${escapeHtml(a.productName)} <small>(${escapeHtml(origin)})</small></td><td>${a.qty}</td><td>${a.price == null ? '—' : `${fmt(a.price)} ₽`}</td><td>${a.sum == null ? '—' : `${fmt(a.sum)} ₽`}</td><td>${costKnown ? `${fmt(a.cost)} ₽` : '—'}</td><td class="${costKnown ? profitCls : ''}">${costKnown && a.profit != null ? `${fmt(a.profit)} ₽` : '—'}</td><td>${escapeHtml(a.channel)}</td><td>${escapeHtml(a.note) || "—"}</td><td>${deleteAction}</td></tr>`;
   }).join("");
 
@@ -141,7 +141,7 @@ function renderArchive() {
   renderServiceOverview();
 }
 function delArchive(id) {
-  if ((data.archive || []).some(row => String(row.id) === String(id) && row.source === 'wb_finance')) return showToast('Автоматическая строка из отчёта WB защищена от ручного удаления.', 'warn');
+  if ((data.archive || []).some(row => String(row.id) === String(id) && ['wb_finance', 'wb_order_feed'].includes(row.source))) return showToast('Автоматическая строка из отчёта WB защищена от ручного удаления.', 'warn');
   if (!confirm("Удалить запись из архива? Товар на склад не вернётся, а финансовая строка будет удалена.")) return;
   markDeleted(data, "archive", id); save(); renderArchive();
 }
@@ -242,7 +242,7 @@ function renderServiceOverview() {
   const el = document.getElementById('service_overview');
   if (!el) return;
   const materials = (data.materials || []).filter(item => !item.infinite);
-  const lowMaterials = materials.filter(item => RusichAccounting.isLowRelativeToBaseline(item.stock, item.lastAddedQty));
+  const lowMaterials = materials.filter(item => Number(item.minStock) > 0 && (+item.stock || 0) <= Number(item.minStock));
   const stock = data.stock || [];
   const lowProducts = new Set(stock.filter(item => RusichAccounting.isLowRelativeToBaseline(item.remaining, item.lastReceiptQty)).map(item => String(item.productId ?? item.productName)));
   const activeBatches = (data.batches || []).filter(batch => !batch.finished && Number(batch.stage) < 9).length;

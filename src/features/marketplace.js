@@ -192,10 +192,107 @@ async function renderWbOverview() {
     const privateStatus = document.getElementById('wb_overview_private_status');
     if (privateStatus) privateStatus.textContent = 'Фактические выплаты, удержания и рекламные расходы доступны на соседней вкладке только при наличии защищённой сессии. Суммы воронки — оценка продаж, не финансовый итог.';
     status.textContent = `Период ${from} — ${to} · строк воронки: ${rows.length} · остатки обновлены: ${stockDate || 'нет данных'}.`;
+    renderWbCustomerServiceSummary();
+    renderWbStatisticsSummary(from, to);
+    renderWbSearchMetrics();
   } catch (error) {
     console.error('Ошибка сводки WB:', error);
     status.textContent = 'Не удалось загрузить аналитику: ' + (error.message || 'ошибка подключения');
     summary.innerHTML = ''; funnelView.innerHTML = ''; productsView.innerHTML = '<tr><td colspan="8" class="hint">Данные не загружены.</td></tr>';
+  }
+}
+
+async function renderWbCustomerServiceSummary() {
+  const summary = document.getElementById('wb_customer_service_summary');
+  const status = document.getElementById('wb_customer_service_updated');
+  if (!summary || !status) return;
+  try {
+    const sb = await initCloud();
+    if (!sb) throw new Error('Нет подключения к облаку');
+    const { data: row, error } = await sb.from('wb_customer_service_summary').select('*').order('period_date', { ascending: false }).limit(1).maybeSingle();
+    if (error) throw error;
+    if (!row) {
+      summary.innerHTML = '<article class="wb-overview-kpi"><span>Вопросы и отзывы</span><strong>Нет данных</strong><small>Нужна синхронизация категории WB «Вопросы и отзывы»</small></article>';
+      status.textContent = '';
+      return;
+    }
+    const count = value => Number(value || 0).toLocaleString('ru-RU');
+    const values = [
+      ['Вопросы без ответа', count(row.questions_unanswered), `${count(row.questions_unanswered_today)} сегодня`],
+      ['Отзывы без ответа', count(row.feedbacks_unanswered), `${count(row.feedbacks_unanswered_today)} сегодня`],
+      ['Новые обращения', row.has_new_questions || row.has_new_feedbacks ? 'Есть' : 'Нет', `Вопросы: ${row.has_new_questions ? 'да' : 'нет'} · отзывы: ${row.has_new_feedbacks ? 'да' : 'нет'}`],
+      ['Входящие чаты WB', count(row.incoming_buyer_messages), 'Сообщений получено сегодня · без текста и данных покупателей'],
+    ];
+    summary.innerHTML = values.map(([label, value, note]) => `<article class="wb-overview-kpi"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong><small>${escapeHtml(note)}</small></article>`).join('');
+    status.textContent = `Последняя синхронизация: ${new Date(row.updated_at).toLocaleString('ru-RU')}`;
+  } catch (error) {
+    summary.innerHTML = '<article class="wb-overview-kpi"><span>Вопросы и отзывы</span><strong>Недоступно</strong><small>Проверьте миграцию и разрешения токена WB</small></article>';
+    status.textContent = error.message || 'Ошибка загрузки сводки';
+  }
+}
+
+async function renderWbStatisticsSummary(from, to) {
+  const summary = document.getElementById('wb_statistics_summary');
+  const status = document.getElementById('wb_statistics_updated');
+  if (!summary || !status) return;
+  try {
+    const sb = await initCloud();
+    if (!sb) throw new Error('Нет подключения к облаку');
+    const { data: rows, error } = await sb.from('wb_statistics_daily').select('period_date,source,row_count,cancel_count,return_count,preliminary_price_sum,updated_at').gte('period_date', from).lte('period_date', to).order('period_date', { ascending: true });
+    if (error) throw error;
+    const totals = rows.reduce((acc, row) => {
+      const target = row.source === 'orders' ? acc.orders : acc.sales;
+      target.count += Number(row.row_count) || 0;
+      target.cancels += Number(row.cancel_count) || 0;
+      target.returns += Number(row.return_count) || 0;
+      target.price += Number(row.preliminary_price_sum) || 0;
+      acc.latest = !acc.latest || String(row.updated_at) > String(acc.latest) ? row.updated_at : acc.latest;
+      return acc;
+    }, { orders:{count:0,cancels:0,returns:0,price:0}, sales:{count:0,cancels:0,returns:0,price:0}, latest:null });
+    const money = value => `${Number(value || 0).toLocaleString('ru-RU', { maximumFractionDigits: 2 })} ₽`;
+    const count = value => Number(value || 0).toLocaleString('ru-RU');
+    summary.innerHTML = [
+      ['Строк заказов', count(totals.orders.count), money(totals.orders.price) + ' · предварительная цена'],
+      ['Строк продаж', count(totals.sales.count), money(totals.sales.price) + ' · предварительная цена'],
+      ['Возвраты / отмены', `${count(totals.sales.returns)} / ${count(totals.orders.cancels)}`, 'Отдельные основные отчёты WB'],
+    ].map(([label, value, note]) => `<article class="wb-overview-kpi"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong><small>${escapeHtml(note)}</small></article>`).join('');
+    status.textContent = rows.length ? `Период ${from} — ${to} · последнее обновление ${new Date(totals.latest).toLocaleString('ru-RU')}` : 'Данных нет. Проверьте доступ категории «Статистика» и запуск синхронизации.';
+  } catch (error) {
+    summary.innerHTML = '<article class="wb-overview-kpi"><span>Статистика WB</span><strong>Недоступна</strong><small>Проверьте миграцию и разрешения токена</small></article>';
+    status.textContent = error.message || 'Ошибка загрузки статистики';
+  }
+}
+
+async function renderWbSearchMetrics() {
+  const summary = document.getElementById('wb_search_metrics_summary');
+  const status = document.getElementById('wb_search_metrics_updated');
+  const table = document.getElementById('wb_search_metrics_table');
+  if (!summary || !status || !table) return;
+  try {
+    const sb = await initCloud();
+    if (!sb) throw new Error('Нет подключения к облаку');
+    const latest = await sb.from('wb_search_product_metrics').select('snapshot_date').order('snapshot_date', { ascending: false }).limit(1).maybeSingle();
+    if (latest.error) throw latest.error;
+    if (!latest.data?.snapshot_date) {
+      summary.innerHTML = '<article class="wb-overview-kpi"><span>Поисковый отчёт</span><strong>Нет данных</strong><small>Подключите Jam и запустите синхронизацию</small></article>';
+      status.textContent = '';
+      table.innerHTML = '<tr><td colspan="9" class="hint">Отчёт ещё не загружен или недоступен по подписке WB.</td></tr>';
+      return;
+    }
+    const rows = await selectAllRows(sb.from('wb_search_product_metrics').select('*').eq('snapshot_date', latest.data.snapshot_date).order('avg_position', { ascending: true }).limit(500));
+    const strong = rows.filter(row => Number.isFinite(Number(row.avg_position)) && Number(row.avg_position) <= 100).length;
+    const metrics = [
+      ['Карточек в отчёте', rows.length.toLocaleString('ru-RU'), 'Срез WB Search Report'],
+      ['В топ‑100', strong.toLocaleString('ru-RU'), 'По средней позиции'],
+      ['С рейтингом отзывов', rows.filter(row => row.feedback_rating != null).length.toLocaleString('ru-RU'), 'Оценка WB рядом с поисковыми метриками'],
+    ];
+    summary.innerHTML = metrics.map(([label, value, note]) => `<article class="wb-overview-kpi"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong><small>${escapeHtml(note)}</small></article>`).join('');
+    table.innerHTML = rows.map(row => `<tr><td>${escapeHtml(row.title || 'Карточка WB')}</td><td>${escapeHtml(row.vendor_code || row.nm_id)}</td><td>${row.avg_position == null ? '—' : Number(row.avg_position).toLocaleString('ru-RU', { maximumFractionDigits: 1 })}</td><td>${row.avg_position_dynamic == null ? '—' : Number(row.avg_position_dynamic).toLocaleString('ru-RU', { maximumFractionDigits: 1 })}</td><td>${row.feedback_rating == null ? '—' : Number(row.feedback_rating).toLocaleString('ru-RU', { maximumFractionDigits: 1 })}</td><td>${row.visibility == null ? '—' : Number(row.visibility).toLocaleString('ru-RU', { maximumFractionDigits: 1 })}</td><td>${row.open_card == null ? '—' : Number(row.open_card).toLocaleString('ru-RU', { maximumFractionDigits: 0 })}</td><td>${row.add_to_cart == null ? '—' : Number(row.add_to_cart).toLocaleString('ru-RU', { maximumFractionDigits: 0 })}</td><td>${row.orders == null ? '—' : Number(row.orders).toLocaleString('ru-RU', { maximumFractionDigits: 0 })}</td></tr>`).join('') || '<tr><td colspan="9" class="hint">Пустой ответ Search Report.</td></tr>';
+    status.textContent = `Срез на ${latest.data.snapshot_date} · обновление примерно раз в 2 часа; источник требует Jam.`;
+  } catch (error) {
+    summary.innerHTML = '<article class="wb-overview-kpi"><span>Поисковая аналитика</span><strong>Недоступна</strong><small>Проверьте подписку «Джем» и права токена</small></article>';
+    status.textContent = error.message || 'Ошибка загрузки поискового отчёта';
+    table.innerHTML = '<tr><td colspan="9" class="hint">Данные не загружены.</td></tr>';
   }
 }
 
@@ -241,12 +338,17 @@ async function renderFinanceDashboard() {
       : '<tr><td colspan="5" style="text-align:center;padding:20px;color:rgba(255,255,255,0.5);">Нет сохранённых акций WB</td></tr>';
 
     const priceTable = document.getElementById('finance-prices-table');
+    const priceRange = (low, high, fallback) => {
+      const min = Number(low), max = Number(high);
+      if (Number.isFinite(min) && Number.isFinite(max)) return min === max ? `${fmt(min)} ₽` : `${fmt(min)}–${fmt(max)} ₽`;
+      return `${fmt(fallback)} ₽`;
+    };
     if (priceTable) priceTable.innerHTML = prices.length
       ? prices.map(price => {
         const card = cardMap[String(price.nm_id)];
-        return `<tr><td>${escapeHtml(card?.vendor_code || price.nm_id || '—')}</td><td>${fmt(price.price)} ₽</td><td>${fmt(price.discount, 1)} %</td><td>${fmt(price.discounted_price)} ₽</td><td>${fmt(price.club_discount, 1)} %</td><td>—</td></tr>`;
+        return `<tr><td>${escapeHtml(card?.vendor_code || price.nm_id || '—')}</td><td>${priceRange(price.min_price, price.max_price, price.price)}</td><td>${fmt(price.discount, 1)} %</td><td>${priceRange(price.discounted_min_price, price.discounted_max_price, price.discounted_price)}</td><td>${fmt(price.club_discount, 1)} %</td><td>—</td></tr>`;
       }).join('')
-      : '<tr><td colspan="6" style="text-align:center;padding:20px;color:rgba(255,255,255,0.5);">Нет сохранённых цен WB</td></tr>';
+      : '<tr><td colspan="5" style="text-align:center;padding:20px;color:rgba(255,255,255,0.5);">Нет сохранённых цен WB</td></tr>';
 
     // Убираем дубликаты
     const uniqueFunnelMap = new Map();
@@ -643,6 +745,13 @@ function spreadsheetMlEscape(value) {
   return String(value == null ? '' : value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 }
 
+function wbMoscowTimestampBounds(from, to) {
+  return {
+    from: new Date(`${from}T00:00:00+03:00`).toISOString(),
+    to: new Date(`${to}T23:59:59.999+03:00`).toISOString(),
+  };
+}
+
 function spreadsheetMlSheet(name, period, columns, rows, widths) {
   const cells = row => row.map(value => {
     const numeric = typeof value === 'number' && Number.isFinite(value);
@@ -666,9 +775,11 @@ async function generateWbReport() {
     const to = document.getElementById('wb-reports-to')?.value;
     if (!from || !to) throw new Error('Укажите обе даты отчёта');
     if (from > to) throw new Error('Начало периода позже его окончания');
-    const [funnel, cards] = await Promise.all([
+    const timestampBounds = wbMoscowTimestampBounds(from, to);
+    const [funnel, cards, prices] = await Promise.all([
       selectAllRows(sb.from('wb_funnel').select('*').gte('date', from).lte('date', to).order('date', { ascending: true })),
       selectAllRows(sb.from('wb_cards').select('nm_id, title, vendor_code')),
+      selectAllRows(sb.from('wb_prices').select('nm_id,price,discount,discounted_price,club_discount,min_price,max_price,discounted_min_price,discounted_max_price').order('nm_id', { ascending: true })),
     ]);
     const cardMap = new Map(cards.map(card => [String(card.nm_id), card]));
     const sheets = [];
@@ -679,6 +790,14 @@ async function generateWbReport() {
         return [item.date, String(item.nm_id || ''), card.vendor_code, card.title, Number(item.view_count) || 0, Number(item.open_count) || 0, Number(item.cart_count) || 0, Number(item.order_count) || 0, Number(item.order_sum) || 0, Number(item.buyout_count) || 0, Number(item.cancel_count) || 0, Number(item.avg_price) || 0];
       });
       sheets.push(spreadsheetMlSheet('Воронка WB', from + ' — ' + to + ' · сумма заказов не равна выплате', columns, rows, [92, 100, 145, 300, 90, 90, 90, 105, 150, 100, 90, 120]));
+    }
+    if (prices.length) {
+      const priceColumns = ['Артикул WB', 'Артикул продавца', 'Название', 'Цена от, ₽', 'Цена до, ₽', 'Скидка, %', 'Цена со скидкой от, ₽', 'Цена со скидкой до, ₽', 'Скидка клуба, %'];
+      const priceRows = prices.map(row => {
+        const card = cardMap.get(String(row.nm_id)) || {};
+        return [String(row.nm_id || ''), card.vendor_code, card.title, row.min_price ?? row.price, row.max_price ?? row.price, row.discount, row.discounted_min_price ?? row.discounted_price, row.discounted_max_price ?? row.discounted_price, row.club_discount];
+      });
+      sheets.push(spreadsheetMlSheet('Цены WB', 'Текущие цены по диапазону размеров; не финансовый отчёт', priceColumns, priceRows, [100, 145, 260, 100, 100, 90, 150, 150, 120]));
     }
     let financeCount = 0;
     let adsCount = 0;
@@ -714,6 +833,63 @@ async function generateWbReport() {
     } catch (privateError) {
       console.info('Private WB advertising data is not available for export:', privateError?.message || privateError);
     }
+    try {
+      const [spendRows, topupRows, balances, budgets, limits] = await Promise.all([
+        selectAllRows(sb.from('wb_promotion_spend').select('event_id,event_at,advert_id,campaign_name,amount,currency,payment_type').gte('event_at', timestampBounds.from).lte('event_at', timestampBounds.to).order('event_at', { ascending: true })),
+        selectAllRows(sb.from('wb_promotion_topups').select('event_id,event_at,amount,currency,payment_type,status_id,card_status').gte('event_at', timestampBounds.from).lte('event_at', timestampBounds.to).order('event_at', { ascending: true })),
+        selectAllRows(sb.from('wb_promotion_balances').select('snapshot_at,currency,balance,settlement_net,bonus').order('snapshot_at', { ascending: false }).limit(1)),
+        selectAllRows(sb.from('wb_promotion_budgets').select('advert_id,currency,budget_total,updated_at')),
+        selectAllRows(sb.from('wb_promotion_daily_limits').select('advert_id,enabled,daily_limit_minor,spent_today_minor,currency,valid,required_limit_minor')),
+      ]);
+      const paymentRows = [
+        ...spendRows.map(row => [row.event_at, 'Списание WB', String(row.advert_id || ''), row.campaign_name, Number(row.amount) || 0, row.currency || 'RUB', row.payment_type || '']),
+        ...topupRows.map(row => [row.event_at, 'Пополнение', '', 'Баланс продвижения', Number(row.amount) || 0, row.currency || 'RUB', row.card_status || row.status_id || row.payment_type || '']),
+      ].sort((a, b) => String(a[0] || '').localeCompare(String(b[0] || '')));
+      if (paymentRows.length) sheets.push(spreadsheetMlSheet('Реклама · платежи', from + ' — ' + to + ' · списания и пополнения показаны отдельно', ['Дата', 'Операция', 'ID кампании', 'Кампания', 'Сумма', 'Валюта', 'Тип / статус'], paymentRows, [140, 110, 110, 220, 110, 80, 120]));
+      const campaignRows = budgets.map(row => {
+        const cap = limits.find(item => String(item.advert_id) === String(row.advert_id));
+        return [String(row.advert_id), row.currency || 'RUB', Number(row.budget_total) || 0, cap?.enabled ? 'Включён' : 'Выключен / нет данных', cap ? Number(cap.daily_limit_minor || 0) / 100 : '', cap ? Number(cap.spent_today_minor || 0) / 100 : '', cap?.valid === false ? 'Проверьте лимит' : ''];
+      });
+      if (balances.length || campaignRows.length) {
+        const balanceRows = balances.map(row => ['Баланс кабинета', row.snapshot_at, row.currency || 'RUB', Number(row.balance) || 0, Number(row.settlement_net) || 0, Number(row.bonus) || 0]);
+        const campaignSheetRows = campaignRows.map(row => ['Кампания ' + row[0], row[3], row[1], row[2], row[4], row[5], row[6]]);
+        sheets.push(spreadsheetMlSheet('Реклама · баланс и бюджет', from + ' — ' + to + ' · дневные лимиты WB хранятся в API в копейках, пересчитаны в валюту', ['Показатель', 'Источник / период', 'Валюта', 'Бюджет / баланс', 'Ставка / статус', 'Лимит в день', 'Комментарий'], [...balanceRows, ...campaignSheetRows], [180, 160, 80, 130, 130, 110, 160]));
+      }
+    } catch (privateError) {
+      console.info('Private WB Promotion financial data is not available for export:', privateError?.message || privateError);
+    }
+    try {
+      const requestCounts = await selectAllRows(sb.from('wb_customer_service_summary').select('period_date,questions_unanswered,questions_unanswered_today,feedbacks_unanswered,feedbacks_unanswered_today,has_new_questions,has_new_feedbacks,incoming_buyer_messages,updated_at').gte('period_date', from).lte('period_date', to).order('period_date', { ascending: true }));
+      if (requestCounts.length) {
+        const columns = ['Дата', 'Вопросы без ответа', 'Вопросы без ответа сегодня', 'Отзывы без ответа', 'Отзывы без ответа сегодня', 'Есть новые вопросы', 'Есть новые отзывы', 'Входящие сообщения WB', 'Синхронизировано'];
+        const rows = requestCounts.map(row => [row.period_date, Number(row.questions_unanswered) || 0, Number(row.questions_unanswered_today) || 0, Number(row.feedbacks_unanswered) || 0, Number(row.feedbacks_unanswered_today) || 0, row.has_new_questions ? 'Да' : 'Нет', row.has_new_feedbacks ? 'Да' : 'Нет', Number(row.incoming_buyer_messages) || 0, row.updated_at]);
+        sheets.push(spreadsheetMlSheet('Обращения покупателей', from + ' — ' + to + ' · только безопасные счётчики, без персональных данных', columns, rows, [90, 130, 170, 130, 170, 120, 120, 140, 160]));
+      }
+    } catch (summaryError) {
+      console.info('WB customer-service counts are not available for export:', summaryError?.message || summaryError);
+    }
+    try {
+      const dailyStatistics = await selectAllRows(sb.from('wb_statistics_daily').select('period_date,source,row_count,cancel_count,return_count,preliminary_price_sum,updated_at').gte('period_date', from).lte('period_date', to).order('period_date', { ascending: true }));
+      if (dailyStatistics.length) {
+        const columns = ['Дата', 'Источник', 'Строк', 'Отмены', 'Возвраты', 'Предварительная сумма, ₽', 'Обновлено'];
+        const rows = dailyStatistics.map(row => [row.period_date, row.source === 'orders' ? 'Основной отчёт · заказы' : 'Основной отчёт · продажи', Number(row.row_count) || 0, Number(row.cancel_count) || 0, Number(row.return_count) || 0, Number(row.preliminary_price_sum) || 0, row.updated_at]);
+        sheets.push(spreadsheetMlSheet('Статистика WB', from + ' — ' + to + ' · предварительные суммы; не итоговый расчёт', columns, rows, [90, 190, 80, 90, 90, 160, 160]));
+      }
+    } catch (statisticsError) {
+      console.info('WB Statistics aggregates are not available for export:', statisticsError?.message || statisticsError);
+    }
+    try {
+      const latestSearch = await sb.from('wb_search_product_metrics').select('snapshot_date').lte('snapshot_date', to).order('snapshot_date', { ascending: false }).limit(1).maybeSingle();
+      if (latestSearch.error) throw latestSearch.error;
+      if (latestSearch.data?.snapshot_date) {
+        const searchRows = await selectAllRows(sb.from('wb_search_product_metrics').select('nm_id,title,vendor_code,is_advertised,rating,feedback_rating,price_min,price_max,avg_position,avg_position_dynamic,median_position,visibility,open_card,add_to_cart,open_to_cart,orders,cart_to_order,currency').eq('snapshot_date', latestSearch.data.snapshot_date).order('avg_position', { ascending: true }));
+        const columns = ['Снимок', 'Артикул WB', 'Артикул продавца', 'Название', 'Продвигается', 'Рейтинг карточки', 'Рейтинг отзывов', 'Цена от', 'Цена до', 'Средняя позиция', 'Динамика позиции', 'Медианная позиция', 'Видимость', 'Переходы', 'Корзины', 'Переход → корзина', 'Заказы', 'Корзина → заказ', 'Валюта'];
+        const rows = searchRows.map(row => [latestSearch.data.snapshot_date, String(row.nm_id || ''), row.vendor_code, row.title, row.is_advertised ? 'Да' : 'Нет', row.rating, row.feedback_rating, row.price_min, row.price_max, row.avg_position, row.avg_position_dynamic, row.median_position, row.visibility, row.open_card, row.add_to_cart, row.open_to_cart, row.orders, row.cart_to_order, row.currency || 'RUB']);
+        if (rows.length) sheets.push(spreadsheetMlSheet('Поиск и позиции WB', 'Срез ' + latestSearch.data.snapshot_date + ' · подписка Jam; динамика и охват из Search Report', columns, rows, [90, 100, 145, 240, 90, 100, 110, 90, 90, 110, 110, 110, 100, 90, 90, 120, 80, 120, 70]));
+      }
+    } catch (searchError) {
+      console.info('WB Search Report is not available for export:', searchError?.message || searchError);
+    }
     if (!sheets.length) throw new Error('За выбранный период нет данных для отчёта');
     const funnelTotals = funnel.reduce((sum, row) => {
       sum.views += Number(row.view_count) || 0; sum.clicks += Number(row.open_count) || 0;
@@ -723,7 +899,12 @@ async function generateWbReport() {
     }, { views: 0, clicks: 0, carts: 0, orders: 0, orderAmount: 0, buyouts: 0, cancels: 0 });
     const latestReport = [...financeReports].sort((a, b) => String(b.date_to || '').localeCompare(String(a.date_to || '')))[0];
     const financeTotal = (key) => financeReports.reduce((sum, row) => sum + (Number(row[key]) || 0), 0);
-    const adTotal = (key) => adMetrics.reduce((sum, row) => sum + (Number(row[key]) || 0), 0);
+    // WB may return separate direct and associated attribution rows. Never add
+    // both as if they were independent sales or advertising expenses.
+    const directAdMetrics = adMetrics.filter(row => row.conversion_type === 'direct');
+    const associatedAdMetrics = adMetrics.filter(row => row.conversion_type === 'attributed' || row.conversion_type === 'associated');
+    const adTotal = (key) => directAdMetrics.reduce((sum, row) => sum + (Number(row[key]) || 0), 0);
+    const associatedAdTotal = (key) => associatedAdMetrics.reduce((sum, row) => sum + (Number(row[key]) || 0), 0);
     const summaryRows = [
       ['Период отчёта', from + ' — ' + to, 'Заданный пользователем период'],
       ['Показы карточек', funnelTotals.views, 'Воронка WB; накопленные дневные показатели'],
@@ -740,8 +921,9 @@ async function generateWbReport() {
       ['Штрафы, ₽', financeTotal('penalty_sum'), 'Финансовые отчёты WB'],
       ['Удержания, ₽', financeTotal('deduction_sum'), 'Финансовые отчёты WB'],
       ['Хранение, ₽', financeTotal('paid_storage_sum'), 'Финансовые отчёты WB'],
-      ['Расход на рекламу, ₽', adTotal('spend'), 'Сумма сохранённых рекламных метрик; атрибуция кампаний не считается прибылью'],
-      ['Атрибутированные продажи рекламы, ₽', adTotal('attributed_sales'), 'Отдельная атрибуционная метрика; не прибавляется к выплатам WB'],
+      ['Расход на рекламу, ₽', adTotal('spend'), 'Прямые метрики; атрибуция не суммируется повторно'],
+      ['Атрибутированные продажи рекламы, ₽', adTotal('attributed_sales'), 'Только прямая атрибуция; не прибавляется к выплатам WB'],
+      ['Ассоциированный оборот рекламы, ₽', associatedAdTotal('attributed_sales'), 'Отдельная атрибуция; не складывайте с прямыми продажами'],
       ['Строк финансовых операций', financeDetails.length, 'Детализация вынесена на отдельный лист'],
       ['Строк рекламных метрик', adMetrics.length, 'Детализация вынесена на отдельный лист'],
       ['Последний конец фин. отчёта', latestReport?.date_to || 'Нет данных', latestReport ? 'Сводные суммы выше агрегированы по выгруженным общим отчётам' : 'За период сводки WB не найдены'],

@@ -1,4 +1,5 @@
 let _individualOrderMaterials = [];
+let _individualOrderCompletionInFlight = false;
 
 function renderIndividualOrderMaterialSelect() {
   const select = document.getElementById('io_material'); if (!select) return;
@@ -30,8 +31,11 @@ function createIndividualOrder() {
   const weight = Number(document.getElementById('io_weight').value || 0);
   if ([total, prepayment, weight].some(n => !Number.isFinite(n) || n < 0) || prepayment > total) return showToast('Проверьте вес, стоимость и предоплату', 'error');
   const now = new Date().toISOString();
+  const receiptDate = new Date();
+  const receiptDay = `${receiptDate.getFullYear()}${String(receiptDate.getMonth() + 1).padStart(2, '0')}${String(receiptDate.getDate()).padStart(2, '0')}`;
+  const receiptSequence = String(Math.floor(Math.random() * 100000)).padStart(5, '0');
   const order = {
-    id: uid(), receiptNo: `БО-10-${String(Date.now()).slice(-8)}`, customer,
+    id: uid(), receiptNo: `БО-10-${receiptDay}-${receiptSequence}`, customer,
     phone: document.getElementById('io_phone').value.trim(), dueDate: document.getElementById('io_due').value || '',
     item, metal: document.getElementById('io_metal').value.trim(), weight,
     work: document.getElementById('io_work').value.trim(), total, prepayment,
@@ -83,6 +87,7 @@ async function loadIndividualOrdersCloud() {
 }
 
 function completeIndividualOrder(id) {
+  if (_individualOrderCompletionInFlight) return;
   const order = (data.individual_orders || []).find(x => String(x.id) === String(id));
   if (!order || order.status === 'done') return;
   const requested = new Map();
@@ -103,6 +108,7 @@ function completeIndividualOrder(id) {
     costs.set(String(material.id), cost);
   }
   if (!confirm(`Завершить ${order.receiptNo}? Материалы будут списаны.`)) return;
+  _individualOrderCompletionInFlight = true;
   const writeOffs = [];
   for (const row of rows) {
     const material = row.material;
@@ -112,9 +118,12 @@ function completeIndividualOrder(id) {
   }
   order.status = 'done'; order.completedAt = new Date().toISOString(); order.updatedAt = order.completedAt;
   data.individual_order_archive = data.individual_order_archive || [];
-  const archiveEntry = {id: uid(), orderId: order.id, receiptNo: order.receiptNo, customer: order.customer, item: order.item, date: order.completedAt, writeOffs, totalCost: RusichAccounting.sumMoney(writeOffs.map(w => w.cost)) || 0};
-  data.individual_order_archive.unshift(archiveEntry);
+  // Use the order ID as the archive ID so two synced devices converge on one
+  // write-off record for the same receipt instead of creating duplicates.
+  const archiveEntry = {id: Number(order.id), orderId: order.id, receiptNo: order.receiptNo, customer: order.customer, item: order.item, date: order.completedAt, writeOffs, totalCost: RusichAccounting.sumMoney(writeOffs.map(w => w.cost)) || 0};
+  if (!data.individual_order_archive.some(row => String(row.orderId) === String(order.id))) data.individual_order_archive.unshift(archiveEntry);
   save(); syncIndividualOrderCloud(order); syncIndividualOrderArchiveCloud(archiveEntry); renderIndividualOrders(); renderIndividualOrderArchive(); renderMaterials();
+  _individualOrderCompletionInFlight = false;
   showToast('Заказ закрыт, списания внесены в отдельный журнал', 'success');
 }
 

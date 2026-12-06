@@ -608,3 +608,40 @@
   .wb-overview-note { align-items:flex-start;flex-wrap:wrap; }
   .wb-overview-note .action { margin-left:26px; }
 }
+
+/* Final interface polish: keep the current Rusich palette, improve scanability. */
+:where(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline:2px solid #d88a96;
+  outline-offset:3px;
+}
+.lifetime-summary,.service-overview {
+  background:linear-gradient(135deg,rgba(138,28,44,.075),rgba(9,9,11,.015) 46%),var(--card-bg);
+}
+.lifetime-grid .box,.service-overview-grid .box {
+  padding:16px 17px;
+  border:1px solid rgba(255,255,255,.075);
+  border-radius:14px;
+  background:linear-gradient(145deg,rgba(255,255,255,.045),rgba(255,255,255,.012));
+}
+.lifetime-grid .label,.service-overview-grid .label { color:rgba(255,255,255,.58);font-size:11px; }
+.lifetime-grid .value { margin-top:5px;color:#fff;font-size:clamp(20px,2.2vw,28px);font-weight:700; }
+.lifetime-grid .hint,.service-overview-grid .hint { margin-top:5px;color:rgba(255,255,255,.44);font-size:10px;line-height:1.45; }
+.wb-overview-panel { box-shadow:0 10px 28px rgba(0,0,0,.12); }
+.wb-overview-kpi { transition:transform .16s ease,border-color .16s ease,background .16s ease; }
+.wb-overview-kpi:hover { transform:translateY(-2px);border-color:rgba(138,28,44,.42);background:linear-gradient(145deg,rgba(138,28,44,.09),rgba(255,255,255,.018)); }
+.wb-table-scroll { overscroll-behavior:contain;scrollbar-color:rgba(255,255,255,.2) transparent; }
+.wb-table-scroll thead th { position:sticky;top:0;z-index:2;background:#17171b;box-shadow:0 1px 0 rgba(255,255,255,.08); }
+.wb-table-scroll tbody tr { transition:background .12s ease; }
+.wb-table-scroll tbody tr:hover { background:rgba(255,255,255,.035); }
+.stock-product-photo { box-shadow:0 3px 12px rgba(0,0,0,.2); }
+.stock-low-badge { line-height:1.35; }
+@media (max-width:520px) {
+  .lifetime-grid,.service-overview-grid { grid-template-columns:repeat(2,minmax(0,1fr));gap:8px; }
+  .lifetime-grid .box,.service-overview-grid .box { padding:12px; }
+  .lifetime-grid .hint,.service-overview-grid .hint { overflow-wrap:anywhere; }
+  .wb-overview-kpi { padding:12px; }
+  .wb-overview-kpi strong { font-size:17px; }
+}
+@media (prefers-reduced-motion:reduce) {
+  *,*::before,*::after { scroll-behavior:auto !important;animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important; }
+}

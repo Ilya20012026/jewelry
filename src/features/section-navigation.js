@@ -82,6 +82,7 @@ function showWbTab(id, btn) {
   switch(id) {
     case 'overview':
       renderWbOverview();
+      renderWbOrderFeed();
       break;
     case 'stocks':
       renderWbStocks();
