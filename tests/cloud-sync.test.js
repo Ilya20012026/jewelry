@@ -37,7 +37,7 @@ test('chat participants upsert uses the composite database key', async () => {
 
   assert.equal(result.ok, true);
   assert.equal(options.onConflict, 'chat_id,employee_id');
-  assert.deepEqual(uploadedRows, [{ chat_id: 'chat-1', employee_id: 'emp-1' }]);
+  assert.equal(JSON.stringify(uploadedRows), JSON.stringify([{ chat_id: 'chat-1', employee_id: 'emp-1' }]));
 });
 
 test('chat participants pull orders by both columns in their composite key', async () => {
