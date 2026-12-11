@@ -18,9 +18,11 @@ async function initApp() {
           const { data: remoteParts } = await sb.from('chat_participants').select('*');
           const { data: remoteCategories } = await sb.from('contractor_categories').select('*');
           const { data: remoteContractors } = await sb.from('contractors').select('*');
+          const remoteDeleted = await pullDeleted();
+          const deleted = remoteDeleted.ok ? remoteDeleted.data : (data.deleted || {});
 
-          if (remoteChats) data.chats = remoteChats;
-          if (remoteParts) data.chat_participants = remoteParts;
+          if (remoteChats) data.chats = remoteChats.filter(row => !(deleted.chats || []).includes(syncRowKey('chats', row)));
+          if (remoteParts) data.chat_participants = remoteParts.filter(row => !(deleted.chat_participants || []).includes(syncRowKey('chat_participants', row)));
           if (remoteCategories) data.contractor_categories = remoteCategories;
           if (remoteContractors) data.contractors = remoteContractors;
 
@@ -42,10 +44,11 @@ async function initApp() {
 
     initRealtime((table, payload) => {
       console.log(`Realtime-событие для таблицы ${table}`);
-      const eventId = payload?.new?.id ?? payload?.old?.id;
+      const eventRow = payload?.new || payload?.old;
+      const eventId = eventRow ? syncRowKey(table, eventRow) : null;
       if (payload && eventId != null) {
         if (!data[table]) data[table] = [];
-        const idx = data[table].findIndex(x => String(x.id) === String(eventId));
+        const idx = data[table].findIndex(x => syncRowKey(table, x) === String(eventId));
         if (payload.eventType === 'DELETE') {
           if (typeof markDeleted === 'function' && typeof AUTOSYNC_TABLES !== 'undefined' && AUTOSYNC_TABLES.includes(table)) {
             markDeleted(data, table, eventId);

@@ -121,6 +121,8 @@ async function delEmployee(id) {
   // синхронизация не должна вернуть сотрудника из старой копии базы.
   markDeleted(data, "employees", id);
   renderEmployees();
+  if (typeof renderResponsibleSelect === 'function') renderResponsibleSelect();
+  if (typeof renderBatchResponsibleSelect === 'function') renderBatchResponsibleSelect();
   try { await saveData(data); }
   catch (error) {
     console.error("Не удалось сохранить удаление локально:", error);
@@ -141,7 +143,7 @@ async function delEmployee(id) {
     const tombstones = await pushDeleted(data.deleted || {});
     if (!tombstones.ok) throw new Error("Не удалось сохранить запрет на восстановление: " + tombstones.error);
 
-    const { error: deleteError } = await sb.from("employees").delete().eq("id", id);
+    const { error: deleteError } = await sb.from("employees").delete().eq("id", id).select("id");
     if (deleteError) throw new Error(deleteError.message);
 
     const { data: remainingEmployee, error: verifyError } = await sb.from("employees")

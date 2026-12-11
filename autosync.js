@@ -103,8 +103,15 @@ function markDeleted(data, tableName, id) {
   }
   // Также удаляем из основного массива
   if (data[tableName]) {
-    data[tableName] = data[tableName].filter(x => String(x.id) !== idStr);
+    data[tableName] = data[tableName].filter(x => syncRowKey(tableName, x) !== idStr);
   }
+  return data;
+}
+
+function clearDeleted(data, tableName, id) {
+  ensureDeletedStruct(data);
+  const idStr = String(id);
+  data.deleted[tableName] = data.deleted[tableName].filter(value => String(value) !== idStr);
   return data;
 }
 
@@ -126,7 +133,7 @@ function applyTombstones(data, deletedMap) {
   for (const t of AUTOSYNC_TABLES) {
     const ids = new Set(merged[t]);
     if (ids.size === 0) continue;
-    data[t] = (data[t] || []).filter(item => !ids.has(String(item.id)));
+    data[t] = (data[t] || []).filter(item => !ids.has(syncRowKey(t, item)));
   }
   return data;
 }
@@ -147,10 +154,36 @@ async function deleteTombstonedEmployees(ids) {
   const sb = await initCloud();
   if (!sb) return { ok: false, error: 'Нет клиента Supabase' };
   for (let offset = 0; offset < employeeIds.length; offset += 500) {
-    const { error } = await sb.from('employees').delete().in('id', employeeIds.slice(offset, offset + 500));
+    const batch = employeeIds.slice(offset, offset + 500);
+    const { error } = await sb.from('employees').delete().in('id', batch);
     if (error) return { ok: false, error: error.message };
+    const { data: remaining, error: verifyError } = await sb.from('employees').select('id').in('id', batch);
+    if (verifyError) return { ok: false, error: 'Не удалось проверить удаление сотрудников: ' + verifyError.message };
+    if (remaining?.length) return { ok: false, error: `Удаление сотрудников не подтверждено: ${remaining.map(row => row.id).join(', ')}` };
   }
   return { ok: true, count: employeeIds.length };
+}
+
+function parseChatParticipantKey(key) {
+  try {
+    const pair = JSON.parse(String(key));
+    return Array.isArray(pair) && pair.length === 2 ? pair.map(String) : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function deleteTombstonedChatParticipants(keys) {
+  const pairs = [...new Set((keys || []).map(String))].map(parseChatParticipantKey).filter(Boolean);
+  if (!pairs.length) return { ok: true, count: 0 };
+  const sb = await initCloud();
+  if (!sb) return { ok: false, error: 'Нет клиента Supabase' };
+  for (const [chatId, employeeId] of pairs) {
+    const { error } = await sb.from('chat_participants').delete()
+      .eq('chat_id', chatId).eq('employee_id', employeeId);
+    if (error) return { ok: false, error: error.message };
+  }
+  return { ok: true, count: pairs.length };
 }
 
 /* ============================================================
@@ -184,6 +217,10 @@ async function runAutosync(dataGetter, dataSetter) {
     // 3) Чистим возможные строки сотрудников, восстановленные старым клиентом.
     const employeePurge = await deleteTombstonedEmployees(local.deleted.employees || []);
     if (!employeePurge.ok) throw new Error('purge deleted employees: ' + employeePurge.error);
+
+    // chat_participants uses the composite key (chat_id, employee_id), not id.
+    const participantPurge = await deleteTombstonedChatParticipants(local.deleted.chat_participants || []);
+    if (!participantPurge.ok) throw new Error('purge deleted chat participants: ' + participantPurge.error);
 
     // 4) Push основных данных
     const pushRes = await pushAll(local);
@@ -237,10 +274,16 @@ async function runAutosync(dataGetter, dataSetter) {
 function mergeByUpdatedAt(local, remote) {
   const merged = {};
   
-  // ЗАЩИТА ЧАТА: Autosync не трогает сообщения
+  // Сообщения и чаты остаются локальными для merge; состав участников
+  // объединяется по составному ключу и затем фильтруется tombstones.
   merged.messages = local.messages || [];
   merged.chats = local.chats || [];
-  merged.chat_participants = local.chat_participants || [];
+  const participants = new Map();
+  for (const participant of [...(local.chat_participants || []), ...(remote.chat_participants || [])]) {
+    const key = syncRowKey('chat_participants', participant);
+    if (!participants.has(key)) participants.set(key, participant);
+  }
+  merged.chat_participants = [...participants.values()];
 
   for (const t of AUTOSYNC_TABLES) {
     // Пропускаем чат, так как мы его уже перенесли

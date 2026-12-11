@@ -13,6 +13,7 @@ function makeContext({ deleteError = null, tombstoneOk = true, online = true } =
   const context = {
     data: { employees: [{ id: 'k', name: 'Каштан' }, { id: 'admin', name: 'Руководитель' }], deleted: { employees: [] } },
     AUTOSYNC_TABLES: ['employees'],
+    syncRowKey(table, row) { return String(row.id); },
     navigator: { onLine: online },
     window: { addEventListener() {}, __scheduleAutosync() { scheduled++; } },
     document: { getElementById() { return null; } },
@@ -31,7 +32,13 @@ function makeContext({ deleteError = null, tombstoneOk = true, online = true } =
         return {
           delete() {
             calls.push(['delete', table]);
-            return { eq: async (column, value) => { calls.push(['eq', table, column, value]); return { error: deleteError }; } };
+            return { eq(column, value) {
+              calls.push(['eq', table, column, value]);
+              return { select(columns) {
+                calls.push(['select-after-delete', table, columns]);
+                return Promise.resolve({ data: deleteError ? null : [{ id: value }], error: deleteError });
+              } };
+            } };
           },
           select(columns) {
             calls.push(['select', table, columns]);

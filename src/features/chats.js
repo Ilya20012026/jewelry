@@ -445,6 +445,7 @@ async function addChatParticipant() {
   if (exists) return alert("Уже добавлен");
 
   const newParticipant = { chat_id: chatId, employee_id: empId };
+  clearDeleted(data, 'chat_participants', chatParticipantKey(chatId, empId));
   data.chat_participants.push(newParticipant);
 
   // Уведомление новому участнику
@@ -471,17 +472,19 @@ async function addChatParticipant() {
   try {
     const sb = await initCloud();
     if (sb) {
-      await sb.from('chat_participants').upsert(newParticipant);
+      const { error } = await sb.from('chat_participants').upsert(newParticipant, { onConflict: 'chat_id,employee_id' });
+      if (error) throw error;
       showToast("✅ Участник добавлен и отправлен в облако", "success");
     }
   } catch (e) {
     console.error("Ошибка добавления участника:", e);
+    showToast("Участник сохранён локально; облачная отправка повторится при синхронизации.", "warn");
   }
 }
 
 function removeChatParticipant(chatId, empId) {
   if (!confirm("Убрать участника из чата?")) return;
-  data.chat_participants = (data.chat_participants || []).filter(p => !(String(p.chat_id) === String(chatId) && String(p.employee_id) === String(empId)));
+  markDeleted(data, 'chat_participants', chatParticipantKey(chatId, empId));
   save(); renderChatParticipants(chatId);
 }
 

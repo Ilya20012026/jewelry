@@ -10,6 +10,19 @@ const TABLES = ['materials','products','cycles','opokas','batches','stock','arch
 const SKIP_FIELDS = ['updated_at', 'updatedAt'];
 const TOMBSTONE_TTL_DAYS = 30;
 
+function chatParticipantKey(chatId, employeeId) {
+  return JSON.stringify([String(chatId ?? ''), String(employeeId ?? '')]);
+}
+
+function syncRowKey(table, row) {
+  if (table === 'chat_participants') return chatParticipantKey(row?.chat_id, row?.employee_id);
+  return String(row?.id);
+}
+
+function upsertConflictTarget(table) {
+  return table === 'chat_participants' ? 'chat_id,employee_id' : 'id';
+}
+
 let _sb = null;
 let _sbReady = false;
 let _sbPromise = null;
@@ -68,7 +81,7 @@ async function safeUpsert(sb, table, rows) {
   let currentRows = [...rows];
 
   while (attempts < maxAttempts) {
-    const { error } = await sb.from(table).upsert(currentRows, { onConflict: 'id' });
+    const { error } = await sb.from(table).upsert(currentRows, { onConflict: upsertConflictTarget(table) });
 
     if (!error) return { ok: true };
 
@@ -210,9 +223,13 @@ async function pullAll() {
     const rows = [];
     let tableError = null;
     for (let offset = 0; ; offset += 1000) {
-      const { data, error } = await sb.from(table).select('*')
-        .order('id', { ascending: true })
-        .range(offset, offset + 999)
+      let query = sb.from(table).select('*');
+      if (table === 'chat_participants') {
+        query = query.order('chat_id', { ascending: true }).order('employee_id', { ascending: true });
+      } else {
+        query = query.order('id', { ascending: true });
+      }
+      const { data, error } = await query.range(offset, offset + 999)
         .then(res => res, err => ({ data: [], error: err }));
       if (error) {
         tableError = error.message;
@@ -244,9 +261,9 @@ function mergeData(localData, remoteData) {
     const localArr = localData[table] || [];
     const remoteArr = remoteData[table] || [];
     const map = new Map();
-    for (const item of localArr) map.set(String(item.id), item);
+    for (const item of localArr) map.set(syncRowKey(table, item), item);
     for (const item of remoteArr) {
-      const key = String(item.id);
+      const key = syncRowKey(table, item);
       if (!map.has(key)) map.set(key, item);
     }
     merged[table] = [...map.values()];
