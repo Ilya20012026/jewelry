@@ -27,15 +27,17 @@ function makeContext() {
 test('chat participants upsert uses the composite database key', async () => {
   const context = makeContext();
   let options;
+  let uploadedRows;
   const result = await context.safeUpsert({
     from(table) {
       assert.equal(table, 'chat_participants');
-      return { async upsert(rows, receivedOptions) { options = receivedOptions; return { error: null }; } };
+      return { async upsert(rows, receivedOptions) { uploadedRows = rows; options = receivedOptions; return { error: null }; } };
     },
-  }, 'chat_participants', [{ chat_id: 'chat-1', employee_id: 'emp-1' }]);
+  }, 'chat_participants', [{ id: 'legacy-id', chat_id: 'chat-1', employee_id: 'emp-1' }]);
 
   assert.equal(result.ok, true);
   assert.equal(options.onConflict, 'chat_id,employee_id');
+  assert.deepEqual(uploadedRows, [{ chat_id: 'chat-1', employee_id: 'emp-1' }]);
 });
 
 test('chat participants pull orders by both columns in their composite key', async () => {

@@ -78,7 +78,13 @@ function cleanRow(row) {
 async function safeUpsert(sb, table, rows) {
   let attempts = 0;
   const maxAttempts = Math.min(100, Math.max(5, ...rows.map(row => Object.keys(row).length)));
-  let currentRows = [...rows];
+  let currentRows = rows.map(row => {
+    const copy = { ...row };
+    // The local store historically assigned chat_participants an id, while
+    // Supabase uses the composite key (chat_id, employee_id) and has no id column.
+    if (table === 'chat_participants') delete copy.id;
+    return copy;
+  });
 
   while (attempts < maxAttempts) {
     const { error } = await sb.from(table).upsert(currentRows, { onConflict: upsertConflictTarget(table) });
