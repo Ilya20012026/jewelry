@@ -242,7 +242,7 @@ function renderServiceOverview() {
   const el = document.getElementById('service_overview');
   if (!el) return;
   const materials = (data.materials || []).filter(item => !item.infinite);
-  const lowMaterials = materials.filter(item => Number(item.minStock) > 0 && (+item.stock || 0) <= Number(item.minStock));
+  const lowMaterials = materials.filter(item => RusichAccounting.isAtOrBelowMinimumStock(item.stock, item.minStock));
   const stock = data.stock || [];
   const lowProducts = new Set(stock.filter(item => RusichAccounting.isLowRelativeToBaseline(item.remaining, item.lastReceiptQty)).map(item => String(item.productId ?? item.productName)));
   const activeBatches = (data.batches || []).filter(batch => !batch.finished && Number(batch.stage) < 9).length;

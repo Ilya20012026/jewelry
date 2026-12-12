@@ -60,10 +60,19 @@ test('sums already-rounded transaction amounts without binary floating drift', (
   assert.equal(accounting.sumMoney([1, Number.NaN]), null);
 });
 
-test('low inventory warning turns on at 30 percent of last added amount', () => {
+test('finished-product lot warning uses 30 percent of its last receipt', () => {
   assert.equal(accounting.isLowRelativeToBaseline(3, 10), true);
   assert.equal(accounting.isLowRelativeToBaseline(3.01, 10), false);
   assert.equal(accounting.isLowRelativeToBaseline(0, 10), true);
   assert.equal(accounting.isLowRelativeToBaseline(0, null), false);
   assert.equal(accounting.isLowRelativeToBaseline(-1, 10), false);
+});
+
+test('material warning compares stock with that material minimum amount', () => {
+  assert.equal(accounting.isAtOrBelowMinimumStock(2, 2), true);
+  assert.equal(accounting.isAtOrBelowMinimumStock(1.999, 2), true);
+  assert.equal(accounting.isAtOrBelowMinimumStock(2.001, 2), false);
+  assert.equal(accounting.isAtOrBelowMinimumStock(0, 0), false);
+  assert.equal(accounting.isAtOrBelowMinimumStock(-1, 2), false);
+  assert.equal(accounting.isAtOrBelowMinimumStock('bad', 2), false);
 });

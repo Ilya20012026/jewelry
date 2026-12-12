@@ -37,3 +37,8 @@ test('SpreadsheetML keeps long WB identifiers as text and escapes cell markup', 
   assert.match(sheet, /Крест &amp; &lt;подвеска&gt;/);
   assert.doesNotMatch(sheet, /ss:Type="Number">9007199254740993/);
 });
+
+test('WB export labels protected finance as unavailable instead of reporting zero', () => {
+  assert.equal(context.wbReportPrivateValue(false, 0), 'Закрыто · нужен защищённый вход');
+  assert.equal(context.wbReportPrivateValue(true, 0), 0);
+});

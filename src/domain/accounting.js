@@ -116,6 +116,13 @@
     return current <= added * limit;
   }
 
+  function isAtOrBelowMinimumStock(remaining, minimum) {
+    const current = finiteNumber(remaining);
+    const limit = finiteNumber(minimum);
+    if (current === null || limit === null || current < 0 || limit <= 0) return false;
+    return current <= limit;
+  }
+
   return Object.freeze({
     roundMoney,
     roundQuantity,
@@ -128,5 +135,6 @@
     transactionTotalsFromCost,
     sumMoney,
     isLowRelativeToBaseline,
+    isAtOrBelowMinimumStock,
   });
 });

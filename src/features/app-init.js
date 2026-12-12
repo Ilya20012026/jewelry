@@ -1,5 +1,8 @@
 async function initApp() {
   try {
+    // Shift prompt decisions wait until the first cloud sync has had a chance
+    // to confirm whether today's shift already exists on another device.
+    window.__shiftPromptSyncState = 'pending';
     let loaded = await migrateFromLocalStorage();
     if (!loaded) loaded = await loadData();
     data = loaded || JSON.parse(JSON.stringify(EMPTY_DATA));
@@ -88,19 +91,26 @@ async function initApp() {
     });
 
     setTimeout(async () => {
-      if (navigator.onLine) {
-        await runAutosync(() => data, (d) => { data = d; renderAll(); });
+      try {
+        if (navigator.onLine) {
+          await runAutosync(() => data, (d) => { data = d; renderAll(); });
+        }
+      } catch (error) {
+        console.warn('Первая синхронизация не завершилась; смена проверяется по локальным данным:', error.message);
+      } finally {
+        // Release the queued decision exactly once, whether online or offline.
+        window.__shiftPromptSyncState = 'ready';
+        const user = getCurrentUser();
+        const today = localDateKey();
+        const existingShift = user && (data.shifts || []).find(s => String(s.employee_id) === String(user.id) && s.date === today && ['active', 'closed', 'passing'].includes(s.status));
+        if (existingShift) {
+          const prompt = document.getElementById('shift_start_modal');
+          if (prompt) prompt.style.display = 'none';
+        } else if (user && typeof checkShiftStart === 'function') {
+          checkShiftStart();
+        }
       }
-      // Если облако подтвердило уже открытую/закрытую смену, убираем
-      // устаревшее локальное напоминание. Повторно его не показываем.
-      const user = getCurrentUser();
-      const today = localDateKey();
-      const cloudShift = user && (data.shifts || []).find(s => String(s.employee_id) === String(user.id) && s.date === today && ['active', 'closed'].includes(s.status));
-      if (cloudShift) {
-        const prompt = document.getElementById('shift_start_modal');
-        if (prompt) prompt.style.display = 'none';
-      }
-    }, 1000);
+    }, 0);
 
     setInterval(() => { checkScheduledTasks(); }, 60000);
 
@@ -140,6 +150,7 @@ async function initApp() {
   } catch (e) {
     console.error("Критическая ошибка инициализации:", e);
     showToast("⚠️ Ошибка облака, работаем локально", "warn");
+    window.__shiftPromptSyncState = 'ready';
     checkSession();
   }
 }

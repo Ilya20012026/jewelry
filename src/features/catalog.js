@@ -120,7 +120,7 @@ function renderMaterials() {
                        m.type === 'packaging' ? 'Упаковка' :
                        m.type === 'energy' ? 'Электроэнергия' : '—';
     const minStock = Math.max(0, Number(m.minStock) || 0);
-    const isLow = !isInfinite && minStock > 0 && (+m.stock || 0) <= minStock;
+    const isLow = !isInfinite && RusichAccounting.isAtOrBelowMinimumStock(m.stock, minStock);
     return `
     <tr class="${isLow ? 'stock-low-row' : ''}">
       <td>${escapeHtml(m.name)}</td>

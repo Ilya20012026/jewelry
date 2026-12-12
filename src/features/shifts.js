@@ -121,6 +121,9 @@ function dismissShiftPrompt(userId, date = localDateKey()) {
 }
 
 function checkShiftStart() {
+  // Wait for the first cloud sync so an existing cross-device shift cannot
+  // trigger a stale prompt that appears and disappears a moment later.
+  if (typeof window !== 'undefined' && window.__shiftPromptSyncState === 'pending') return;
   const user = getCurrentUser();
   if (!user) return;
   const modal = document.getElementById("shift_start_modal");

@@ -121,6 +121,27 @@ test('a shift marked as visit-only does not reopen the shift prompt on the same 
   assert.equal(modal.style.display, 'none');
 });
 
+test('shift reminder waits for first cloud sync before deciding whether to show', () => {
+  const modal = { style: { display: 'none' } };
+  const context = {
+    window: { __shiftPromptSyncState: 'pending' },
+    data: { shifts: [{ id: 's-2', employee_id: 7, date: '2026-12-05', status: 'active' }] },
+    getCurrentUser: () => ({ id: 7, name: 'Илья', shift_settings: { enabled: true } }),
+    localDateKey: () => '2026-12-05',
+    localStorage: { getItem: () => null },
+    document: { getElementById: id => id === 'shift_start_modal' ? modal : null },
+    setInterval() {},
+  };
+  vm.createContext(context);
+  runFeature(context, 'shifts.js');
+
+  context.checkShiftStart();
+  assert.equal(modal.style.display, 'none');
+  context.window.__shiftPromptSyncState = 'ready';
+  context.checkShiftStart();
+  assert.equal(modal.style.display, 'none');
+});
+
 test('dismissing the early shift reminder suppresses it for that user and day', () => {
   const user = { id: 7, name: 'Илья', shift_settings: { enabled: true, work_start: '09:30' } };
   const modal = { style: { display: 'none' } };

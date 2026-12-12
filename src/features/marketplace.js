@@ -772,6 +772,10 @@ function spreadsheetMlSheet(name, period, columns, rows, widths) {
     '</Table><WorksheetOptions xmlns="urn:schemas-microsoft-com:office:excel"><FreezePanes/><FrozenNoSplit/><SplitHorizontal>2</SplitHorizontal><TopRowBottomPane>2</TopRowBottomPane></WorksheetOptions></Worksheet>';
 }
 
+function wbReportPrivateValue(isAvailable, value) {
+  return isAvailable ? value : 'Закрыто · нужен защищённый вход';
+}
+
 async function generateWbReport() {
   const content = document.getElementById('wb-reports-content');
   if (!content) return;
@@ -812,6 +816,9 @@ async function generateWbReport() {
     let financeReports = [];
     let financeDetails = [];
     let adMetrics = [];
+    let financeReadable = false;
+    let adsReadable = false;
+    let promotionReadable = false;
     try {
       const [reports, details] = await Promise.all([
         selectAllRows(sb.from('wb_finance_reports').select('report_id,report_type,date_from,date_to,currency,retail_amount_sum,for_pay_sum,delivery_service_sum,paid_storage_sum,paid_acceptance_sum,penalty_sum,deduction_sum,additional_payment_sum,bank_payment_sum').gte('date_from', from).lte('date_to', to).eq('report_type', 1)),
@@ -820,6 +827,7 @@ async function generateWbReport() {
       financeReports = reports;
       financeDetails = details;
       financeCount = details.length;
+      financeReadable = true;
       const reportColumns = ['ID отчёта', 'С даты', 'По дату', 'Оборот, ₽', 'К перечислению за товары, ₽', 'Логистика, ₽', 'Хранение, ₽', 'Приёмка, ₽', 'Штрафы, ₽', 'Удержания, ₽', 'Доп. начисления, ₽', 'Фактически к перечислению, ₽'];
       const reportRows = reports.map(row => [String(row.report_id), row.date_from, row.date_to, Number(row.retail_amount_sum) || 0, Number(row.for_pay_sum) || 0, Number(row.delivery_service_sum) || 0, Number(row.paid_storage_sum) || 0, Number(row.paid_acceptance_sum) || 0, Number(row.penalty_sum) || 0, Number(row.deduction_sum) || 0, Number(row.additional_payment_sum) || 0, Number(row.bank_payment_sum) || 0]);
       if (reports.length) sheets.push(spreadsheetMlSheet('Финансы · сводки', from + ' — ' + to + ' · только общие отчёты WB типа 1', reportColumns, reportRows, [110, 90, 90, 110, 160, 110, 110, 110, 100, 110, 140, 160]));
@@ -833,6 +841,7 @@ async function generateWbReport() {
       const ads = await selectAllRows(sb.from('wb_advertising_metrics').select('advert_id,nm_id,date,placement,conversion_type,views,clicks,ctr,cpc,spend,add_to_cart,orders,conversion_rate,units,attributed_sales,canceled,avg_position,drr_percent').gte('date', from).lte('date', to).order('date', { ascending: true }));
       adMetrics = ads;
       adsCount = ads.length;
+      adsReadable = true;
       if (ads.length) {
         const columns = ['Дата', 'Кампания', 'Артикул WB', 'Размещение', 'Атрибуция', 'Показы', 'Клики', 'CTR, %', 'CPC, ₽', 'Расход, ₽', 'Корзины', 'Заказы', 'Конверсия, %', 'Шт.', 'Атрибутированный оборот, ₽', 'Отмены', 'Позиция', 'ДРР, %'];
         const rows = ads.map(row => [row.date, String(row.advert_id || ''), String(row.nm_id || ''), row.placement, row.conversion_type, Number(row.views) || 0, Number(row.clicks) || 0, Number(row.ctr) || 0, Number(row.cpc) || 0, Number(row.spend) || 0, Number(row.add_to_cart) || 0, Number(row.orders) || 0, Number(row.conversion_rate) || 0, Number(row.units) || 0, Number(row.attributed_sales) || 0, Number(row.canceled) || 0, Number(row.avg_position) || 0, Number(row.drr_percent) || 0]);
@@ -849,6 +858,7 @@ async function generateWbReport() {
         selectAllRows(sb.from('wb_promotion_budgets').select('advert_id,currency,budget_total,updated_at')),
         selectAllRows(sb.from('wb_promotion_daily_limits').select('advert_id,enabled,daily_limit_minor,spent_today_minor,currency,valid,required_limit_minor')),
       ]);
+      promotionReadable = true;
       const paymentRows = [
         ...spendRows.map(row => [row.event_at, 'Списание WB', String(row.advert_id || ''), row.campaign_name, Number(row.amount) || 0, row.currency || 'RUB', row.payment_type || '']),
         ...topupRows.map(row => [row.event_at, 'Пополнение', '', 'Баланс продвижения', Number(row.amount) || 0, row.currency || 'RUB', row.card_status || row.status_id || row.payment_type || '']),
@@ -928,19 +938,22 @@ async function generateWbReport() {
       ['Сумма заказов воронки, ₽', funnelTotals.orderAmount, 'Оценка WB; не складывать с фактической выплатой'],
       ['Выкупы воронки, шт.', funnelTotals.buyouts, 'Аналитическая воронка; сверяйте с финансовым отчётом'],
       ['Отмены воронки, шт.', funnelTotals.cancels, 'Аналитическая воронка'],
-      ['Отчётов о реализации, шт.', financeReports.length, 'Общие финансовые отчёты WB типа 1'],
-      ['К перечислению по сводкам, ₽', financeTotal('bank_payment_sum'), 'Сумма банковских выплат по отчётам за период'],
-      ['Оборот по финансовым сводкам, ₽', financeTotal('retail_amount_sum'), 'Фактические финансовые отчёты WB'],
-      ['Логистика, ₽', financeTotal('delivery_service_sum'), 'Финансовые отчёты WB'],
-      ['Штрафы, ₽', financeTotal('penalty_sum'), 'Финансовые отчёты WB'],
-      ['Удержания, ₽', financeTotal('deduction_sum'), 'Финансовые отчёты WB'],
-      ['Хранение, ₽', financeTotal('paid_storage_sum'), 'Финансовые отчёты WB'],
-      ['Расход на рекламу, ₽', adTotal('spend'), 'Прямые метрики; атрибуция не суммируется повторно'],
-      ['Атрибутированные продажи рекламы, ₽', adTotal('attributed_sales'), 'Только прямая атрибуция; не прибавляется к выплатам WB'],
-      ['Ассоциированный оборот рекламы, ₽', associatedAdTotal('attributed_sales'), 'Отдельная атрибуция; не складывайте с прямыми продажами'],
-      ['Строк финансовых операций', financeDetails.length, 'Детализация вынесена на отдельный лист'],
-      ['Строк рекламных метрик', adMetrics.length, 'Детализация вынесена на отдельный лист'],
-      ['Последний конец фин. отчёта', latestReport?.date_to || 'Нет данных', latestReport ? 'Сводные суммы выше агрегированы по выгруженным общим отчётам' : 'За период сводки WB не найдены'],
+      ['Доступ к финансовым сводкам', financeReadable ? 'Доступны' : 'Закрыт', financeReadable ? 'Чтение разрешено' : 'Таблицы защищены; значения ниже не подменены нулями'],
+      ['Отчётов о реализации, шт.', wbReportPrivateValue(financeReadable, financeReports.length), 'Общие финансовые отчёты WB типа 1'],
+      ['К перечислению по сводкам, ₽', wbReportPrivateValue(financeReadable, financeTotal('bank_payment_sum')), 'Сумма банковских выплат по отчётам за период'],
+      ['Оборот по финансовым сводкам, ₽', wbReportPrivateValue(financeReadable, financeTotal('retail_amount_sum')), 'Фактические финансовые отчёты WB'],
+      ['Логистика, ₽', wbReportPrivateValue(financeReadable, financeTotal('delivery_service_sum')), 'Финансовые отчёты WB'],
+      ['Штрафы, ₽', wbReportPrivateValue(financeReadable, financeTotal('penalty_sum')), 'Финансовые отчёты WB'],
+      ['Удержания, ₽', wbReportPrivateValue(financeReadable, financeTotal('deduction_sum')), 'Финансовые отчёты WB'],
+      ['Хранение, ₽', wbReportPrivateValue(financeReadable, financeTotal('paid_storage_sum')), 'Финансовые отчёты WB'],
+      ['Доступ к рекламной статистике', adsReadable ? 'Доступна' : 'Закрыта', adsReadable ? 'Чтение разрешено' : 'Таблицы защищены; значения ниже не подменены нулями'],
+      ['Расход на рекламу, ₽', wbReportPrivateValue(adsReadable, adTotal('spend')), 'Прямые метрики; атрибуция не суммируется повторно'],
+      ['Атрибутированные продажи рекламы, ₽', wbReportPrivateValue(adsReadable, adTotal('attributed_sales')), 'Только прямая атрибуция; не прибавляется к выплатам WB'],
+      ['Ассоциированный оборот рекламы, ₽', wbReportPrivateValue(adsReadable, associatedAdTotal('attributed_sales')), 'Отдельная атрибуция; не складывайте с прямыми продажами'],
+      ['Строк финансовых операций', wbReportPrivateValue(financeReadable, financeDetails.length), 'Детализация вынесена на отдельный лист'],
+      ['Строк рекламных метрик', wbReportPrivateValue(adsReadable, adMetrics.length), 'Детализация вынесена на отдельный лист'],
+      ['Доступ к балансу и платежам продвижения', promotionReadable ? 'Доступен' : 'Закрыт', promotionReadable ? 'Чтение разрешено' : 'Таблицы защищены от публичного ключа'],
+      ['Последний конец фин. отчёта', wbReportPrivateValue(financeReadable, latestReport?.date_to || 'Нет данных'), latestReport ? 'Сводные суммы выше агрегированы по выгруженным общим отчётам' : 'За период сводки WB не найдены'],
     ];
     sheets.unshift(spreadsheetMlSheet('Сводка', from + ' — ' + to + ' · сначала прочитайте примечания в третьем столбце', ['Показатель', 'Значение', 'Как читать'], summaryRows, [230, 165, 430]));
     const xml = '<?xml version="1.0" encoding="UTF-8"?><?mso-application progid="Excel.Sheet"?>' +
@@ -953,7 +966,7 @@ async function generateWbReport() {
     link.download = 'wb-analytics-' + from + '-' + to + '.xls';
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    content.textContent = 'Excel-книга готова · листов: ' + sheets.length + ' · воронка: ' + funnel.length + ' строк · фактические финансовые операции: ' + financeCount + ' · реклама: ' + adsCount + '. Заказы воронки не являются выплатой WB.';
+    content.textContent = 'Excel-книга готова · листов: ' + sheets.length + ' · воронка: ' + funnel.length + ' строк · финансы: ' + (financeReadable ? financeCount + ' операций' : 'закрыты') + ' · реклама: ' + (adsReadable ? adsCount + ' строк' : 'закрыта') + ' · ' + (promotionReadable ? 'платежи продвижения включены' : 'платежи продвижения закрыты') + '. Сводки книги отмечают недоступные защищённые разделы; заказы воронки не являются выплатой WB.';
   } catch (error) {
     content.textContent = 'Не удалось сформировать отчёт: ' + error.message;
   }
