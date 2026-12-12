@@ -169,7 +169,7 @@ class WildberriesSyncTests(unittest.TestCase):
         }]})
         with patch.object(wb_api, "SUPABASE_SERVICE_ROLE_KEY", "private"), \
              patch.object(wb_api, "create_client", return_value=supabase), \
-             patch.object(wb_api, "wb_get", side_effect=[count, stats]), \
+             patch.object(wb_api, "wb_get", side_effect=[count, stats, stats]), \
              patch.object(wb_api, "now_moscow", return_value=wb_api.datetime(2026, 12, 3, tzinfo=wb_api.MOSCOW_TZ)), \
              patch.object(wb_api.time, "sleep"):
             self.assertTrue(wb_api.fetch_ad_stats())
