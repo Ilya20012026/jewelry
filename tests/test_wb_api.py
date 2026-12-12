@@ -187,13 +187,13 @@ class WildberriesSyncTests(unittest.TestCase):
         detail = FakeResponse([{
             "rrdId": 9007199254740993, "reportId": 101, "nmId": 123456789, "vendorCode": "K-15",
             "title": "Кольцо", "docTypeName": "Продажа", "quantity": 1,
-            "retailAmount": "100", "forPay": "80", "penalty": "2", "saleDt": "2024-01-29",
+            "retailAmount": "100", "forPay": "80", "penalty": "2", "rrDate": "2024-01-29",
             "srid": "must-not-be-saved", "tin": "must-not-be-saved",
         }])
         with patch.object(wb_api, "SUPABASE_SERVICE_ROLE_KEY", "private"), \
              patch.object(wb_api, "create_client", return_value=supabase), \
              patch.object(wb_api, "now_moscow", return_value=wb_api.datetime(2024, 1, 29, tzinfo=wb_api.MOSCOW_TZ)), \
-             patch.object(wb_api, "wb_post", side_effect=[reports, detail]) as post, \
+             patch.object(wb_api, "wb_post", side_effect=[reports, detail, FakeResponse({}, 204)]) as post, \
              patch.object(wb_api.time, "sleep"):
             self.assertTrue(wb_api.fetch_finance_reports())
         summary_rows = supabase.tables["wb_finance_reports"].rows
@@ -203,7 +203,19 @@ class WildberriesSyncTests(unittest.TestCase):
         self.assertEqual(saved["rrd_id"], "9007199254740993")
         self.assertNotIn("srid", saved)
         self.assertNotIn("tin", saved)
+        self.assertEqual(saved["sale_date"], "2024-01-29")
+        self.assertNotIn("rrDt", post.call_args_list[1].kwargs["json"]["fields"])
         self.assertEqual(post.call_args_list[1].kwargs["json"]["rrdId"], 0)
+        self.assertEqual(post.call_args_list[2].kwargs["json"]["rrdId"], 9007199254740993)
+
+    def test_statistics_rows_are_deduplicated_by_source_and_srid(self):
+        first = {"source": "orders", "srid_hash": "same", "last_change_at": "2026-12-01T10:00:00+03:00", "value": 1}
+        newer = {"source": "orders", "srid_hash": "same", "last_change_at": "2026-12-01T11:00:00+03:00", "value": 2}
+        different_source = {"source": "sales", "srid_hash": "same", "last_change_at": "2026-12-01T09:00:00+03:00", "value": 3}
+        rows = wb_api._dedupe_statistics_rows([first, newer, different_source])
+        self.assertEqual(len(rows), 2)
+        self.assertIn(newer, rows)
+        self.assertIn(different_source, rows)
 
 
 if __name__ == "__main__":

@@ -857,6 +857,16 @@ def _statistics_datetime(value):
     except ValueError:
         return None
 
+def _dedupe_statistics_rows(rows):
+    """Keep the newest WB snapshot for each conflict key before bulk upsert."""
+    unique = {}
+    for row in rows:
+        key = (row["source"], row["srid_hash"])
+        previous = unique.get(key)
+        if previous is None or (row.get("last_change_at") or "") >= (previous.get("last_change_at") or ""):
+            unique[key] = row
+    return list(unique.values())
+
 def fetch_statistics_reports():
     """Store preliminary daily aggregates from Statistics Main Reports only."""
     if not WB_TOKEN:
@@ -910,6 +920,9 @@ def fetch_statistics_reports():
                 "is_return": bool(item.get("isReturn", False)),
                 "updated_at": now_moscow().isoformat(),
             })
+        # WB can return the same srid more than once in a response when its
+        # status changed. Postgres rejects duplicate keys in one upsert batch.
+        rows = _dedupe_statistics_rows(rows)
         for offset in range(0, len(rows), 500):
             client.table("wb_statistics_rows").upsert(rows[offset:offset + 500], on_conflict="source,srid_hash").execute()
         # A small overlap prevents loss when WB updates several rows at the same timestamp.
@@ -942,12 +955,20 @@ def fetch_search_product_metrics():
         print("🔒 Поисковая аналитика не сохранена: нужны WB_TOKEN и SUPABASE_SERVICE_ROLE_KEY.")
         return False
     client = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
-    last_sync = _statistics_datetime(_private_state(client, "search_report_last_sync"))
+    token_fingerprint = hashlib.sha256(WB_TOKEN.encode("utf-8")).hexdigest()
+    previous_fingerprint = _private_state(client, "search_report_token_fingerprint")
+    token_changed = previous_fingerprint != token_fingerprint
+    if token_changed:
+        # A previous token's 403 must not prevent a newly issued token from
+        # being tried. Store only a one-way fingerprint, never the token.
+        _set_private_state(client, "search_report_token_fingerprint", token_fingerprint)
+        _set_private_state(client, "search_report_last_denied", "")
+    last_sync = None if token_changed else _statistics_datetime(_private_state(client, "search_report_last_sync"))
     now = now_moscow()
     if last_sync and now - last_sync < timedelta(hours=2):
         print("ℹ️ Поисковая аналитика WB обновляется раз в 2 часа; пропуск.")
         return True
-    last_denied = _statistics_datetime(_private_state(client, "search_report_last_denied"))
+    last_denied = None if token_changed else _statistics_datetime(_private_state(client, "search_report_last_denied"))
     if last_denied and now - last_denied < timedelta(hours=24):
         print("ℹ️ WB Search Report ранее отказал по доступу; повторная проверка через 24 часа.")
         return False
@@ -960,7 +981,7 @@ def fetch_search_product_metrics():
         "pastPeriod": {"start": past_start.isoformat(), "end": past_end.isoformat()},
         "nmIds": [], "subjectIds": [], "brandNames": [], "tagIds": [],
         "positionCluster": "all", "orderBy": {"field": "avgPosition", "mode": "asc"},
-        "includeSubstitutedSKUs": True, "includeSearchTexts": False,
+        "includeSubstitutedSKUs": True, "includeSearchTexts": True,
         "limit": 1000, "offset": 0,
     })
     if response.status_code != 200:
@@ -1000,6 +1021,50 @@ def fetch_search_product_metrics():
             })
     for offset in range(0, len(items), 500):
         client.table("wb_search_product_metrics").upsert(items[offset:offset + 500], on_conflict="nm_id,snapshot_date").execute()
+    # WB also exposes the actual search phrases behind product visibility.
+    # Request a bounded top-30 per item for the same seven-day window.
+    nm_ids = []
+    for item in items:
+        try:
+            nm_ids.append(int(item["nm_id"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+    if nm_ids:
+        time.sleep(20)  # Analytics search-report endpoints share a tight quota.
+        query_response = wb_post("https://seller-analytics-api.wildberries.ru/api/v2/search-report/product/search-texts", json={
+            "currentPeriod": {"start": start.isoformat(), "end": end.isoformat()},
+            "pastPeriod": {"start": past_start.isoformat(), "end": past_end.isoformat()},
+            "nmIds": nm_ids[:50], "topOrderBy": "orders",
+            "includeSubstitutedSKUs": True, "includeSearchTexts": True,
+            "orderBy": {"field": "orders", "mode": "desc"}, "limit": 30,
+        })
+        if query_response.status_code == 200:
+            query_payload = query_response.json().get("data", {})
+            query_items = []
+            for item in query_payload.get("items", []) or []:
+                nm_id = item.get("nmId")
+                search_text = str(item.get("text") or "").strip()
+                if nm_id is None or not search_text:
+                    continue
+                query_items.append({
+                    "nm_id": str(nm_id), "snapshot_date": end.isoformat(), "search_text": search_text,
+                    "product_title": item.get("name"), "vendor_code": item.get("vendorCode"),
+                    "frequency": _number_or_none((item.get("frequency") or {}).get("current")),
+                    "frequency_dynamic": _number_or_none((item.get("frequency") or {}).get("dynamics")),
+                    "week_frequency": _number_or_none(item.get("weekFrequency")),
+                    "avg_position": _number_or_none((item.get("avgPosition") or {}).get("current")),
+                    "avg_position_dynamic": _number_or_none((item.get("avgPosition") or {}).get("dynamics")),
+                    "open_card": _number_or_none((item.get("openCard") or {}).get("current")),
+                    "add_to_cart": _number_or_none((item.get("addToCart") or {}).get("current")),
+                    "orders": _number_or_none((item.get("orders") or {}).get("current")),
+                    "currency": query_payload.get("currency") or payload.get("currency") or "RUB",
+                    "updated_at": now.isoformat(),
+                })
+            for offset in range(0, len(query_items), 500):
+                client.table("wb_search_queries").upsert(query_items[offset:offset + 500], on_conflict="nm_id,snapshot_date,search_text").execute()
+            print(f"✅ WB Search Report: сохранено {len(query_items)} поисковых фраз по {len(nm_ids[:50])} карточкам.")
+        else:
+            print(f"ℹ️ Поисковые фразы WB недоступны: {query_response.status_code} - {query_response.text[:180]}")
     _set_private_state(client, "search_report_last_sync", now.isoformat())
     _set_private_state(client, "search_report_last_denied", "")
     print(f"✅ WB Search Report: сохранены показатели рейтинга/видимости {len(items)} карточек, период {start} — {end}.")
@@ -1009,7 +1074,7 @@ def fetch_search_product_metrics():
 FINANCE_FIELDS = [
     "rrdId", "reportId", "nmId", "vendorCode", "title", "subjectName", "docTypeName",
     "quantity", "retailAmount", "forPay", "acquiringFee", "deliveryService", "penalty",
-    "additionalPayment", "paidStorage", "deduction", "paidAcceptance", "saleDt", "orderDt", "rrDt",
+    "additionalPayment", "paidStorage", "deduction", "paidAcceptance", "saleDt", "orderDt", "rrDate",
 ]
 
 HISTORY_START = datetime(2024, 1, 29, tzinfo=MOSCOW_TZ).date()
@@ -1127,14 +1192,14 @@ def fetch_finance_reports(days=31):
                     "paid_storage": _number_or_none(item.get("paidStorage")),
                     "deduction": _number_or_none(item.get("deduction")),
                     "paid_acceptance": _number_or_none(item.get("paidAcceptance")),
-                    "sale_date": (item.get("saleDt") or item.get("orderDt") or item.get("rrDt") or "")[:10] or None,
+                    "sale_date": (item.get("saleDt") or item.get("orderDt") or item.get("rrDate") or item.get("rrDt") or "")[:10] or None,
                 })
             last_id = page[-1].get("rrdId")
             if last_id is None or str(last_id) == str(rrd_id):
                 raise RuntimeError("WB вернул повторяющийся/пустой rrdId; останавливаю загрузку, чтобы не зациклиться")
             rrd_id = last_id
-            if len(page) < 100000:
-                break
+            # A short page is not guaranteed to be final. Follow the cursor
+            # until WB explicitly returns 204 (documented completion signal).
             time.sleep(60)  # финансовый API: не чаще одного запроса в минуту
         for start in range(0, len(all_rows), 500):
             supabase.table("wb_finance_details").upsert(all_rows[start:start + 500], on_conflict="rrd_id").execute()

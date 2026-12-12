@@ -267,6 +267,7 @@ async function renderWbSearchMetrics() {
   const summary = document.getElementById('wb_search_metrics_summary');
   const status = document.getElementById('wb_search_metrics_updated');
   const table = document.getElementById('wb_search_metrics_table');
+  const queryTable = document.getElementById('wb_search_queries_table');
   if (!summary || !status || !table) return;
   try {
     const sb = await initCloud();
@@ -277,6 +278,7 @@ async function renderWbSearchMetrics() {
       summary.innerHTML = '<article class="wb-overview-kpi"><span>Поисковый отчёт</span><strong>Нет данных</strong><small>Подключите Jam и запустите синхронизацию</small></article>';
       status.textContent = '';
       table.innerHTML = '<tr><td colspan="9" class="hint">Отчёт ещё не загружен или недоступен по подписке WB.</td></tr>';
+      if (queryTable) queryTable.innerHTML = '<tr><td colspan="8" class="hint">Поисковые запросы появятся вместе с отчётом WB.</td></tr>';
       return;
     }
     const rows = await selectAllRows(sb.from('wb_search_product_metrics').select('*').eq('snapshot_date', latest.data.snapshot_date).order('avg_position', { ascending: true }).limit(500));
@@ -288,11 +290,17 @@ async function renderWbSearchMetrics() {
     ];
     summary.innerHTML = metrics.map(([label, value, note]) => `<article class="wb-overview-kpi"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong><small>${escapeHtml(note)}</small></article>`).join('');
     table.innerHTML = rows.map(row => `<tr><td>${escapeHtml(row.title || 'Карточка WB')}</td><td>${escapeHtml(row.vendor_code || row.nm_id)}</td><td>${row.avg_position == null ? '—' : Number(row.avg_position).toLocaleString('ru-RU', { maximumFractionDigits: 1 })}</td><td>${row.avg_position_dynamic == null ? '—' : Number(row.avg_position_dynamic).toLocaleString('ru-RU', { maximumFractionDigits: 1 })}</td><td>${row.feedback_rating == null ? '—' : Number(row.feedback_rating).toLocaleString('ru-RU', { maximumFractionDigits: 1 })}</td><td>${row.visibility == null ? '—' : Number(row.visibility).toLocaleString('ru-RU', { maximumFractionDigits: 1 })}</td><td>${row.open_card == null ? '—' : Number(row.open_card).toLocaleString('ru-RU', { maximumFractionDigits: 0 })}</td><td>${row.add_to_cart == null ? '—' : Number(row.add_to_cart).toLocaleString('ru-RU', { maximumFractionDigits: 0 })}</td><td>${row.orders == null ? '—' : Number(row.orders).toLocaleString('ru-RU', { maximumFractionDigits: 0 })}</td></tr>`).join('') || '<tr><td colspan="9" class="hint">Пустой ответ Search Report.</td></tr>';
+    if (queryTable) {
+      const queries = await selectAllRows(sb.from('wb_search_queries').select('search_text,product_title,vendor_code,frequency,frequency_dynamic,week_frequency,avg_position,open_card,add_to_cart,orders').eq('snapshot_date', latest.data.snapshot_date).order('orders', { ascending: false }).limit(500));
+      const fmt = value => value == null ? '—' : Number(value).toLocaleString('ru-RU', { maximumFractionDigits: 1 });
+      queryTable.innerHTML = queries.map(row => `<tr><td>${escapeHtml(row.search_text)}</td><td>${escapeHtml(row.product_title || row.vendor_code || '')}</td><td>${fmt(row.week_frequency ?? row.frequency)}</td><td>${fmt(row.frequency_dynamic)}</td><td>${fmt(row.avg_position)}</td><td>${fmt(row.open_card)}</td><td>${fmt(row.add_to_cart)}</td><td>${fmt(row.orders)}</td></tr>`).join('') || '<tr><td colspan="8" class="hint">Для этого среза WB не вернул поисковые фразы.</td></tr>';
+    }
     status.textContent = `Срез на ${latest.data.snapshot_date} · обновление примерно раз в 2 часа; источник требует Jam.`;
   } catch (error) {
     summary.innerHTML = '<article class="wb-overview-kpi"><span>Поисковая аналитика</span><strong>Недоступна</strong><small>Проверьте подписку «Джем» и права токена</small></article>';
     status.textContent = error.message || 'Ошибка загрузки поискового отчёта';
     table.innerHTML = '<tr><td colspan="9" class="hint">Данные не загружены.</td></tr>';
+    if (queryTable) queryTable.innerHTML = '<tr><td colspan="8" class="hint">Поисковые запросы сейчас недоступны.</td></tr>';
   }
 }
 
@@ -886,6 +894,12 @@ async function generateWbReport() {
         const columns = ['Снимок', 'Артикул WB', 'Артикул продавца', 'Название', 'Продвигается', 'Рейтинг карточки', 'Рейтинг отзывов', 'Цена от', 'Цена до', 'Средняя позиция', 'Динамика позиции', 'Медианная позиция', 'Видимость', 'Переходы', 'Корзины', 'Переход → корзина', 'Заказы', 'Корзина → заказ', 'Валюта'];
         const rows = searchRows.map(row => [latestSearch.data.snapshot_date, String(row.nm_id || ''), row.vendor_code, row.title, row.is_advertised ? 'Да' : 'Нет', row.rating, row.feedback_rating, row.price_min, row.price_max, row.avg_position, row.avg_position_dynamic, row.median_position, row.visibility, row.open_card, row.add_to_cart, row.open_to_cart, row.orders, row.cart_to_order, row.currency || 'RUB']);
         if (rows.length) sheets.push(spreadsheetMlSheet('Поиск и позиции WB', 'Срез ' + latestSearch.data.snapshot_date + ' · подписка Jam; динамика и охват из Search Report', columns, rows, [90, 100, 145, 240, 90, 100, 110, 90, 90, 110, 110, 110, 100, 90, 90, 120, 80, 120, 70]));
+        const searchQueries = await selectAllRows(sb.from('wb_search_queries').select('nm_id,search_text,product_title,vendor_code,frequency,frequency_dynamic,week_frequency,avg_position,avg_position_dynamic,open_card,add_to_cart,orders,currency').eq('snapshot_date', latestSearch.data.snapshot_date).order('orders', { ascending: false }));
+        if (searchQueries.length) {
+          const queryColumns = ['Снимок', 'Артикул WB', 'Поисковый запрос', 'Товар', 'Артикул продавца', 'Частота', 'Динамика частоты', 'Частота за неделю', 'Средняя позиция', 'Динамика позиции', 'Переходы', 'Корзины', 'Заказы', 'Валюта'];
+          const queryRows = searchQueries.map(row => [latestSearch.data.snapshot_date, String(row.nm_id || ''), row.search_text, row.product_title, row.vendor_code, row.frequency, row.frequency_dynamic, row.week_frequency, row.avg_position, row.avg_position_dynamic, row.open_card, row.add_to_cart, row.orders, row.currency || 'RUB']);
+          sheets.push(spreadsheetMlSheet('Поисковые запросы WB', 'Top-запросы по товарам из WB Search Report · срез ' + latestSearch.data.snapshot_date, queryColumns, queryRows, [90, 100, 220, 240, 145, 90, 120, 110, 110, 110, 90, 90, 90, 70]));
+        }
       }
     } catch (searchError) {
       console.info('WB Search Report is not available for export:', searchError?.message || searchError);
