@@ -1191,6 +1191,115 @@ def fetch_search_product_metrics():
     return True
 
 
+def normalize_wb_item_rating(data, snapshot_date, updated_at):
+    """Normalize the standalone WB item-rating report (does not require Jam)."""
+    seller = data.get("sellerRating") or {}
+    feedback = data.get("feedbackIncrease") or {}
+    seller_row = {
+        "snapshot_date": snapshot_date,
+        "seller_rating": _number_or_none(seller.get("current")),
+        "seller_rating_dynamic": _number_or_none(seller.get("dynamics")),
+        "feedback_count_current": _number_or_none(feedback.get("current")),
+        "feedback_count_total": _number_or_none(feedback.get("total")),
+        "feedback_count_dynamic": _number_or_none(feedback.get("dynamics")),
+        "feedback_stars": {key: feedback.get(key) for key in ("fiveStar", "fourStar", "threeStar", "twoStar", "oneStar") if isinstance(feedback.get(key), dict)},
+        "updated_at": updated_at,
+    }
+    rows = []
+    for item in data.get("items", []) or []:
+        nm_id = item.get("nmId")
+        if nm_id is None:
+            continue
+        feedback_rating = item.get("feedbackRating") or {}
+        feedback_count = item.get("feedbackCount") or {}
+        row = {
+            "nm_id": str(nm_id), "snapshot_date": snapshot_date,
+            "title": item.get("title"), "vendor_code": item.get("vendorCode"),
+            "subject_name": item.get("subjectName"),
+            "card_rating": _number_or_none(item.get("rating")),
+            "feedback_rating": _number_or_none(feedback_rating.get("current")),
+            "feedback_rating_dynamic": _number_or_none(feedback_rating.get("dynamics")),
+            "feedback_rating_percentile": _number_or_none(feedback_rating.get("percentile")),
+            "feedback_count": _number_or_none(feedback_count.get("current")),
+            "feedback_count_dynamic": _number_or_none(feedback_count.get("dynamics")),
+            "disqualified_count": _number_or_none(item.get("disqualified")),
+            "is_shadowed": bool(item.get("isShadowed")),
+            "updated_at": updated_at,
+        }
+        for stars, column in (("fiveStar", "five_star"), ("fourStar", "four_star"), ("threeStar", "three_star"), ("twoStar", "two_star"), ("oneStar", "one_star")):
+            values = item.get(stars) or {}
+            row[column + "_count"] = _number_or_none(values.get("current"))
+            row[column + "_dynamic"] = _number_or_none(values.get("dynamics"))
+        rows.append(row)
+    return seller_row, rows
+
+
+def fetch_wb_item_rating(client=None):
+    """Fetch product/seller rating and review growth using the non-Jam Analytics API."""
+    if not WB_TOKEN:
+        raise RuntimeError("Не задан обязательный секрет WB_TOKEN")
+    if client is None:
+        if not SUPABASE_SERVICE_ROLE_KEY:
+            print("🔒 Рейтинг товаров не сохранён: нужен SUPABASE_SERVICE_ROLE_KEY.")
+            return False
+        client = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
+
+    fingerprint = hashlib.sha256(WB_TOKEN.encode("utf-8")).hexdigest()
+    if _private_state(client, "item_rating_token_fingerprint") != fingerprint:
+        _set_private_state(client, "item_rating_token_fingerprint", fingerprint)
+        _set_private_state(client, "item_rating_last_denied", "")
+        _set_private_state(client, "item_rating_last_sync", "")
+    now = now_moscow()
+    last_sync = _statistics_datetime(_private_state(client, "item_rating_last_sync"))
+    if last_sync and now - last_sync < timedelta(hours=1):
+        print("ℹ️ Рейтинг товаров WB обновляется раз в час; пропуск.")
+        return True
+    last_denied = _statistics_datetime(_private_state(client, "item_rating_last_denied"))
+    if last_denied and now - last_denied < timedelta(hours=24):
+        print("ℹ️ WB Item Rating недоступен этому типу токена; повтор через 24 часа.")
+        return False
+
+    today = now.date()
+    end = today - timedelta(days=1)
+    start = end - timedelta(days=29)
+    past_end = start - timedelta(days=1)
+    past_start = past_end - timedelta(days=29)
+    snapshot = today.isoformat()
+    all_rows = []
+    seller_row = None
+    offset = 0
+    limit = 1000
+    while True:
+        response = wb_post("https://seller-analytics-api.wildberries.ru/api/analytics/v2/item-rating", json={
+            "currentPeriod": {"start": start.isoformat(), "end": end.isoformat()},
+            "pastPeriod": {"start": past_start.isoformat(), "end": past_end.isoformat()},
+            "nmIds": [], "subjectIds": [], "brandNames": [], "tagIds": [],
+            "isNotIncludeNmsWithoutSales": False, "onlyShadowedNms": False,
+            "orderBy": {"field": "feedbackCount", "mode": "desc"},
+            "limit": limit, "offset": offset,
+        })
+        if response.status_code != 200:
+            print(f"ℹ️ WB Item Rating недоступен: {response.status_code} - {response.text[:180]}")
+            if response.status_code in (401, 403, 402):
+                _set_private_state(client, "item_rating_last_denied", now.isoformat())
+            return False
+        data = response.json().get("data", {}) or {}
+        seller_row, page_rows = normalize_wb_item_rating(data, snapshot, now.isoformat())
+        all_rows.extend(page_rows)
+        if len(page_rows) < limit:
+            break
+        offset += limit
+        time.sleep(20)
+
+    if seller_row:
+        client.table("wb_seller_rating_snapshots").upsert(seller_row, on_conflict="snapshot_date").execute()
+    for start_index in range(0, len(all_rows), 500):
+        client.table("wb_item_rating_metrics").upsert(all_rows[start_index:start_index + 500], on_conflict="nm_id,snapshot_date").execute()
+    _set_private_state(client, "item_rating_last_sync", now.isoformat())
+    print(f"✅ WB Item Rating: сохранено товаров {len(all_rows)}; дата среза {snapshot}.")
+    return True
+
+
 FINANCE_FIELDS = [
     "rrdId", "reportId", "nmId", "vendorCode", "title", "subjectName", "docTypeName",
     "quantity", "retailAmount", "forPay", "acquiringFee", "deliveryService", "penalty",
@@ -1458,6 +1567,10 @@ if __name__ == "__main__":
             fetch_search_product_metrics()
         except Exception as e:
             print(f"⚠️ Рейтинг и поисковые позиции WB недоступны: {e}")
+        try:
+            fetch_wb_item_rating()
+        except Exception as e:
+            print(f"⚠️ Отдельный рейтинг товаров WB недоступен: {e}")
         fetch_finance_reports()
 
         fbs_stocks = get_fbs_stocks(nm_ids)

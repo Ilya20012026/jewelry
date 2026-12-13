@@ -56,6 +56,48 @@ class FakeSupabase:
 
 
 class WildberriesSyncTests(unittest.TestCase):
+    def test_item_rating_normalizer_keeps_seller_and_product_rating_aggregates(self):
+        seller, rows = wb_api.normalize_wb_item_rating({
+            "sellerRating": {"current": 4.7, "dynamics": 0.1},
+            "feedbackIncrease": {"current": 12, "total": 400, "dynamics": 3,
+                                 "fiveStar": {"current": 10, "dynamics": 2},
+                                 "oneStar": {"current": 1, "dynamics": 0}},
+            "items": [{
+                "nmId": 123456, "title": "Крест", "vendorCode": "K-15", "rating": 9.8,
+                "feedbackRating": {"current": 4.6, "dynamics": 0.2, "percentile": 2.1},
+                "feedbackCount": {"current": 50, "dynamics": 4}, "fiveStar": {"current": 45, "dynamics": 3},
+                "oneStar": {"current": 2, "dynamics": 1}, "disqualified": 1, "isShadowed": False,
+                "userName": "must-not-be-saved", "phone": "+79990000000",
+            }],
+        }, "2026-12-14", "2026-12-14T10:00:00+03:00")
+
+        self.assertEqual(seller["seller_rating"], 4.7)
+        self.assertEqual(seller["feedback_stars"]["fiveStar"]["current"], 10)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["nm_id"], "123456")
+        self.assertEqual(rows[0]["feedback_rating"], 4.6)
+        self.assertEqual(rows[0]["five_star_count"], 45)
+        self.assertNotIn("must-not-be-saved", str(rows))
+        self.assertNotIn("+79990000000", str(rows))
+
+    def test_item_rating_sync_saves_latest_non_jam_metrics(self):
+        supabase = FakeSupabase()
+        response = FakeResponse({"data": {
+            "sellerRating": {"current": 4.7, "dynamics": 0.1},
+            "feedbackIncrease": {"current": 12, "total": 400, "dynamics": 3},
+            "items": [{"nmId": 123456, "title": "Крест", "vendorCode": "K-15",
+                       "rating": 9.8, "feedbackRating": {"current": 4.6}, "feedbackCount": {"current": 50}}],
+        }})
+        with patch.object(wb_api, "WB_TOKEN", "test-token"), \
+             patch.object(wb_api, "SUPABASE_SERVICE_ROLE_KEY", "private"), \
+             patch.object(wb_api, "create_client", return_value=supabase), \
+             patch.object(wb_api, "wb_post", return_value=response) as post, \
+             patch.object(wb_api, "now_moscow", return_value=wb_api.datetime(2026, 12, 14, tzinfo=wb_api.MOSCOW_TZ)):
+            self.assertTrue(wb_api.fetch_wb_item_rating())
+        self.assertEqual(supabase.tables["wb_item_rating_metrics"].rows[0]["feedback_rating"], 4.6)
+        self.assertEqual(supabase.tables["wb_seller_rating_snapshots"].rows[0]["seller_rating"], 4.7)
+        self.assertEqual(post.call_args.kwargs["json"]["onlyShadowedNms"], False)
+
     def test_customer_service_records_keep_private_text_without_raw_buyer_identifiers(self):
         rows = wb_api.normalize_customer_service_records([{
             "id": "question-secret-id", "createdDate": "2026-12-10T12:00:00Z",

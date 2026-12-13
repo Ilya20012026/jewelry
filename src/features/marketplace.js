@@ -195,6 +195,7 @@ async function renderWbOverview() {
     renderWbCustomerServiceSummary();
     renderWbStatisticsSummary(from, to);
     renderWbSearchMetrics();
+    renderWbItemRatingMetrics();
   } catch (error) {
     console.error('Ошибка сводки WB:', error);
     status.textContent = 'Не удалось загрузить аналитику: ' + (error.message || 'ошибка подключения');
@@ -301,6 +302,41 @@ async function renderWbSearchMetrics() {
     status.textContent = error.message || 'Ошибка загрузки поискового отчёта';
     table.innerHTML = '<tr><td colspan="9" class="hint">Данные не загружены.</td></tr>';
     if (queryTable) queryTable.innerHTML = '<tr><td colspan="8" class="hint">Поисковые запросы сейчас недоступны.</td></tr>';
+  }
+}
+
+async function renderWbItemRatingMetrics() {
+  const summary = document.getElementById('wb_item_rating_summary');
+  const status = document.getElementById('wb_item_rating_updated');
+  const table = document.getElementById('wb_item_rating_table');
+  if (!summary || !status || !table) return;
+  const empty = message => {
+    summary.innerHTML = '<article class="wb-overview-kpi"><span>Оценки WB</span><strong>Нет данных</strong><small>Появятся после следующей синхронизации</small></article>';
+    status.textContent = message;
+    table.innerHTML = '<tr><td colspan="8" class="hint">Рейтинг ещё не загружен.</td></tr>';
+  };
+  try {
+    const sb = await initCloud();
+    if (!sb) throw new Error('Нет подключения к облаку');
+    const auth = await getWbAnalyticsAuthorization(sb);
+    if (!auth.authorized) return empty('Оценки доступны после защищённого входа владельца в блоке «Финансы и реклама».');
+    const latest = await sb.from('wb_seller_rating_snapshots').select('snapshot_date,seller_rating,seller_rating_dynamic,feedback_count_current,feedback_count_total,feedback_count_dynamic,feedback_stars,updated_at').order('snapshot_date', { ascending: false }).limit(1).maybeSingle();
+    if (latest.error) throw latest.error;
+    if (!latest.data?.snapshot_date) return empty('Источник: WB Item Rating · отчёт обновляется примерно раз в час, подписка «Джем» не нужна.');
+    const rows = await selectAllRows(sb.from('wb_item_rating_metrics').select('nm_id,title,vendor_code,card_rating,feedback_rating,feedback_rating_dynamic,feedback_count,feedback_count_dynamic,five_star_count,one_star_count,is_shadowed').eq('snapshot_date', latest.data.snapshot_date).order('feedback_rating', { ascending: true }).limit(1000));
+    const seller = latest.data;
+    const fmt = (value, digits = 1) => value == null ? '—' : Number(value).toLocaleString('ru-RU', { maximumFractionDigits: digits });
+    const stars = seller.feedback_stars || {};
+    summary.innerHTML = [
+      ['Рейтинг продавца', fmt(seller.seller_rating, 2), `Изменение за период: ${fmt(seller.seller_rating_dynamic, 2)}`],
+      ['Отзывов за период', fmt(seller.feedback_count_current, 0), `Всего по отчёту: ${fmt(seller.feedback_count_total, 0)}`],
+      ['Товаров в отчёте', rows.length.toLocaleString('ru-RU'), `${rows.filter(row => row.is_shadowed).length} скрыто в каталоге`],
+      ['Оценки 5★ / 1★', `${fmt(stars.fiveStar?.current, 0)} / ${fmt(stars.oneStar?.current, 0)}`, 'Прирост за выбранный период'],
+    ].map(([label, value, note]) => `<article class="wb-overview-kpi"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong><small>${escapeHtml(note)}</small></article>`).join('');
+    table.innerHTML = rows.map(row => `<tr><td>${escapeHtml(row.title || 'Карточка WB')}</td><td>${escapeHtml(row.vendor_code || row.nm_id)}</td><td>${fmt(row.card_rating, 1)} / 10</td><td>${fmt(row.feedback_rating, 2)} / 5</td><td>${fmt(row.feedback_count, 0)}</td><td>${row.feedback_count_dynamic == null ? '—' : `${Number(row.feedback_count_dynamic) > 0 ? '+' : ''}${fmt(row.feedback_count_dynamic, 0)}`}</td><td>${fmt(row.five_star_count, 0)} / ${fmt(row.one_star_count, 0)}</td><td>${row.is_shadowed ? '<span class="stock-low-badge">Скрыта WB</span>' : 'В каталоге'}</td></tr>`).join('') || '<tr><td colspan="8" class="hint">WB вернул пустой список товаров.</td></tr>';
+    status.textContent = `Срез ${seller.snapshot_date} · WB обновляет отчёт раз в час · источник доступен без «Джем».`;
+  } catch (error) {
+    empty(error.message || 'Рейтинг WB пока недоступен.');
   }
 }
 

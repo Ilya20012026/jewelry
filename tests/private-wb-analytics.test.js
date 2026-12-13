@@ -88,3 +88,13 @@ test('buyer records and chat messages stay behind the same private read gate', (
   assert.match(migration, /alter table public\.wb_buyer_chat_event_digests enable row level security/i);
   assert.match(migration, /revoke all on public\.wb_buyer_chat_event_digests from public, anon, authenticated/i);
 });
+
+test('item rating metrics are private and readable only through the owner allowlist', () => {
+  const migration = fs.readFileSync(require.resolve('../supabase/migrations/20261214_add_wb_item_rating.sql'), 'utf8');
+  assert.match(migration, /alter table public\.wb_seller_rating_snapshots enable row level security/i);
+  assert.match(migration, /alter table public\.wb_item_rating_metrics enable row level security/i);
+  assert.match(migration, /revoke all on public\.wb_seller_rating_snapshots, public\.wb_item_rating_metrics from public, anon, authenticated/i);
+  assert.match(migration, /grant select on public\.wb_seller_rating_snapshots, public\.wb_item_rating_metrics to authenticated/i);
+  assert.match(migration, /a\.user_id = auth\.uid\(\)/i);
+  assert.doesNotMatch(migration, /grant select on public\.wb_seller_rating_snapshots, public\.wb_item_rating_metrics to anon/i);
+});
