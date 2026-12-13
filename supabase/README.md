@@ -50,7 +50,8 @@ project ref до отправки запросов и не выводит сод
 
 ### Защищённый вход владельца для финансов и рекламы
 
-`migrations/20261214_enable_private_wb_analytics_owner_auth.sql` добавляет
+`migrations/20261214_add_private_wb_customer_records.sql` подготавливает приватную
+очередь вопросов/отзывов и сообщения чатов WB. `migrations/20261214_enable_private_wb_analytics_owner_auth.sql` добавляет
 отдельное чтение только для Supabase Auth пользователя, UUID которого явно
 внесён в `public.wb_analytics_access`. Миграция предназначена только для
 `kjiybjmisztrwymkwwsg` (РУСИЧЪ), не проекта Yvelirika. PIN сотрудников и их
@@ -88,7 +89,8 @@ project ref до отправки запросов и не выводит сод
 6. `20261207_add_wb_price_ranges.sql`
 7. `20261207_add_wb_search_product_metrics.sql`
 8. `20261207_add_wb_statistics_reports.sql`
-9. `20261214_enable_private_wb_analytics_owner_auth.sql` (только после проверки Auth-пользователя; инструкция выше)
+9. `20261214_add_private_wb_customer_records.sql`
+10. `20261214_enable_private_wb_analytics_owner_auth.sql` (только после проверки Auth-пользователя; инструкция выше)
 
 Не выполняйте файл повторно, если Supabase уже зарегистрировал его как применённый. Базовые миграции до `20261206` также должны быть применены; особенно проверьте `20261204_add_private_wb_analytics.sql` и `20261206_add_wb_fbs_orders.sql`.
 

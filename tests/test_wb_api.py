@@ -56,6 +56,48 @@ class FakeSupabase:
 
 
 class WildberriesSyncTests(unittest.TestCase):
+    def test_customer_service_records_keep_private_text_without_raw_buyer_identifiers(self):
+        rows = wb_api.normalize_customer_service_records([{
+            "id": "question-secret-id", "createdDate": "2026-12-10T12:00:00Z",
+            "text": "Подойдёт ли размер?", "answer": {"text": "Да"},
+            "productDetails": {"nmId": 12345, "supplierArticle": "K-15", "productName": "Крест"},
+            "userName": "Buyer Name", "phone": "+79990000000", "orderId": "order-secret",
+        }], "question")
+
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual(row["record_type"], "question")
+        self.assertEqual(row["body"], "Подойдёт ли размер?")
+        self.assertEqual(row["seller_answer"], "Да")
+        self.assertEqual(row["nm_id"], 12345)
+        self.assertNotIn("question-secret-id", str(row))
+        self.assertNotIn("Buyer Name", str(row))
+        self.assertNotIn("+79990000000", str(row))
+        self.assertNotIn("order-secret", str(row))
+
+    def test_customer_text_redacts_phone_email_and_long_numbers(self):
+        text = wb_api.redact_customer_text("Напишите a@b.ru или +7 (999) 123-45-67; заказ 123456789012", 1000)
+        self.assertIn("[email скрыт]", text)
+        self.assertIn("[телефон скрыт]", text)
+        self.assertIn("[длинный номер скрыт]", text)
+        self.assertNotIn("123456789012", text)
+
+    def test_buyer_chat_event_hashes_event_and_chat_and_keeps_read_only_message(self):
+        row = wb_api.normalize_buyer_chat_message_event({
+            "eventType": "message", "eventID": "raw-event-id", "chatID": "raw-chat-id",
+            "sender": "client", "addTimestamp": 1796904000000,
+            "message": {"text": "В какой размер доступно?"},
+        }, "2026-12-10")
+
+        self.assertEqual(row["sender"], "client")
+        self.assertEqual(row["message_text"], "В какой размер доступно?")
+        self.assertNotIn("raw-event-id", str(row))
+        self.assertNotIn("raw-chat-id", str(row))
+        self.assertEqual(len(row["chat_hash"]), 20)
+        self.assertIsNone(wb_api.normalize_buyer_chat_message_event({
+            "eventType": "read", "sender": "client", "eventID": "ignored",
+        }, "2026-12-10"))
+
     def test_funnel_reads_all_products_in_api_sized_batches(self):
         supabase = FakeSupabase()
         requests = []

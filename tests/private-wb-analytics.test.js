@@ -63,6 +63,12 @@ test('private finance renderer does not query finance tables without a session',
   assert.deepEqual(sb.queriedTables, []);
 });
 
+test('private finance and buyer inbox tables are not queried for a signed-in but unapproved user', async () => {
+  const sb = clientWith({ session: { user: { id: 'user-without-grant' } } });
+  await context.renderPrivateWbFinance(sb, '2026-12-01', '2026-12-14');
+  assert.deepEqual(sb.queriedTables, ['wb_analytics_access']);
+});
+
 test('owner migration keeps anonymous roles revoked and gates reads by explicit grant', () => {
   const migration = fs.readFileSync(require.resolve('../supabase/migrations/20261214_enable_private_wb_analytics_owner_auth.sql'), 'utf8');
   assert.match(migration, /revoke all on public\.wb_analytics_access from public, anon, authenticated/i);
@@ -71,4 +77,14 @@ test('owner migration keeps anonymous roles revoked and gates reads by explicit 
   assert.match(migration, /grant select on public\.%I to authenticated/i);
   assert.match(migration, /exists \(select 1 from public\.wb_analytics_access a where a\.user_id = auth\.uid\(\)\)/i);
   assert.doesNotMatch(migration, /grant\s+select\s+on\s+public\.%I\s+to\s+anon/i);
+  assert.match(migration, /'wb_customer_service_records'/);
+  assert.match(migration, /'wb_buyer_chat_event_digests'/);
+});
+
+test('buyer records and chat messages stay behind the same private read gate', () => {
+  const migration = fs.readFileSync(require.resolve('../supabase/migrations/20261214_add_private_wb_customer_records.sql'), 'utf8');
+  assert.match(migration, /alter table public\.wb_customer_service_records enable row level security/i);
+  assert.match(migration, /revoke all on public\.wb_customer_service_records from public, anon, authenticated/i);
+  assert.match(migration, /alter table public\.wb_buyer_chat_event_digests enable row level security/i);
+  assert.match(migration, /revoke all on public\.wb_buyer_chat_event_digests from public, anon, authenticated/i);
 });

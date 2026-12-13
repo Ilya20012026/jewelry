@@ -19,7 +19,7 @@ function renderWbAnalyticsAuthPanel(auth, message = '') {
   const panel = document.getElementById('wb_analytics_auth_panel');
   if (!panel) return;
   if (auth?.authorized) {
-    panel.innerHTML = `<div class="wb-private-auth-state"><span>Защищённая аналитика подключена: ${escapeHtml(auth.session.user.email || 'учётная запись')}</span><button class="action" type="button" onclick="signOutWbAnalytics()">Выйти из аналитики</button></div>`;
+    panel.innerHTML = `<div class="wb-private-auth-state"><span>Приватная аналитика WB подключена: ${escapeHtml(auth.session.user.email || 'учётная запись')}</span><button class="action" type="button" onclick="signOutWbAnalytics()">Выйти из аналитики</button></div>`;
     return;
   }
   const status = message || (auth?.reason === 'not_granted'
@@ -28,7 +28,7 @@ function renderWbAnalyticsAuthPanel(auth, message = '') {
       ? 'Клиент Supabase Auth не подключён.'
       : 'Войдите в отдельную Supabase-учётную запись владельца. PIN сотрудников остаётся без изменений.');
   panel.innerHTML = `<form class="wb-private-auth-form" onsubmit="signInWbAnalytics(event)">
-    <div><b>Доступ к финансовой аналитике WB</b><div class="hint">Отдельный защищённый вход; PIN сотрудников не меняется.</div></div>
+    <div><b>Защищённая аналитика WB</b><div class="hint">Финансы, реклама и обращения покупателей. Отдельный вход; PIN сотрудников не меняется.</div></div>
     <label>Email <input id="wb_analytics_email" type="email" autocomplete="username" required></label>
     <label>Пароль <input id="wb_analytics_password" type="password" autocomplete="current-password" required></label>
     <button class="action" id="wb_analytics_sign_in" type="submit">Войти</button>
@@ -73,6 +73,34 @@ async function signOutWbAnalytics() {
   if (typeof renderFinanceDashboard === 'function') await renderFinanceDashboard();
 }
 
+async function renderPrivateWbCustomerInbox(sb, fromDate, toDate) {
+  const recordsTable = document.getElementById('wb_customer_records_table');
+  const chatsTable = document.getElementById('wb_buyer_chat_messages_table');
+  const placeholders = message => {
+    if (recordsTable) recordsTable.innerHTML = `<tr><td colspan="6" class="hint">${escapeHtml(message)}</td></tr>`;
+    if (chatsTable) chatsTable.innerHTML = `<tr><td colspan="4" class="hint">${escapeHtml(message)}</td></tr>`;
+  };
+  if (!recordsTable && !chatsTable) return;
+  try {
+    const [records, messages] = await Promise.all([
+      selectAllRows(sb.from('wb_customer_service_records').select('record_type,created_at,nm_id,vendor_code,product_name,rating,is_answered,body,pros,cons').gte('created_at', `${fromDate}T00:00:00+03:00`).lte('created_at', `${toDate}T23:59:59+03:00`).order('created_at', { ascending: false })),
+      selectAllRows(sb.from('wb_buyer_chat_event_digests').select('event_date,chat_hash,sender,message_text').gte('event_date', fromDate).lte('event_date', toDate).in('sender', ['client', 'seller']).order('event_date', { ascending: false })),
+    ]);
+    if (recordsTable) recordsTable.innerHTML = records.length ? records.slice(0, 1000).map(row => {
+      const product = [row.vendor_code, row.nm_id, row.product_name].filter(Boolean).join(' · ') || 'Товар не определён';
+      const notes = [row.pros ? `Плюсы: ${row.pros}` : '', row.cons ? `Минусы: ${row.cons}` : ''].filter(Boolean).join(' / ') || '—';
+      return `<tr><td>${escapeHtml(row.created_at ? new Date(row.created_at).toLocaleDateString('ru-RU') : '—')}</td><td>${row.record_type === 'question' ? 'Вопрос' : 'Отзыв'}${row.is_answered ? ' · отвечен' : ' · ждёт ответа'}</td><td>${escapeHtml(product)}</td><td>${row.rating ? `${escapeHtml(row.rating)} ★` : '—'}</td><td>${escapeHtml(row.body || '—')}</td><td>${escapeHtml(notes)}</td></tr>`;
+    }).join('') : '<tr><td colspan="6" class="hint">Неотвеченных вопросов и отзывов за период нет или синхронизация ещё не выполнялась.</td></tr>';
+    if (chatsTable) {
+      const rows = messages.filter(row => row.message_text);
+      chatsTable.innerHTML = rows.length ? rows.slice(0, 500).map(row => `<tr><td>${escapeHtml(row.event_date || '—')}</td><td>${escapeHtml(row.chat_hash || 'чат')}</td><td>${row.sender === 'client' ? 'Покупатель' : 'Продавец'}</td><td>${escapeHtml(row.message_text)}</td></tr>`).join('') : '<tr><td colspan="4" class="hint">Сообщений за выбранный период нет или синхронизация ещё не выполнялась.</td></tr>';
+    }
+  } catch (error) {
+    placeholders('Закрыто до применения приватных миграций WB и входа владельца.');
+    console.info('WB customer inbox is private:', error && error.message);
+  }
+}
+
 async function renderPrivateWbFinance(sb, fromDate, toDate) {
   const status = document.getElementById('wb_finance_access_status');
   const summary = document.getElementById('wb_finance_summary');
@@ -105,6 +133,10 @@ async function renderPrivateWbFinance(sb, fromDate, toDate) {
       if (penaltyTable) penaltyTable.innerHTML = '<tr><td colspan="4" class="hint">Сначала войдите в защищённую учётную запись.</td></tr>';
       if (adsTable) adsTable.innerHTML = '<tr><td colspan="6" class="hint">Сначала войдите в защищённую учётную запись.</td></tr>';
       if (promotionFinanceTable) promotionFinanceTable.innerHTML = '<tr><td colspan="5" class="hint">Сначала войдите в защищённую учётную запись.</td></tr>';
+      const recordsTable = document.getElementById('wb_customer_records_table');
+      const chatsTable = document.getElementById('wb_buyer_chat_messages_table');
+      if (recordsTable) recordsTable.innerHTML = '<tr><td colspan="6" class="hint">Сначала войдите в защищённую учётную запись.</td></tr>';
+      if (chatsTable) chatsTable.innerHTML = '<tr><td colspan="4" class="hint">Сначала войдите в защищённую учётную запись.</td></tr>';
       return;
     }
   } catch (error) {
@@ -117,8 +149,14 @@ async function renderPrivateWbFinance(sb, fromDate, toDate) {
     if (penaltyTable) penaltyTable.innerHTML = '<tr><td colspan="4" class="hint">Доступ не подтверждён; приватные данные не запрашивались.</td></tr>';
     if (adsTable) adsTable.innerHTML = '<tr><td colspan="6" class="hint">Доступ не подтверждён; приватные данные не запрашивались.</td></tr>';
     if (promotionFinanceTable) promotionFinanceTable.innerHTML = '<tr><td colspan="5" class="hint">Доступ не подтверждён; приватные данные не запрашивались.</td></tr>';
+    const recordsTable = document.getElementById('wb_customer_records_table');
+    const chatsTable = document.getElementById('wb_buyer_chat_messages_table');
+    if (recordsTable) recordsTable.innerHTML = '<tr><td colspan="6" class="hint">Доступ не подтверждён; приватные данные не запрашивались.</td></tr>';
+    if (chatsTable) chatsTable.innerHTML = '<tr><td colspan="4" class="hint">Доступ не подтверждён; приватные данные не запрашивались.</td></tr>';
     return;
   }
+
+  await renderPrivateWbCustomerInbox(sb, fromDate, toDate);
 
   try {
     const [reports, details] = await Promise.all([

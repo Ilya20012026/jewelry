@@ -887,6 +887,25 @@ async function generateWbReport() {
       console.info('WB customer-service counts are not available for export:', summaryError?.message || summaryError);
     }
     try {
+      const ownerAuth = typeof getWbAnalyticsAuthorization === 'function'
+        ? await getWbAnalyticsAuthorization(sb)
+        : { authorized: false };
+      if (!ownerAuth.authorized) throw new Error('Владелец не вошёл в защищённую аналитику');
+      const [records, messages] = await Promise.all([
+        selectAllRows(sb.from('wb_customer_service_records').select('record_type,created_at,nm_id,vendor_code,product_name,rating,body,pros,cons').gte('created_at', `${from}T00:00:00+03:00`).lte('created_at', `${to}T23:59:59+03:00`).order('created_at', { ascending: true })),
+        selectAllRows(sb.from('wb_buyer_chat_event_digests').select('event_date,chat_hash,sender,message_text').gte('event_date', from).lte('event_date', to).in('sender', ['client', 'seller']).order('event_date', { ascending: true })),
+      ]);
+      if (records.length) {
+        const columns = ['Дата', 'Тип', 'Артикул WB', 'Артикул продавца', 'Товар', 'Оценка', 'Обращение', 'Плюсы', 'Минусы'];
+        const rows = records.map(row => [row.created_at, row.record_type === 'question' ? 'Вопрос' : 'Отзыв', String(row.nm_id || ''), row.vendor_code, row.product_name, row.rating, row.body, row.pros, row.cons]);
+        sheets.push(spreadsheetMlSheet('Вопросы и отзывы WB', from + ' — ' + to + ' · приватно, контакты и имена исключены', columns, rows, [150, 100, 100, 140, 220, 80, 320, 220, 220]));
+      }
+      const chatRows = messages.filter(row => row.message_text).map(row => [row.event_date, row.chat_hash, row.sender === 'client' ? 'Покупатель' : 'Продавец', row.message_text]);
+      if (chatRows.length) sheets.push(spreadsheetMlSheet('Чаты WB', from + ' — ' + to + ' · приватно, ID чатов заменены хешем', ['Дата', 'Чат', 'Отправитель', 'Сообщение'], chatRows, [100, 100, 120, 420]));
+    } catch (customerPrivateError) {
+      console.info('Private WB questions and chats are not available for export:', customerPrivateError?.message || customerPrivateError);
+    }
+    try {
       const dailyStatistics = await selectAllRows(sb.from('wb_statistics_daily').select('period_date,source,row_count,cancel_count,return_count,preliminary_price_sum,updated_at').gte('period_date', from).lte('period_date', to).order('period_date', { ascending: true }));
       if (dailyStatistics.length) {
         const columns = ['Дата', 'Источник', 'Строк', 'Отмены', 'Возвраты', 'Предварительная сумма, ₽', 'Обновлено'];

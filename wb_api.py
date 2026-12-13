@@ -2,6 +2,7 @@ import requests
 import os
 import time
 import hashlib
+import re
 from datetime import date, datetime, timedelta, timezone
 from supabase import create_client
 
@@ -771,8 +772,73 @@ def fetch_promotion_financials():
     print(f"✅ Read-only данные продвижения обработаны: кампаний {len(ids)}, период расходов/пополнений {start} — {end}.")
     return ok
 
+def normalize_customer_service_records(items, record_type):
+    """Keep only buyer-facing content and product context; never names/contact/order IDs."""
+    rows = []
+    for item in items or []:
+        identity = str(item.get("id") or "").strip()
+        if not identity:
+            continue
+        product = item.get("productDetails") or {}
+        answer = item.get("answer") or {}
+        body = redact_customer_text(item.get("text"), 12000)
+        rows.append({
+            "record_hash": hashlib.sha256(("rusich-customer-record:" + record_type + ":" + identity).encode("utf-8")).hexdigest(),
+            "record_type": record_type,
+            "created_at": item.get("createdDate"),
+            "nm_id": product.get("nmId"),
+            "vendor_code": product.get("supplierArticle"),
+            "product_name": product.get("productName"),
+            "rating": item.get("productValuation"),
+            "is_answered": bool(str(answer.get("text") or "").strip()),
+            "body": body,
+            "pros": redact_customer_text(item.get("pros"), 4000) or None,
+            "cons": redact_customer_text(item.get("cons"), 4000) or None,
+            "seller_answer": redact_customer_text(answer.get("text"), 12000) or None,
+            "updated_at": now_moscow().isoformat(),
+        })
+    return rows
+
+
+def normalize_buyer_chat_message_event(event, current_day):
+    """Prepare one read-only buyer-chat event without retaining raw chat/event IDs."""
+    message = event.get("message") or {}
+    sender = str(event.get("sender") or "").lower()
+    if event.get("eventType") != "message" or sender not in ("client", "seller"):
+        return None
+    identity = str(event.get("eventID") or "")
+    chat_id = str(event.get("chatID") or "")
+    if not identity:
+        identity = chat_id + ":" + str(event.get("addTimestamp") or message.get("addTimestamp") or "")
+    if not identity.strip(":"):
+        return None
+    timestamp = event.get("addTimestamp") or message.get("addTimestamp")
+    try:
+        event_day = datetime.fromtimestamp(int(timestamp) / 1000, tz=timezone.utc).astimezone(MOSCOW_TZ).date().isoformat()
+    except (TypeError, ValueError, OSError):
+        event_day = current_day
+    return {
+        "event_hash": hashlib.sha256(("rusich-buyer-chat-event:" + identity).encode("utf-8")).hexdigest(),
+        "event_date": event_day,
+        "chat_hash": hashlib.sha256(("rusich-buyer-chat:" + chat_id).encode("utf-8")).hexdigest()[:20] if chat_id else None,
+        "sender": sender,
+        "message_text": redact_customer_text(message.get("text"), 12000) or None,
+    }
+
+
+def redact_customer_text(value, max_length):
+    """Redact obvious contact details and long personal/order numbers in buyer text."""
+    if value is None:
+        return None
+    text = str(value)
+    text = re.sub(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", "[email скрыт]", text)
+    text = re.sub(r"(?<!\w)(?:\+?7|8)[\s().-]*(?:\d[\s().-]*){10}(?!\d)", "[телефон скрыт]", text)
+    text = re.sub(r"(?<!\d)\d{10,}(?!\d)", "[длинный номер скрыт]", text)
+    return text[:max_length]
+
+
 def fetch_customer_service_counts():
-    """Store safe aggregate counts; never persist buyer chat text or identities."""
+    """Store safe aggregates and private read-only buyer messages without identities."""
     if not WB_TOKEN:
         raise RuntimeError("Не задан обязательный секрет WB_TOKEN")
     if not SUPABASE_SERVICE_ROLE_KEY:
@@ -792,6 +858,27 @@ def fetch_customer_service_counts():
             return False
         payloads[key] = response.json().get("data", {})
         time.sleep(0.35)
+
+    # Read-only queue: one request per endpoint/hour to respect the stricter
+    # Base-token quota (5 requests/hour across Questions & Feedback methods).
+    queues = [
+        ("question", "https://feedbacks-api.wildberries.ru/api/v1/questions", {"isAnswered": "false", "take": 1000, "skip": 0, "order": "dateDesc"}, "questions"),
+        ("feedback", "https://feedbacks-api.wildberries.ru/api/v1/feedbacks", {"isAnswered": "false", "take": 1000, "skip": 0, "order": "dateDesc"}, "feedbacks"),
+    ]
+    for record_type, endpoint, params, list_key in queues:
+        try:
+            response = wb_get(endpoint, params=params)
+            if response.status_code == 200:
+                data = response.json().get("data", {}) or {}
+                rows = normalize_customer_service_records(data.get(list_key) or [], record_type)
+                for start in range(0, len(rows), 500):
+                    client.table("wb_customer_service_records").upsert(rows[start:start + 500], on_conflict="record_hash").execute()
+                print(f"✅ WB {record_type}: обновлено {len(rows)} неотвеченных записей.")
+            else:
+                print(f"ℹ️ Список WB {record_type} недоступен: {response.status_code} - {response.text[:160]}")
+        except Exception as error:
+            print(f"ℹ️ Список WB {record_type} временно не обновлён: {error}")
+        time.sleep(0.35)
     questions = payloads["questions"] if isinstance(payloads["questions"], dict) else {}
     feedbacks = payloads["feedbacks"] if isinstance(payloads["feedbacks"], dict) else {}
     new = payloads["new"] if isinstance(payloads["new"], dict) else {}
@@ -808,9 +895,9 @@ def fetch_customer_service_counts():
         "updated_at": now_moscow().isoformat(),
     }
 
-    # Buyer Chat events are handled in memory. Persist only SHA-256 digests of
-    # incoming event ids and per-day counts, never chat ids, names or text.
-    chat_cursor_key = "buyer_chat_events_next"
+    # Store only private read-only event text with hashed event/chat IDs; never
+    # persist WB chat IDs, buyer names or reply signatures.
+    chat_cursor_key = "buyer_chat_events_next_v2"
     chat_cursor = _private_state(client, chat_cursor_key)
     chat_params = {"next": chat_cursor} if chat_cursor else None
     try:
@@ -824,37 +911,38 @@ def fetch_customer_service_counts():
         events = chat_result.get("events", []) or []
         candidates = []
         for event in events:
-            message = event.get("message") or {}
-            if event.get("eventType") != "message" or event.get("sender") != "client":
-                continue
-            identity = str(event.get("eventID") or "")
-            if not identity:
-                identity = str(event.get("chatID") or "") + ":" + str(event.get("addTimestamp") or message.get("addTimestamp") or "")
-            if not identity.strip(":"):
-                continue
-            timestamp = event.get("addTimestamp") or message.get("addTimestamp")
-            try:
-                event_day = datetime.fromtimestamp(int(timestamp) / 1000, tz=timezone.utc).astimezone(MOSCOW_TZ).date().isoformat()
-            except (TypeError, ValueError, OSError):
-                event_day = current_day
-            candidates.append({
-                "event_hash": hashlib.sha256(("rusich-buyer-chat-event:" + identity).encode("utf-8")).hexdigest(),
-                "event_date": event_day,
-            })
+            normalized = normalize_buyer_chat_message_event(event, current_day)
+            if normalized:
+                candidates.append(normalized)
         new_by_day = {}
+        private_chat_columns_available = True
         for start in range(0, len(candidates), 200):
             chunk = candidates[start:start + 200]
             hashes = [item["event_hash"] for item in chunk]
             existing = _rows_in_pages(client.table("wb_buyer_chat_event_digests").select("event_hash").in_("event_hash", hashes)) if hashes else []
             known = {row["event_hash"] for row in existing}
+            try:
+                client.table("wb_buyer_chat_event_digests").upsert(chunk, on_conflict="event_hash").execute()
+            except Exception as error:
+                message = str(error).lower()
+                schema_missing = "column" in message and ("does not exist" in message or "schema cache" in message or "not found" in message)
+                if not schema_missing:
+                    raise
+                private_chat_columns_available = False
+                legacy_buyer_rows = [{"event_hash": item["event_hash"], "event_date": item["event_date"]} for item in chunk if item["sender"] == "client"]
+                if legacy_buyer_rows:
+                    client.table("wb_buyer_chat_event_digests").upsert(legacy_buyer_rows, on_conflict="event_hash").execute()
+                print(f"🔒 Детальная лента WB-чата ждёт приватную миграцию; безопасные счётчики сохранены: {error}")
             fresh = [item for item in chunk if item["event_hash"] not in known]
-            if fresh:
-                client.table("wb_buyer_chat_event_digests").upsert(fresh, on_conflict="event_hash").execute()
-                for item in fresh:
+            for item in fresh:
+                if item["sender"] == "client":
                     new_by_day[item["event_date"]] = new_by_day.get(item["event_date"], 0) + 1
         event_days = set(new_by_day) | {item["event_date"] for item in candidates} | {current_day}
         for event_day in event_days:
-            day_digests = _rows_in_pages(client.table("wb_buyer_chat_event_digests").select("event_hash").eq("event_date", event_day))
+            day_query = client.table("wb_buyer_chat_event_digests").select("event_hash").eq("event_date", event_day)
+            if private_chat_columns_available:
+                day_query = day_query.eq("sender", "client")
+            day_digests = _rows_in_pages(day_query)
             count_row = {
                 "period_date": event_day,
                 "incoming_buyer_messages": len(day_digests),
@@ -873,9 +961,9 @@ def fetch_customer_service_counts():
         previous = client.table("wb_customer_service_summary").select("incoming_buyer_messages").eq("period_date", current_day).limit(1).execute().data or []
         record["incoming_buyer_messages"] = int(previous[0].get("incoming_buyer_messages") or 0) if previous else 0
     client.table("wb_customer_service_summary").upsert(record, on_conflict="period_date").execute()
-    if chat_next_cursor is not None:
+    if chat_next_cursor is not None and (chat_response is None or chat_response.status_code != 200 or not candidates or private_chat_columns_available):
         _set_private_state(client, chat_cursor_key, chat_next_cursor)
-    print("✅ Обновлена безопасная сводка вопросов, отзывов и входящих сообщений без данных покупателей.")
+    print("✅ Обновлены сводки и приватная очередь покупательских вопросов, отзывов и сообщений без имён и контактов.")
     return True
 
 def _statistics_datetime(value):

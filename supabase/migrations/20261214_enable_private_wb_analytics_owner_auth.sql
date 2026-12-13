@@ -28,7 +28,9 @@ begin
     'wb_promotion_budgets',
     'wb_promotion_daily_limits',
     'wb_promotion_spend',
-    'wb_promotion_topups'
+    'wb_promotion_topups',
+    'wb_customer_service_records',
+    'wb_buyer_chat_event_digests'
   ] loop
     if to_regclass(format('public.%I', table_name)) is null then
       raise notice 'Skipping missing private analytics table public.%', table_name;
