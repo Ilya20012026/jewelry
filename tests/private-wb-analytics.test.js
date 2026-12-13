@@ -1,0 +1,74 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+const context = vm.createContext({
+  console,
+  escapeHtml: value => String(value ?? ''),
+  document: { getElementById: () => null },
+});
+vm.runInContext(fs.readFileSync(require.resolve('../src/features/private-wb-analytics.js'), 'utf8'), context);
+
+function clientWith({ session = null, grant = null, error = null } = {}) {
+  const queriedTables = [];
+  return {
+    queriedTables,
+    auth: { getSession: async () => ({ data: { session }, error: null }) },
+    from(table) {
+      queriedTables.push(table);
+      return {
+        select() { return this; },
+        eq() { return this; },
+        maybeSingle: async () => ({ data: grant, error }),
+      };
+    },
+  };
+}
+
+test('private WB analytics requires a Supabase Auth session before any table lookup', async () => {
+  const sb = clientWith();
+  const result = await context.getWbAnalyticsAuthorization(sb);
+  assert.equal(result.authorized, false);
+  assert.equal(result.reason, 'sign_in');
+  assert.deepEqual(sb.queriedTables, []);
+});
+
+test('an authenticated user without an explicit allowlist row is denied', async () => {
+  const sb = clientWith({ session: { user: { id: 'user-1' } } });
+  const result = await context.getWbAnalyticsAuthorization(sb);
+  assert.equal(result.authorized, false);
+  assert.equal(result.reason, 'not_granted');
+  assert.deepEqual(sb.queriedTables, ['wb_analytics_access']);
+});
+
+test('only a user with an explicit allowlist row is accepted', async () => {
+  const session = { user: { id: 'user-1', email: 'owner@example.test' } };
+  const sb = clientWith({ session, grant: { user_id: 'user-1' } });
+  const result = await context.getWbAnalyticsAuthorization(sb);
+  assert.equal(result.authorized, true);
+  assert.equal(result.session, session);
+  assert.deepEqual(sb.queriedTables, ['wb_analytics_access']);
+});
+
+test('allowlist query errors fail closed', async () => {
+  const sb = clientWith({ session: { user: { id: 'user-1' } }, error: new Error('schema unavailable') });
+  await assert.rejects(context.getWbAnalyticsAuthorization(sb), /schema unavailable/);
+  assert.deepEqual(sb.queriedTables, ['wb_analytics_access']);
+});
+
+test('private finance renderer does not query finance tables without a session', async () => {
+  const sb = clientWith();
+  await context.renderPrivateWbFinance(sb, '2026-12-01', '2026-12-14');
+  assert.deepEqual(sb.queriedTables, []);
+});
+
+test('owner migration keeps anonymous roles revoked and gates reads by explicit grant', () => {
+  const migration = fs.readFileSync(require.resolve('../supabase/migrations/20261214_enable_private_wb_analytics_owner_auth.sql'), 'utf8');
+  assert.match(migration, /revoke all on public\.wb_analytics_access from public, anon, authenticated/i);
+  assert.match(migration, /grant select on public\.wb_analytics_access to authenticated/i);
+  assert.match(migration, /user_id = auth\.uid\(\)/i);
+  assert.match(migration, /grant select on public\.%I to authenticated/i);
+  assert.match(migration, /exists \(select 1 from public\.wb_analytics_access a where a\.user_id = auth\.uid\(\)\)/i);
+  assert.doesNotMatch(migration, /grant\s+select\s+on\s+public\.%I\s+to\s+anon/i);
+});

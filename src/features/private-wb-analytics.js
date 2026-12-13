@@ -3,6 +3,76 @@ function renderPrivateKpis(element, items) {
   element.innerHTML = items.map(item => '<div class="box"><div class="label">' + escapeHtml(item[0]) + '</div><div class="value">' + escapeHtml(item[1]) + '</div>' + (item[2] ? '<div class="hint">' + escapeHtml(item[2]) + '</div>' : '') + '</div>').join('');
 }
 
+async function getWbAnalyticsAuthorization(sb) {
+  if (!sb?.auth?.getSession) return { authorized: false, reason: 'auth_unavailable' };
+  const { data: sessionData, error: sessionError } = await sb.auth.getSession();
+  if (sessionError) throw sessionError;
+  const session = sessionData?.session;
+  if (!session?.user?.id) return { authorized: false, reason: 'sign_in' };
+  const { data: grant, error } = await sb.from('wb_analytics_access')
+    .select('user_id').eq('user_id', session.user.id).maybeSingle();
+  if (error) throw error;
+  return grant ? { authorized: true, session } : { authorized: false, reason: 'not_granted', session };
+}
+
+function renderWbAnalyticsAuthPanel(auth, message = '') {
+  const panel = document.getElementById('wb_analytics_auth_panel');
+  if (!panel) return;
+  if (auth?.authorized) {
+    panel.innerHTML = `<div class="wb-private-auth-state"><span>Защищённая аналитика подключена: ${escapeHtml(auth.session.user.email || 'учётная запись')}</span><button class="action" type="button" onclick="signOutWbAnalytics()">Выйти из аналитики</button></div>`;
+    return;
+  }
+  const status = message || (auth?.reason === 'not_granted'
+    ? 'У этой Supabase-учётной записи пока нет доступа к приватной аналитике.'
+    : auth?.reason === 'auth_unavailable'
+      ? 'Клиент Supabase Auth не подключён.'
+      : 'Войдите в отдельную Supabase-учётную запись владельца. PIN сотрудников остаётся без изменений.');
+  panel.innerHTML = `<form class="wb-private-auth-form" onsubmit="signInWbAnalytics(event)">
+    <div><b>Доступ к финансовой аналитике WB</b><div class="hint">Отдельный защищённый вход; PIN сотрудников не меняется.</div></div>
+    <label>Email <input id="wb_analytics_email" type="email" autocomplete="username" required></label>
+    <label>Пароль <input id="wb_analytics_password" type="password" autocomplete="current-password" required></label>
+    <button class="action" id="wb_analytics_sign_in" type="submit">Войти</button>
+    <p class="hint" id="wb_analytics_auth_status" aria-live="polite">${escapeHtml(status)}</p>
+  </form>`;
+}
+
+async function signInWbAnalytics(event) {
+  event?.preventDefault?.();
+  const email = document.getElementById('wb_analytics_email')?.value?.trim();
+  const passwordInput = document.getElementById('wb_analytics_password');
+  const password = passwordInput?.value || '';
+  const status = document.getElementById('wb_analytics_auth_status');
+  const button = document.getElementById('wb_analytics_sign_in');
+  if (!email || !password) return;
+  if (status) status.textContent = 'Проверяем защищённый вход…';
+  if (button) button.disabled = true;
+  try {
+    const sb = await initCloud();
+    if (!sb) throw new Error('Supabase недоступен');
+    const { error } = await sb.auth.signInWithPassword({ email, password });
+    if (error) throw error;
+    if (passwordInput) passwordInput.value = '';
+    await renderFinanceDashboard();
+  } catch (error) {
+    if (passwordInput) passwordInput.value = '';
+    if (status) status.textContent = error.message || 'Не удалось войти. Проверьте учётную запись и доступ.';
+    if (button) button.disabled = false;
+  }
+}
+
+async function signOutWbAnalytics() {
+  try {
+    const sb = await initCloud();
+    if (sb?.auth) {
+      const { error } = await sb.auth.signOut();
+      if (error) throw error;
+    }
+  } catch (error) {
+    showToast('Не удалось завершить защищённую сессию: ' + (error.message || 'ошибка'), 'error');
+  }
+  if (typeof renderFinanceDashboard === 'function') await renderFinanceDashboard();
+}
+
 async function renderPrivateWbFinance(sb, fromDate, toDate) {
   const status = document.getElementById('wb_finance_access_status');
   const summary = document.getElementById('wb_finance_summary');
@@ -17,6 +87,38 @@ async function renderPrivateWbFinance(sb, fromDate, toDate) {
     from: new Date(`${fromDate}T00:00:00+03:00`).toISOString(),
     to: new Date(`${toDate}T23:59:59.999+03:00`).toISOString(),
   };
+
+  try {
+    const auth = await getWbAnalyticsAuthorization(sb);
+    renderWbAnalyticsAuthPanel(auth);
+    if (!auth.authorized) {
+      const message = auth.reason === 'not_granted'
+        ? 'Вход выполнен, но этой учётной записи не выдан доступ. Данные не запрашивались.'
+        : auth.reason === 'auth_unavailable'
+          ? 'Защищённый вход пока не настроен.'
+          : 'Войдите в защищённую Supabase-учётную запись, чтобы увидеть финансовые суммы и рекламу.';
+      if (status) status.textContent = message;
+      if (adsStatus) adsStatus.textContent = message;
+      renderPrivateKpis(summary, [['WB-финансы', 'Закрыто', 'Нужен Supabase Auth и отдельный допуск владельца.']]);
+      renderPrivateKpis(adsSummary, [['WB-реклама', 'Закрыта', 'Нужен Supabase Auth и отдельный допуск владельца.']]);
+      if (detailTable) detailTable.innerHTML = '<tr><td colspan="11" class="hint">Сначала войдите в защищённую учётную запись.</td></tr>';
+      if (penaltyTable) penaltyTable.innerHTML = '<tr><td colspan="4" class="hint">Сначала войдите в защищённую учётную запись.</td></tr>';
+      if (adsTable) adsTable.innerHTML = '<tr><td colspan="6" class="hint">Сначала войдите в защищённую учётную запись.</td></tr>';
+      if (promotionFinanceTable) promotionFinanceTable.innerHTML = '<tr><td colspan="5" class="hint">Сначала войдите в защищённую учётную запись.</td></tr>';
+      return;
+    }
+  } catch (error) {
+    renderWbAnalyticsAuthPanel({ authorized: false, reason: 'not_granted' }, 'Миграция защищённого доступа ещё не применена или Supabase временно недоступен. Финансовые таблицы остаются закрытыми.');
+    if (status) status.textContent = 'Приватная аналитика не запрашивалась: не подтверждён доступ владельца.';
+    if (adsStatus) adsStatus.textContent = 'Приватная аналитика не запрашивалась: не подтверждён доступ владельца.';
+    renderPrivateKpis(summary, [['WB-финансы', 'Закрыто', 'Нужны миграция и разрешённая учётная запись.']]);
+    renderPrivateKpis(adsSummary, [['WB-реклама', 'Закрыта', 'Нужны миграция и разрешённая учётная запись.']]);
+    if (detailTable) detailTable.innerHTML = '<tr><td colspan="11" class="hint">Доступ не подтверждён; приватные данные не запрашивались.</td></tr>';
+    if (penaltyTable) penaltyTable.innerHTML = '<tr><td colspan="4" class="hint">Доступ не подтверждён; приватные данные не запрашивались.</td></tr>';
+    if (adsTable) adsTable.innerHTML = '<tr><td colspan="6" class="hint">Доступ не подтверждён; приватные данные не запрашивались.</td></tr>';
+    if (promotionFinanceTable) promotionFinanceTable.innerHTML = '<tr><td colspan="5" class="hint">Доступ не подтверждён; приватные данные не запрашивались.</td></tr>';
+    return;
+  }
 
   try {
     const [reports, details] = await Promise.all([

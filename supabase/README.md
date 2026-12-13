@@ -48,6 +48,32 @@ project ref до отправки запросов и не выводит сод
 
 Фоновая загрузка `wb_api.py` ожидает GitHub Actions secret `SUPABASE_SERVICE_ROLE_KEY`. Он не должен попадать в браузер, логи или исходники. Публичный frontend key намеренно не может читать финансовые/рекламные таблицы; для их отображения в приложении сначала нужна серверная авторизация. Не снимайте RLS и не добавляйте `anon` policy, чтобы «заработала» страница аналитики.
 
+### Защищённый вход владельца для финансов и рекламы
+
+`migrations/20261214_enable_private_wb_analytics_owner_auth.sql` добавляет
+отдельное чтение только для Supabase Auth пользователя, UUID которого явно
+внесён в `public.wb_analytics_access`. Миграция предназначена только для
+`kjiybjmisztrwymkwwsg` (РУСИЧЪ), не проекта Yvelirika. PIN сотрудников и их
+таблица этой миграцией не меняются.
+
+Порядок включения:
+
+1. Создать/пригласить владельца в Supabase Auth целевого проекта.
+2. Применить миграцию через SQL Editor целевого проекта.
+3. Получить UUID этого пользователя из **Authentication → Users** и точечно
+   добавить его в `wb_analytics_access`:
+
+   ```sql
+   insert into public.wb_analytics_access (user_id)
+   values ('<UUID пользователя из Authentication → Users>')
+   on conflict (user_id) do nothing;
+   ```
+
+   Не добавляйте неизвестный UUID и не отключайте RLS. У пользователя появится
+   только SELECT к финансовым/рекламным таблицам. Запись по-прежнему выполняет
+   только `service_role`; у `anon` чтения нет. Пока UUID не выдан, фронтенд
+   закрывает экран аналитики и не запрашивает приватные суммы.
+
 ## Публикация аналитики и автоматизаций WB
 
 Целевой проект этого приложения: `kjiybjmisztrwymkwwsg` (`https://kjiybjmisztrwymkwwsg.supabase.co`). Не запускайте эти миграции в проекте Yvelirika.
@@ -62,6 +88,7 @@ project ref до отправки запросов и не выводит сод
 6. `20261207_add_wb_price_ranges.sql`
 7. `20261207_add_wb_search_product_metrics.sql`
 8. `20261207_add_wb_statistics_reports.sql`
+9. `20261214_enable_private_wb_analytics_owner_auth.sql` (только после проверки Auth-пользователя; инструкция выше)
 
 Не выполняйте файл повторно, если Supabase уже зарегистрировал его как применённый. Базовые миграции до `20261206` также должны быть применены; особенно проверьте `20261204_add_private_wb_analytics.sql` и `20261206_add_wb_fbs_orders.sql`.
 

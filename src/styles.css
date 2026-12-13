@@ -645,3 +645,4 @@
 @media (prefers-reduced-motion:reduce) {
   *,*::before,*::after { scroll-behavior:auto !important;animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important; }
 }
+.wb-private-auth-panel{margin:14px 0 18px;padding:14px 16px;border:1px solid rgba(203,17,171,.32);border-radius:14px;background:linear-gradient(135deg,rgba(203,17,171,.09),rgba(255,255,255,.025))}.wb-private-auth-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px 14px;align-items:end}.wb-private-auth-form>div:first-child{grid-column:1/-1}.wb-private-auth-form label{display:grid;gap:6px;color:var(--text-secondary,#aaa);font-size:12px}.wb-private-auth-form input{width:100%;min-width:0}.wb-private-auth-form .hint{grid-column:1/-1;margin:0}.wb-private-auth-state{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.wb-private-auth-state span{color:var(--text-secondary,#bbb);font-size:13px}
