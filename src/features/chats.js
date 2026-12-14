@@ -255,6 +255,10 @@ function openChat(chatId) {
   const companyTabs = document.getElementById('company-tabs');
   const chatBtn = companyTabs && Array.from(companyTabs.querySelectorAll('button')).find(b => b.textContent.includes('Сообщения'));
   if (typeof showCompanyTab === 'function') showCompanyTab('chat', chatBtn);
+  // Main navigation hides the conversation pane. Restore it here as well so
+  // opening a chat always works even if the Messages tab was already selected.
+  const chatWindow = document.getElementById('chat_window');
+  if (chatWindow) chatWindow.style.display = '';
   _currentChatId = String(chatId);
   document.getElementById('company-chat')?.classList.add('has-active-chat');
   const emptyState = document.getElementById('chat_empty_state');
