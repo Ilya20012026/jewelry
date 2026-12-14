@@ -13,7 +13,7 @@ async function importWbFbsOrders() {
     let added = 0;
     for (const order of orders || []) {
       if ((data.supplies || []).some(s => String(s.wbOrderId) === String(order.id))) continue;
-      const product = (data.products || []).find(p => String(p.article || '').trim().toLowerCase() === String(order.article || '').trim().toLowerCase());
+      const product = findProductByWbArticle(data.products || [], order.article);
       const stockItem = product && (data.stock || []).find(st => String(st.productId) === String(product.id) && +st.remaining >= 1);
       const date = order.created_at ? localDateKey(new Date(order.created_at)) : localDateKey();
       const id = uid();

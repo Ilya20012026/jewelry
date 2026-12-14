@@ -30,6 +30,13 @@ test('WB sale and return become distinct archive events with stable IDs', () => 
   assert.equal(ret.wbPayout, -3200);
 });
 
+test('WB article matching normalizes look-alike alphabets and dash variants safely', () => {
+  const product = { id: 'p-2', article: 'К-015', name: 'Крест' };
+  assert.equal(context.findProductByWbArticle([product], 'K – 015').id, 'p-2');
+  assert.equal(context.findProductByWbArticle([product, { ...product, id: 'p-3' }], 'K-015'), null);
+  assert.equal(context.findProductByWbArticle([{ id: 'p-4', article: 'K-01' }], 'K-001'), null);
+});
+
 test('WB ledger merge is idempotent and ignores non-sale finance adjustments', () => {
   const appData = { products: [], archive: [{ id: 'manual-1', channel: 'Авито' }] };
   const rows = [

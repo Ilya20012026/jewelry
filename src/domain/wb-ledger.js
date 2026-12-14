@@ -1,3 +1,24 @@
+/* WB merchant articles may mix visually identical Cyrillic and Latin letters. */
+function normalizeWbArticle(value) {
+  return String(value || '')
+    .normalize('NFKC')
+    .trim()
+    .replace(/[АВЕКМНОРСТУХавекмнорстух]/g, character => ({
+      'А': 'A', 'В': 'B', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'С': 'C', 'Т': 'T', 'У': 'Y', 'Х': 'X',
+      'а': 'A', 'в': 'B', 'е': 'E', 'к': 'K', 'м': 'M', 'н': 'H', 'о': 'O', 'р': 'P', 'с': 'C', 'т': 'T', 'у': 'Y', 'х': 'X',
+    })[character] || character)
+    .replace(/[‐‑‒–—−]/g, '-')
+    .replace(/\s*-\s*/g, '-')
+    .toLocaleUpperCase('ru-RU');
+}
+
+function findProductByWbArticle(products, article) {
+  const normalized = normalizeWbArticle(article);
+  if (!normalized) return null;
+  const matches = (products || []).filter(item => normalizeWbArticle(item.article) === normalized);
+  return matches.length === 1 ? matches[0] : null;
+}
+
 /* Convert final WB finance documents into idempotent archive operations. */
 function mapWbFinanceRowToArchive(row, products = []) {
   const documentType = String(row.document_type || row.docTypeName || '').toLocaleLowerCase('ru-RU');
@@ -11,7 +32,7 @@ function mapWbFinanceRowToArchive(row, products = []) {
   const amount = Math.abs(Number(row.retail_amount ?? row.retailAmount) || 0);
   const signedAmount = isReturn ? -amount : amount;
   const vendorCode = String(row.vendor_code || row.vendorCode || '');
-  const product = products.find(item => item.article && vendorCode && String(item.article).trim().toLocaleLowerCase('ru-RU') === vendorCode.trim().toLocaleLowerCase('ru-RU'));
+  const product = findProductByWbArticle(products, vendorCode);
   const dateIso = String(row.sale_date || row.saleDt || row.orderDt || row.rrDt || '').slice(0, 10) || null;
 
   return {

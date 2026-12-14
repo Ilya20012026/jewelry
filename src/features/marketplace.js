@@ -51,9 +51,7 @@ async function renderWbStocks() {
 
       let product = null;
       if (article !== '—') {
-        product = (data.products || []).find(p =>
-          p.article && String(p.article).toLowerCase() === String(article).toLowerCase()
-        );
+        product = findProductByWbArticle(data.products || [], article);
       }
 
       const stockItems = product ? (data.stock || []).filter(item =>
