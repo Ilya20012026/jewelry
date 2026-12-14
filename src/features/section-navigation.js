@@ -32,6 +32,10 @@ function showCompanyTab(id, btn) {
   if (id === "boards") renderBoards();
 
   if (id === "chat") {
+    // showMain() hides the conversation window while switching sections.
+    // Restore it before displaying the chat list or opening a conversation.
+    const chatWindow = document.getElementById('chat_window');
+    if (chatWindow) chatWindow.style.display = '';
     renderChats();
     if (!_currentChatId) {
       document.getElementById('chat_active_view').style.display = 'none';
