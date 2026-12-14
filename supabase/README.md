@@ -6,7 +6,7 @@
 
 Функция вызывается только из авторизованной сессии; сервер повторно проверяет, что вызывающий — `owner`, прежде чем использовать административный ключ. Секретный ключ Supabase не передаётся браузеру. Настройка `verify_jwt = true` включена в `supabase/config.toml`. Переменные окружения Supabase Edge Functions `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEYS` и `SUPABASE_SECRET_KEYS` должны быть доступны функции; сервисная роль используется только на сервере.
 
-Перед отправкой приглашений добавьте точный URL `https://ilya20012026.github.io/jewelry/?wb_analytics_invite=1` в Authentication → URL Configuration → Redirect URLs проекта РУСИЧЪ (`kjiybjmisztrwymkwwsg`). Site URL можно оставить без изменений. Для фактической доставки писем у проекта должен быть настроен SMTP провайдер; стандартная тестовая доставка Supabase ограничена и не подходит для приглашений сотрудникам.
+Перед отправкой приглашений добавьте точный URL `https://ilya20012026.github.io/jewelry/?wb_analytics_invite=1` в Authentication → URL Configuration → Redirect URLs проекта РУСИЧЪ (`kjiybjmisztrwymkwwsg`). Site URL можно оставить без изменений. Custom SMTP сейчас выключен. Без него стандартная почта Supabase принимает только адреса участников организации и ограничивает частоту отправки; для приглашений сотрудников на другие адреса настройте SMTP в Authentication → Emails → SMTP Settings. До этого руководитель всё равно может подключить уже созданную Auth-учётную запись в приложении.
 
 ## Журнал закрытия смены
 
