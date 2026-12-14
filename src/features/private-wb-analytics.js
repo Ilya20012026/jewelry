@@ -10,16 +10,35 @@ async function getWbAnalyticsAuthorization(sb) {
   const session = sessionData?.session;
   if (!session?.user?.id) return { authorized: false, reason: 'sign_in' };
   const { data: grant, error } = await sb.from('wb_analytics_access')
-    .select('user_id').eq('user_id', session.user.id).maybeSingle();
-  if (error) throw error;
-  return grant ? { authorized: true, session } : { authorized: false, reason: 'not_granted', session };
+    .select('user_id,email,access_role').eq('user_id', session.user.id).maybeSingle();
+  if (error) {
+    // Keep the existing protected analytics usable while the access-management
+    // migration is pending; unknown role never exposes the manager controls.
+    const legacy = await sb.from('wb_analytics_access').select('user_id')
+      .eq('user_id', session.user.id).maybeSingle();
+    if (legacy.error) throw legacy.error;
+    return legacy.data
+      ? { authorized: true, session, accessRole: null, accessManagerReady: false }
+      : { authorized: false, reason: 'not_granted', session };
+  }
+  return grant
+    ? { authorized: true, session, accessRole: grant.access_role || null, accessManagerReady: true }
+    : { authorized: false, reason: 'not_granted', session };
 }
 
 function renderWbAnalyticsAuthPanel(auth, message = '') {
   const panel = document.getElementById('wb_analytics_auth_panel');
   if (!panel) return;
   if (auth?.authorized) {
-    panel.innerHTML = `<div class="wb-private-auth-state"><span>Приватная аналитика WB подключена: ${escapeHtml(auth.session.user.email || 'учётная запись')}</span><button class="action" type="button" onclick="signOutWbAnalytics()">Выйти из аналитики</button></div>`;
+    const manager = auth.accessRole === 'owner'
+      ? `<details class="wb-access-manager"><summary>Доступ сотрудников к аналитике</summary><p class="hint">Выдаётся только чтение финансов, рекламы, рейтингов, вопросов и сводки чатов WB. Сотрудник должен заранее войти в отдельную Supabase Auth-учётную запись; PIN приложения не меняется.</p><form class="wb-access-grant-form" onsubmit="grantWbAnalyticsAccess(event)"><label>Email зарегистрированного сотрудника<input id="wb_access_email" type="email" autocomplete="off" required></label><button class="action" id="wb_access_grant_button" type="submit">Выдать доступ</button></form><p id="wb_access_manager_status" class="hint" aria-live="polite"></p><div id="wb_access_manager_list" class="wb-access-manager-list">Загружаем список…</div></details>`
+      : auth.accessRole === 'viewer'
+        ? '<span class="hint">Роль: просмотр защищённой аналитики</span>'
+        : auth.accessManagerReady === false
+          ? '<span class="hint">Управление доступами появится после обновления защищённой схемы Supabase.</span>'
+          : '';
+    panel.innerHTML = `<div class="wb-private-auth-state"><span>Приватная аналитика WB подключена: ${escapeHtml(auth.session.user.email || 'учётная запись')}</span><button class="action" type="button" onclick="signOutWbAnalytics()">Выйти из аналитики</button></div>${manager}`;
+    if (auth.accessRole === 'owner') void loadWbAnalyticsAccessList();
     return;
   }
   const status = message || (auth?.reason === 'not_granted'
@@ -34,6 +53,63 @@ function renderWbAnalyticsAuthPanel(auth, message = '') {
     <button class="action" id="wb_analytics_sign_in" type="submit">Войти</button>
     <p class="hint" id="wb_analytics_auth_status" aria-live="polite">${escapeHtml(status)}</p>
   </form>`;
+}
+
+async function loadWbAnalyticsAccessList() {
+  const list = document.getElementById('wb_access_manager_list');
+  if (!list) return;
+  list.textContent = 'Загружаем список…';
+  try {
+    const sb = await initCloud();
+    const { data, error } = await sb.rpc('wb_list_analytics_access');
+    if (error) throw error;
+    const rows = Array.isArray(data) ? data : [];
+    list.innerHTML = rows.length ? rows.map(row => `<div class="wb-access-row"><span><b>${escapeHtml(row.email || 'Без email')}</b><small>${row.access_role === 'owner' ? 'Руководитель' : 'Только просмотр'} · с ${escapeHtml(row.granted_at ? new Date(row.granted_at).toLocaleDateString('ru-RU') : '—')}</small></span>${row.access_role === 'viewer' ? `<button class="action secondary" type="button" data-wb-access-email="${escapeHtml(row.email || '')}" onclick="revokeWbAnalyticsAccess(this.dataset.wbAccessEmail)">Отозвать</button>` : '<span class="hint">Основной доступ</span>'}</div>`).join('') : '<p class="hint">Доступы ещё не выданы.</p>';
+  } catch (error) {
+    list.textContent = 'Не удалось загрузить список. Проверьте применение миграции управления доступами.';
+    console.info('WB access list is unavailable:', error && error.message);
+  }
+}
+
+async function grantWbAnalyticsAccess(event) {
+  event?.preventDefault?.();
+  const input = document.getElementById('wb_access_email');
+  const button = document.getElementById('wb_access_grant_button');
+  const status = document.getElementById('wb_access_manager_status');
+  const email = input?.value?.trim();
+  if (!email) return;
+  if (button) button.disabled = true;
+  if (status) status.textContent = 'Проверяем учётную запись…';
+  try {
+    const sb = await initCloud();
+    const { error } = await sb.rpc('wb_grant_analytics_access', { target_email: email });
+    if (error) throw error;
+    if (status) status.textContent = `Доступ только для чтения выдан: ${email}`;
+    if (input) input.value = '';
+    await loadWbAnalyticsAccessList();
+  } catch (error) {
+    if (status) status.textContent = error.message?.includes('ACCOUNT_NOT_FOUND')
+      ? 'Учётная запись Supabase Auth с таким email не найдена. Сотруднику сначала нужно зарегистрироваться/получить приглашение в Supabase Auth.'
+      : error.message?.includes('OWNER_REQUIRED')
+        ? 'Выдавать доступ может только руководитель.'
+        : 'Не удалось выдать доступ. Проверьте email и применение миграции управления доступами.';
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+async function revokeWbAnalyticsAccess(email) {
+  if (!email) return;
+  const status = document.getElementById('wb_access_manager_status');
+  try {
+    const sb = await initCloud();
+    const { error } = await sb.rpc('wb_revoke_analytics_access', { target_email: email });
+    if (error) throw error;
+    if (status) status.textContent = `Доступ отозван: ${email}`;
+    await loadWbAnalyticsAccessList();
+  } catch (error) {
+    if (status) status.textContent = 'Не удалось отозвать доступ. Убедитесь, что вы вошли как руководитель.';
+  }
 }
 
 async function signInWbAnalytics(event) {

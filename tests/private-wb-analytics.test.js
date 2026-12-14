@@ -3,10 +3,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
+const elements = {};
 const context = vm.createContext({
   console,
   escapeHtml: value => String(value ?? ''),
-  document: { getElementById: () => null },
+  document: { getElementById: id => elements[id] || null },
 });
 vm.runInContext(fs.readFileSync(require.resolve('../src/features/private-wb-analytics.js'), 'utf8'), context);
 
@@ -44,17 +45,57 @@ test('an authenticated user without an explicit allowlist row is denied', async 
 
 test('only a user with an explicit allowlist row is accepted', async () => {
   const session = { user: { id: 'user-1', email: 'owner@example.test' } };
-  const sb = clientWith({ session, grant: { user_id: 'user-1' } });
+  const sb = clientWith({ session, grant: { user_id: 'user-1', email: 'owner@example.test', access_role: 'owner' } });
   const result = await context.getWbAnalyticsAuthorization(sb);
   assert.equal(result.authorized, true);
+  assert.equal(result.accessRole, 'owner');
   assert.equal(result.session, session);
   assert.deepEqual(sb.queriedTables, ['wb_analytics_access']);
+});
+
+test('existing owner remains authorized when the access-management migration is still pending', async () => {
+  const session = { user: { id: 'user-1', email: 'owner@example.test' } };
+  const calls = [];
+  const sb = {
+    auth: { getSession: async () => ({ data: { session }, error: null }) },
+    from(table) {
+      calls.push(table);
+      const selected = { columns: '' };
+      return {
+        select(columns) { selected.columns = columns; return this; },
+        eq() { return this; },
+        maybeSingle: async () => selected.columns === 'user_id,email,access_role'
+          ? { data: null, error: new Error('column access_role does not exist') }
+          : { data: { user_id: 'user-1' }, error: null },
+      };
+    },
+  };
+  const result = await context.getWbAnalyticsAuthorization(sb);
+  assert.equal(result.authorized, true);
+  assert.equal(result.accessManagerReady, false);
+  assert.deepEqual(calls, ['wb_analytics_access', 'wb_analytics_access']);
+});
+
+test('viewer role receives analytics but no access-management controls', () => {
+  elements.wb_analytics_auth_panel = { innerHTML: '' };
+  context.renderWbAnalyticsAuthPanel({ authorized: true, accessRole: 'viewer', session: { user: { email: 'worker@example.test' } } });
+  assert.match(elements.wb_analytics_auth_panel.innerHTML, /Роль: просмотр защищённой аналитики/);
+  assert.doesNotMatch(elements.wb_analytics_auth_panel.innerHTML, /Выдать доступ/);
+});
+
+test('owner sees read-only grant and revoke controls', () => {
+  elements.wb_analytics_auth_panel = { innerHTML: '' };
+  context.initCloud = async () => ({ rpc: async () => ({ data: [], error: null }) });
+  context.renderWbAnalyticsAuthPanel({ authorized: true, accessRole: 'owner', session: { user: { email: 'owner@example.test' } } });
+  assert.match(elements.wb_analytics_auth_panel.innerHTML, /Доступ сотрудников к аналитике/);
+  assert.match(elements.wb_analytics_auth_panel.innerHTML, /Выдать доступ/);
+  assert.match(elements.wb_analytics_auth_panel.innerHTML, /PIN приложения не меняется/);
 });
 
 test('allowlist query errors fail closed', async () => {
   const sb = clientWith({ session: { user: { id: 'user-1' } }, error: new Error('schema unavailable') });
   await assert.rejects(context.getWbAnalyticsAuthorization(sb), /schema unavailable/);
-  assert.deepEqual(sb.queriedTables, ['wb_analytics_access']);
+  assert.deepEqual(sb.queriedTables, ['wb_analytics_access', 'wb_analytics_access']);
 });
 
 test('private finance renderer does not query finance tables without a session', async () => {
@@ -79,6 +120,22 @@ test('owner migration keeps anonymous roles revoked and gates reads by explicit 
   assert.doesNotMatch(migration, /grant\s+select\s+on\s+public\.%I\s+to\s+anon/i);
   assert.match(migration, /'wb_customer_service_records'/);
   assert.match(migration, /'wb_buyer_chat_event_digests'/);
+});
+
+test('access management migration bootstraps one owner and restricts grant operations to owner RPCs', () => {
+  const migration = fs.readFileSync(require.resolve('../supabase/migrations/20261215_manage_wb_analytics_access.sql'), 'utf8');
+  assert.match(migration, /grant_count <> 1/);
+  assert.match(migration, /set access_role = 'owner'/);
+  assert.match(migration, /security definer[\s\S]*set search_path = pg_catalog, public/i);
+  for (const fn of ['wb_list_analytics_access', 'wb_grant_analytics_access', 'wb_revoke_analytics_access']) {
+    assert.match(migration, new RegExp(`function public\\.${fn}\\(`));
+    assert.match(migration, new RegExp(`grant execute on function public\\.${fn}\\(`));
+  }
+  assert.match(migration, /raise exception 'OWNER_REQUIRED'/);
+  assert.match(migration, /raise exception 'ACCOUNT_NOT_FOUND'/);
+  assert.match(migration, /raise exception 'OWNER_PROTECTED'/);
+  assert.match(migration, /revoke all on public\.wb_analytics_access from public, anon, authenticated/i);
+  assert.doesNotMatch(migration, /grant\s+select\s+on\s+public\.wb_analytics_access\s+to\s+anon/i);
 });
 
 test('buyer records and chat messages stay behind the same private read gate', () => {
