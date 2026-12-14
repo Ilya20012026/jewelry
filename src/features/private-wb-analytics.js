@@ -29,9 +29,17 @@ async function getWbAnalyticsAuthorization(sb) {
 function renderWbAnalyticsAuthPanel(auth, message = '') {
   const panel = document.getElementById('wb_analytics_auth_panel');
   if (!panel) return;
+  if (isWbAnalyticsInviteCallback()) {
+    if (!auth?.session?.user?.id) {
+      panel.innerHTML = '<div class="wb-private-auth-state"><span>Подтверждаем приглашение Supabase…</span></div>';
+      return;
+    }
+    panel.innerHTML = `<form class="wb-private-auth-form" onsubmit="completeWbAnalyticsInvite(event)"><div><b>Завершение приглашения</b><div class="hint">Придумайте пароль для защищённой аналитики WB. PIN приложения остаётся прежним.</div></div><label>Новый пароль<input id="wb_invite_password" type="password" autocomplete="new-password" minlength="10" required></label><label>Повторите пароль<input id="wb_invite_password_confirm" type="password" autocomplete="new-password" minlength="10" required></label><button class="action" id="wb_invite_complete_button" type="submit">Сохранить пароль</button><p class="hint" id="wb_invite_status" aria-live="polite">Минимум 10 символов.</p></form>`;
+    return;
+  }
   if (auth?.authorized) {
     const manager = auth.accessRole === 'owner'
-      ? `<details class="wb-access-manager"><summary>Доступ сотрудников к аналитике</summary><p class="hint">Выдаётся только чтение финансов, рекламы, рейтингов, вопросов и сводки чатов WB. Сотрудник должен заранее войти в отдельную Supabase Auth-учётную запись; PIN приложения не меняется.</p><form class="wb-access-grant-form" onsubmit="grantWbAnalyticsAccess(event)"><label>Email зарегистрированного сотрудника<input id="wb_access_email" type="email" autocomplete="off" required></label><button class="action" id="wb_access_grant_button" type="submit">Выдать доступ</button></form><p id="wb_access_manager_status" class="hint" aria-live="polite"></p><div id="wb_access_manager_list" class="wb-access-manager-list">Загружаем список…</div></details>`
+      ? `<details class="wb-access-manager"><summary>Доступ сотрудников к аналитике</summary><p class="hint">Пригласите сотрудника по email или подключите уже зарегистрированную Supabase Auth-учётную запись. Доступ включает только просмотр финансов, рекламы, оценок WB, вопросов и сводки чатов. PIN приложения не меняется.</p><form class="wb-access-grant-form" onsubmit="grantWbAnalyticsAccess(event)"><label>Email сотрудника<input id="wb_access_email" type="email" autocomplete="email" required></label><button class="action" id="wb_access_grant_button" type="submit">Пригласить и выдать доступ</button></form><p id="wb_access_manager_status" class="hint" aria-live="polite"></p><div id="wb_access_manager_list" class="wb-access-manager-list">Загружаем список…</div></details>`
       : auth.accessRole === 'viewer'
         ? '<span class="hint">Роль: просмотр защищённой аналитики</span>'
         : auth.accessManagerReady === false
@@ -78,22 +86,72 @@ async function grantWbAnalyticsAccess(event) {
   const status = document.getElementById('wb_access_manager_status');
   const email = input?.value?.trim();
   if (!email) return;
+  if (typeof window !== 'undefined' && !window.confirm(`Отправить приглашение на ${email} и предоставить этой Supabase-учётной записи доступ только для чтения к защищённой WB-аналитике?`)) return;
   if (button) button.disabled = true;
-  if (status) status.textContent = 'Проверяем учётную запись…';
+  if (status) status.textContent = 'Отправляем приглашение или подключаем существующую учётную запись…';
   try {
     const sb = await initCloud();
-    const { error } = await sb.rpc('wb_grant_analytics_access', { target_email: email });
+    const { data, error } = await sb.functions.invoke('invite-wb-analytics-user', { body: { email } });
     if (error) throw error;
-    if (status) status.textContent = `Доступ только для чтения выдан: ${email}`;
+    if (status) status.textContent = data?.status === 'invited'
+      ? `Приглашение отправлено на ${email}. Сотрудник задаст пароль по ссылке из письма.`
+      : `Существующая Supabase-учётная запись подключена к просмотру: ${email}`;
     if (input) input.value = '';
     await loadWbAnalyticsAccessList();
   } catch (error) {
-    if (status) status.textContent = error.message?.includes('ACCOUNT_NOT_FOUND')
-      ? 'Учётная запись Supabase Auth с таким email не найдена. Сотруднику сначала нужно зарегистрироваться/получить приглашение в Supabase Auth.'
-      : error.message?.includes('OWNER_REQUIRED')
-        ? 'Выдавать доступ может только руководитель.'
-        : 'Не удалось выдать доступ. Проверьте email и применение миграции управления доступами.';
+    let code = error?.code || '';
+    try {
+      if (error?.context?.json) code = (await error.context.json())?.code || code;
+    } catch { /* Keep the safe generic error when no JSON response is available. */ }
+    const messages = {
+      OWNER_REQUIRED: 'Выдавать доступ может только руководитель.',
+      ALREADY_OWNER: 'Эта учётная запись уже имеет роль руководителя.',
+      INVITE_SENT_ACCESS_PENDING: 'Письмо отправлено, но право не сохранилось. Повторите добавление этого email — приглашённая учётная запись будет подключена.',
+      INVITE_FAILED: 'Supabase не отправил письмо. Проверьте настройки доставки писем Auth.',
+      INVALID_EMAIL: 'Проверьте адрес электронной почты.',
+      ACCESS_GRANT_FAILED: 'Не удалось подключить существующую учётную запись.',
+    };
+    if (status) status.textContent = messages[code] || 'Не удалось выдать доступ. Проверьте соединение и настройки Supabase Auth.';
   } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+function isWbAnalyticsInviteCallback() {
+  return typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('wb_analytics_invite') === '1';
+}
+
+async function completeWbAnalyticsInvite(event) {
+  event?.preventDefault?.();
+  const passwordInput = document.getElementById('wb_invite_password');
+  const confirmInput = document.getElementById('wb_invite_password_confirm');
+  const button = document.getElementById('wb_invite_complete_button');
+  const status = document.getElementById('wb_invite_status');
+  const password = passwordInput?.value || '';
+  if (password.length < 10) {
+    if (status) status.textContent = 'Используйте не менее 10 символов.';
+    return;
+  }
+  if (password !== (confirmInput?.value || '')) {
+    if (status) status.textContent = 'Пароли не совпадают.';
+    return;
+  }
+  if (button) button.disabled = true;
+  if (status) status.textContent = 'Сохраняем пароль…';
+  try {
+    const sb = await initCloud();
+    if (!sb) throw new Error('Supabase недоступен');
+    const { error } = await sb.auth.updateUser({ password });
+    if (error) throw error;
+    if (passwordInput) passwordInput.value = '';
+    if (confirmInput) confirmInput.value = '';
+    if (typeof history !== 'undefined' && typeof location !== 'undefined') history.replaceState(null, '', location.pathname);
+    if (status) status.textContent = 'Пароль установлен. Открываем защищённую аналитику…';
+    if (typeof renderFinanceDashboard === 'function') await renderFinanceDashboard();
+  } catch (error) {
+    if (passwordInput) passwordInput.value = '';
+    if (confirmInput) confirmInput.value = '';
+    if (status) status.textContent = error.message || 'Не удалось сохранить пароль. Откройте ссылку из письма ещё раз.';
     if (button) button.disabled = false;
   }
 }

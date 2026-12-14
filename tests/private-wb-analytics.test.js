@@ -88,7 +88,7 @@ test('owner sees read-only grant and revoke controls', () => {
   context.initCloud = async () => ({ rpc: async () => ({ data: [], error: null }) });
   context.renderWbAnalyticsAuthPanel({ authorized: true, accessRole: 'owner', session: { user: { email: 'owner@example.test' } } });
   assert.match(elements.wb_analytics_auth_panel.innerHTML, /Доступ сотрудников к аналитике/);
-  assert.match(elements.wb_analytics_auth_panel.innerHTML, /Выдать доступ/);
+  assert.match(elements.wb_analytics_auth_panel.innerHTML, /Пригласить и выдать доступ/i);
   assert.match(elements.wb_analytics_auth_panel.innerHTML, /PIN приложения не меняется/);
 });
 
@@ -136,6 +136,34 @@ test('access management migration bootstraps one owner and restricts grant opera
   assert.match(migration, /raise exception 'OWNER_PROTECTED'/);
   assert.match(migration, /revoke all on public\.wb_analytics_access from public, anon, authenticated/i);
   assert.doesNotMatch(migration, /grant\s+select\s+on\s+public\.wb_analytics_access\s+to\s+anon/i);
+});
+
+test('invite Edge Function requires a valid owner session before admin invite or grant', () => {
+  const fn = fs.readFileSync(require.resolve('../supabase/functions/invite-wb-analytics-user/index.ts'), 'utf8');
+  const userCheck = fn.indexOf('auth.getUser(tokenMatch[1])');
+  const ownerCheck = fn.indexOf('access?.access_role !== "owner"');
+  const invite = fn.indexOf('admin.inviteUserByEmail');
+  assert.ok(userCheck >= 0 && ownerCheck > userCheck && invite > ownerCheck);
+  assert.match(fn, /auth\.admin\.inviteUserByEmail\(email/);
+  assert.match(fn, /wb_grant_analytics_access/);
+  assert.match(fn, /SUPABASE_SECRET_KEYS/);
+  assert.match(fn, /SUPABASE_SERVICE_ROLE_KEY/);
+  assert.match(fn, /redirectTo: APP_URL/);
+  assert.match(fn, /Access-Control-Allow-Origin/);
+});
+
+test('invite workflow stays on the server and asks the manager before sending', () => {
+  const frontend = fs.readFileSync(require.resolve('../src/features/private-wb-analytics.js'), 'utf8');
+  const edgeFn = fs.readFileSync(require.resolve('../supabase/functions/invite-wb-analytics-user/index.ts'), 'utf8');
+  assert.match(frontend, /window\.confirm\(`Отправить приглашение/);
+  assert.match(frontend, /functions\.invoke\('invite-wb-analytics-user'/);
+  assert.match(frontend, /auth\.updateUser\(\{ password \}\)/);
+  assert.match(frontend, /wb_analytics_invite/);
+  assert.doesNotMatch(frontend, /SUPABASE_(?:SERVICE_ROLE_KEY|SECRET_KEY|SECRET_KEYS)/);
+  assert.doesNotMatch(edgeFn, /console\.(?:log|info|warn)\(.*email/i);
+  const config = fs.readFileSync(require.resolve('../supabase/config.toml'), 'utf8');
+  assert.match(config, /project_id = "kjiybjmisztrwymkwwsg"/);
+  assert.match(config, /\[functions\.invite-wb-analytics-user\][\s\S]*verify_jwt = true/);
 });
 
 test('buyer records and chat messages stay behind the same private read gate', () => {

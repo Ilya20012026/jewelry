@@ -1,0 +1,4 @@
+project_id = "kjiybjmisztrwymkwwsg"
+
+[functions.invite-wb-analytics-user]
+verify_jwt = true
