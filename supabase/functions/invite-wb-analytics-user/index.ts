@@ -1,4 +1,5 @@
-import { createClient } from "npm:@supabase/supabase-js@2";
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const APP_URL = "https://ilya20012026.github.io/jewelry/?wb_analytics_invite=1";
 const APP_ORIGIN = "https://ilya20012026.github.io";
