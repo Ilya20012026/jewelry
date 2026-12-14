@@ -329,6 +329,28 @@
             <details class="wb-detail-card"><summary>Последние сообщения покупателей и продавца</summary><div class="wb-table-scroll"><table><thead><tr><th>Дата</th><th>Чат</th><th>Отправитель</th><th>Сообщение</th></tr></thead><tbody id="wb_buyer_chat_messages_table"><tr><td colspan="4" class="hint">Нужен защищённый вход и синхронизация.</td></tr></tbody></table></div></details>
           </section>
 
+          <section class="wb-finance-block">
+            <h5>История остатков WB</h5>
+            <p id="wb_stock_history_status" class="hint">Дневная история по складам продавца и WB, до 90 дней. Без подписки «Джем».</p>
+            <div id="wb_stock_history_summary" class="summary wb-kpi-grid"></div>
+            <details class="wb-detail-card"><summary>Движение остатков по дням и товарам</summary><div class="wb-table-scroll"><table><thead><tr><th>Дата</th><th>Склад / регион</th><th>Артикул</th><th>Размер</th><th>Остаток</th><th>К клиенту</th><th>От клиента</th></tr></thead><tbody id="wb_stock_history_table"><tr><td colspan="7" class="hint">Нужен защищённый вход и синхронизация.</td></tr></tbody></table></div></details>
+          </section>
+
+          <section class="wb-finance-block">
+            <h5>Поставки FBW на склады Wildberries</h5>
+            <p id="wb_fbw_status" class="hint">Отдельно от заказов FBS. Показаны статусы приёмки и расхождения; автоматического списания производства здесь нет.</p>
+            <div id="wb_fbw_summary" class="summary wb-kpi-grid"></div>
+            <details class="wb-detail-card"><summary>Поставки и приёмка</summary><div class="wb-table-scroll"><table><thead><tr><th>Поставка</th><th>Статус</th><th>Склад</th><th>Создана</th><th>Отправлено</th><th>Принято</th><th>Расхождение</th></tr></thead><tbody id="wb_fbw_table"><tr><td colspan="7" class="hint">Нужен защищённый вход и синхронизация.</td></tr></tbody></table></div></details>
+            <details class="wb-detail-card"><summary>Позиции 10 последних поставок</summary><div class="wb-table-scroll"><table><thead><tr><th>Поставка</th><th>Артикул</th><th>Штрихкод</th><th>Размер</th><th>Отправлено</th><th>Принято</th><th>Корректировка</th></tr></thead><tbody id="wb_fbw_items_table"><tr><td colspan="7" class="hint">Детализация загрузится для последних поставок.</td></tr></tbody></table></div></details>
+          </section>
+
+          <section class="wb-finance-block">
+            <h5>Заявки покупателей на возврат</h5>
+            <p id="wb_return_claims_status" class="hint">Только чтение: заявки на возврат за последние 14 дней. Действия по одобрению и отклонению не выполняются автоматически.</p>
+            <div id="wb_return_claims_summary" class="summary wb-kpi-grid"></div>
+            <details class="wb-detail-card"><summary>Заявки, причины и статусы</summary><div class="wb-table-scroll"><table><thead><tr><th>Дата</th><th>Артикул</th><th>Товар</th><th>Статус WB</th><th>Стоимость</th><th>Комментарий</th></tr></thead><tbody id="wb_return_claims_table"><tr><td colspan="6" class="hint">Нужен защищённый вход и синхронизация.</td></tr></tbody></table></div></details>
+          </section>
+
           <div style="margin-top: 20px;">
             <h5>Акции</h5>
             <div style="overflow-x:auto;">

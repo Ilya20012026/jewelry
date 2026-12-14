@@ -101,6 +101,74 @@ async function renderPrivateWbCustomerInbox(sb, fromDate, toDate) {
   }
 }
 
+function clearPrivateWbOperations(message) {
+  const states = [
+    ['wb_stock_history_table', 7, 'wb_stock_history_summary', 'wb_stock_history_status'],
+    ['wb_fbw_table', 7, 'wb_fbw_summary', 'wb_fbw_status'],
+    ['wb_fbw_items_table', 7, null, null],
+    ['wb_return_claims_table', 6, 'wb_return_claims_summary', 'wb_return_claims_status'],
+  ];
+  states.forEach(([tableId, span, summaryId, statusId]) => {
+    const table = document.getElementById(tableId);
+    if (table) table.innerHTML = `<tr><td colspan="${span}" class="hint">${escapeHtml(message)}</td></tr>`;
+    const summary = summaryId && document.getElementById(summaryId);
+    if (summary) summary.innerHTML = '';
+    const status = statusId && document.getElementById(statusId);
+    if (status) status.textContent = message;
+  });
+}
+
+async function renderPrivateWbOperations(sb, fromDate, toDate) {
+  const [stock, supplies, items, claims] = await Promise.all([
+    selectAllRows(sb.from('wb_stock_history').select('snapshot_date,nm_id,vendor_code,warehouse_name,region_name,tech_size,quantity,in_way_to_client,in_way_from_client').gte('snapshot_date', fromDate).lte('snapshot_date', toDate).order('snapshot_date', { ascending: false })),
+    selectAllRows(sb.from('wb_fbw_supplies').select('supply_ref,supply_id,preorder_id,status_id,created_at,planned_at,shipped_at,updated_at,warehouse_name,quantity,accepted_quantity,discrepancies').gte('created_at', `${fromDate}T00:00:00+03:00`).lte('created_at', `${toDate}T23:59:59+03:00`).order('created_at', { ascending: false })),
+    selectAllRows(sb.from('wb_fbw_supply_items').select('supply_ref,nm_id,vendor_code,barcode,tech_size,quantity,accepted_quantity,corrected_quantity').order('updated_at', { ascending: false })),
+    selectAllRows(sb.from('wb_return_claims').select('claim_id,is_archive,claim_type,status,status_ex,nm_id,product_name,created_at,updated_at,price,currency_code,buyer_comment,seller_comment').gte('created_at', `${fromDate}T00:00:00+03:00`).lte('created_at', `${toDate}T23:59:59+03:00`).order('created_at', { ascending: false })),
+  ]);
+  const money = value => (Number(value) || 0).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ₽';
+  const putRows = (id, rows, colCount, render) => {
+    const el = document.getElementById(id);
+    if (el) el.innerHTML = rows.length ? rows.map(render).join('') : `<tr><td colspan="${colCount}" class="hint">За выбранный период записей нет. Проверьте успешный запуск WB-синхронизации.</td></tr>`;
+  };
+
+  const latestStockDate = stock[0]?.snapshot_date || null;
+  const latestStock = latestStockDate ? stock.filter(row => row.snapshot_date === latestStockDate) : [];
+  const stockCount = latestStock.reduce((sum, row) => sum + (Number(row.quantity) || 0), 0);
+  renderPrivateKpis(document.getElementById('wb_stock_history_summary'), [
+    ['Строк истории', stock.length.toLocaleString('ru-RU'), `${fromDate} — ${toDate}`],
+    ['Остаток в последнем снимке', stockCount.toLocaleString('ru-RU') + ' шт.', latestStockDate ? `${latestStockDate} · один тип складов; WB и склад продавца чередуются` : 'Нет снимка'],
+    ['В пути к клиентам', latestStock.reduce((sum, row) => sum + (Number(row.in_way_to_client) || 0), 0).toLocaleString('ru-RU') + ' шт.', latestStockDate ? `На ${latestStockDate}` : 'Нет снимка'],
+  ]);
+  const stockStatus = document.getElementById('wb_stock_history_status');
+  if (stockStatus) stockStatus.textContent = stock.length ? `Загружено ${stock.length} строк истории остатков WB за период. WB хранит отчёты максимум за 3 месяца; CSV обновляется примерно раз в 2 часа.` : 'История остатков появится после завершения фонового CSV-отчёта WB (обычно не мгновенно).';
+  putRows('wb_stock_history_table', stock.slice(0, 1000), 7, row => `<tr><td>${escapeHtml(row.snapshot_date || '—')}</td><td>${escapeHtml([row.warehouse_name, row.region_name].filter(Boolean).join(' · ') || '—')}</td><td>${escapeHtml(row.vendor_code || row.nm_id || '—')}</td><td>${escapeHtml(row.tech_size || '—')}</td><td>${Number(row.quantity) || 0}</td><td>${Number(row.in_way_to_client) || 0}</td><td>${Number(row.in_way_from_client) || 0}</td></tr>`);
+
+  const statusNames = {1:'Не запланирована',2:'Запланирована',3:'Разрешена отгрузка',4:'Идёт приёмка',5:'Принята',6:'Отгружена на воротах'};
+  const sent = supplies.reduce((sum, row) => sum + (Number(row.quantity) || 0), 0);
+  const accepted = supplies.reduce((sum, row) => sum + (Number(row.accepted_quantity) || 0), 0);
+  const discrepancy = supplies.reduce((sum, row) => sum + (Number(row.discrepancies) || 0), 0);
+  renderPrivateKpis(document.getElementById('wb_fbw_summary'), [
+    ['Поставок за период', supplies.length.toLocaleString('ru-RU')],
+    ['Отправлено / принято', `${sent.toLocaleString('ru-RU')} / ${accepted.toLocaleString('ru-RU')} шт.`, 'Сводные количества WB по поставкам'],
+    ['Расхождения', discrepancy.toLocaleString('ru-RU') + ' шт.', 'Сверяйте с корректировками по позициям'],
+    ['Детализировано позиций', items.length.toLocaleString('ru-RU'), 'Для последних обновлённых поставок'],
+  ]);
+  putRows('wb_fbw_table', supplies.slice(0, 500), 7, row => `<tr><td>${escapeHtml(row.supply_id ?? row.preorder_id ?? '—')}</td><td>${escapeHtml(statusNames[row.status_id] || `Статус ${row.status_id ?? '—'}`)}</td><td>${escapeHtml(row.warehouse_name || '—')}</td><td>${escapeHtml(row.created_at ? new Date(row.created_at).toLocaleDateString('ru-RU') : '—')}</td><td>${Number(row.quantity) || 0}</td><td>${Number(row.accepted_quantity) || 0}</td><td>${Number(row.discrepancies) || 0}</td></tr>`);
+  putRows('wb_fbw_items_table', items.slice(0, 1000), 7, row => `<tr><td>${escapeHtml(row.supply_ref || '—')}</td><td>${escapeHtml(row.vendor_code || row.nm_id || '—')}</td><td>${escapeHtml(row.barcode || '—')}</td><td>${escapeHtml(row.tech_size || '—')}</td><td>${Number(row.quantity) || 0}</td><td>${Number(row.accepted_quantity) || 0}</td><td>${Number(row.corrected_quantity) || 0}</td></tr>`);
+  const fbwStatus = document.getElementById('wb_fbw_status');
+  if (fbwStatus) fbwStatus.textContent = supplies.length ? 'Данные FBW синхронизированы отдельно от заказов FBS; сведения о покупателях и управление черновиками сюда не попадают.' : 'Поставки FBW появятся после фоновой синхронизации. Подключение только для чтения.';
+
+  const openClaims = claims.filter(row => row.is_archive === false).length;
+  renderPrivateKpis(document.getElementById('wb_return_claims_summary'), [
+    ['Заявок за период', claims.length.toLocaleString('ru-RU')],
+    ['Активные · на рассмотрении', openClaims.toLocaleString('ru-RU')],
+    ['Сумма заявок', money(claims.reduce((sum, row) => sum + (Number(row.price) || 0), 0)), 'Сумма цены товаров в заявках; не сумма возврата денег'],
+  ]);
+  putRows('wb_return_claims_table', claims.slice(0, 500), 6, row => `<tr><td>${escapeHtml(row.created_at ? new Date(row.created_at).toLocaleDateString('ru-RU') : '—')}</td><td>${escapeHtml(row.nm_id || '—')}</td><td>${escapeHtml(row.product_name || '—')}</td><td>${escapeHtml(`Статус ${row.status ?? '—'} / ${row.status_ex ?? '—'}`)}</td><td>${money(row.price)} ${escapeHtml(row.currency_code || '')}</td><td>${escapeHtml([row.buyer_comment, row.seller_comment].filter(Boolean).join(' · ') || '—')}</td></tr>`);
+  const claimsStatus = document.getElementById('wb_return_claims_status');
+  if (claimsStatus) claimsStatus.textContent = claims.length ? 'WB API хранит активные и архивные заявки за последние 14 дней; комментарии очищаются от контактов и длинных номеров. Только просмотр.' : 'Заявки появятся после синхронизации. WB API возвращает период до 14 дней.';
+}
+
 async function renderPrivateWbFinance(sb, fromDate, toDate) {
   const status = document.getElementById('wb_finance_access_status');
   const summary = document.getElementById('wb_finance_summary');
@@ -137,6 +205,7 @@ async function renderPrivateWbFinance(sb, fromDate, toDate) {
       const chatsTable = document.getElementById('wb_buyer_chat_messages_table');
       if (recordsTable) recordsTable.innerHTML = '<tr><td colspan="6" class="hint">Сначала войдите в защищённую учётную запись.</td></tr>';
       if (chatsTable) chatsTable.innerHTML = '<tr><td colspan="4" class="hint">Сначала войдите в защищённую учётную запись.</td></tr>';
+      clearPrivateWbOperations('Сначала войдите в защищённую учётную запись.');
       return;
     }
   } catch (error) {
@@ -153,10 +222,17 @@ async function renderPrivateWbFinance(sb, fromDate, toDate) {
     const chatsTable = document.getElementById('wb_buyer_chat_messages_table');
     if (recordsTable) recordsTable.innerHTML = '<tr><td colspan="6" class="hint">Доступ не подтверждён; приватные данные не запрашивались.</td></tr>';
     if (chatsTable) chatsTable.innerHTML = '<tr><td colspan="4" class="hint">Доступ не подтверждён; приватные данные не запрашивались.</td></tr>';
+    clearPrivateWbOperations('Доступ не подтверждён; приватные данные не запрашивались.');
     return;
   }
 
   await renderPrivateWbCustomerInbox(sb, fromDate, toDate);
+  try {
+    await renderPrivateWbOperations(sb, fromDate, toDate);
+  } catch (error) {
+    clearPrivateWbOperations('Закрытые данные WB недоступны: проверьте применение миграции и повторите синхронизацию.');
+    console.info('WB operational analytics is private:', error && error.message);
+  }
 
   try {
     const [reports, details] = await Promise.all([

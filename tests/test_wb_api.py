@@ -1,4 +1,6 @@
 import unittest
+import io
+import zipfile
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -56,6 +58,72 @@ class FakeSupabase:
 
 
 class WildberriesSyncTests(unittest.TestCase):
+    def test_return_claim_normalizer_keeps_archive_state_and_redacts_contact_data(self):
+        rows = wb_api.normalize_wb_return_claims([{
+            "id": "fe3e9337-e9f9-423c-8930-946a8ebef80", "_is_archive": False,
+            "status": 2, "status_ex": 8, "nm_id": 1234,
+            "user_comment": "Позвоните +7 (999) 123-45-67, чек 123456789012",
+            "origin_id_info": "IMEI 123456789012345", "srid": "private-srid",
+            "photos": ["private-photo"], "price": 1500,
+        }])
+        self.assertEqual(len(rows), 1)
+        self.assertFalse(rows[0]["is_archive"])
+        self.assertEqual(rows[0]["nm_id"], 1234)
+        self.assertIn("[телефон скрыт]", rows[0]["buyer_comment"])
+        self.assertIn("[длинный номер скрыт]", rows[0]["buyer_comment"])
+        self.assertNotIn("IMEI", str(rows))
+        self.assertNotIn("private-srid", str(rows))
+        self.assertNotIn("private-photo", str(rows))
+
+    def test_fbw_normalizer_keeps_supply_and_item_reconciliation_fields(self):
+        row = wb_api.normalize_fbw_supply({
+            "supplyID": 345, "preorderID": 44, "statusID": 5,
+            "createDate": "2026-12-10T10:00:00Z", "quantity": 8,
+            "acceptedQuantity": 7, "discrepancies": 1,
+            "phone": "+79990000000", "supplierName": "PII",
+        })
+        self.assertEqual(row["supply_ref"], "supply:345")
+        self.assertEqual(row["accepted_quantity"], 7)
+        self.assertNotIn("phone", row)
+        self.assertNotIn("supplierName", row)
+        preorder = wb_api.normalize_fbw_supply({"supplyID": None, "preorderID": 99})
+        self.assertEqual(preorder["supply_ref"], "preorder:99")
+        self.assertTrue(preorder["is_preorder"])
+
+    def test_stock_history_zip_parser_whitelists_and_normalizes_csv(self):
+        archive_bytes = io.BytesIO()
+        with zipfile.ZipFile(archive_bytes, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("stock.csv", "date;nmID;vendorCode;warehouseName;techSize;barcode;quantity;inWayToClient;buyerPhone\n2026-12-10;1234;K-15;Коледино;18;46000001;4;1;+79990000000\n")
+        rows = wb_api._normalize_stock_history_csv(archive_bytes.getvalue())
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["nm_id"], 1234)
+        self.assertEqual(rows[0]["snapshot_date"], "2026-12-10")
+        self.assertEqual(rows[0]["quantity"], 4)
+        self.assertNotIn("buyerPhone", rows[0])
+
+    def test_wb_token_account_type_reads_claim_without_logging_or_persisting_token(self):
+        token = "header." + wb_api.base64.urlsafe_b64encode(b'{"acc":3}').decode().rstrip("=") + ".signature"
+        with patch.object(wb_api, "WB_TOKEN", token):
+            self.assertEqual(wb_api._wb_token_account_type(), 3)
+        with patch.object(wb_api, "WB_TOKEN", "not-a-jwt"):
+            self.assertIsNone(wb_api._wb_token_account_type())
+
+    def test_stock_history_csv_create_is_resumable_and_uses_daily_history_schema(self):
+        client = FakeSupabase()
+        token = "header." + wb_api.base64.urlsafe_b64encode(b'{"acc":3}').decode().rstrip("=") + ".signature"
+        with patch.object(wb_api, "WB_TOKEN", token), \
+             patch.object(wb_api, "SUPABASE_SERVICE_ROLE_KEY", "private"), \
+             patch.object(wb_api, "create_client", return_value=client), \
+             patch.object(wb_api, "wb_get", return_value=FakeResponse({"data": []})), \
+             patch.object(wb_api, "wb_post", return_value=FakeResponse({"data": "started"})) as post:
+            self.assertTrue(wb_api.fetch_stock_history_csv())
+            self.assertTrue(wb_api.fetch_stock_history_csv())
+        self.assertEqual(post.call_count, 1)
+        body = post.call_args.kwargs["json"]
+        self.assertEqual(body["reportType"], "STOCK_HISTORY_DAILY_CSV")
+        self.assertIn("currentPeriod", body["params"])
+        self.assertIn(body["params"]["stockType"], ("wb", "mp"))
+
     def test_item_rating_normalizer_keeps_seller_and_product_rating_aggregates(self):
         seller, rows = wb_api.normalize_wb_item_rating({
             "sellerRating": {"current": 4.7, "dynamics": 0.1},

@@ -98,3 +98,21 @@ test('item rating metrics are private and readable only through the owner allowl
   assert.match(migration, /a\.user_id = auth\.uid\(\)/i);
   assert.doesNotMatch(migration, /grant select on public\.wb_seller_rating_snapshots, public\.wb_item_rating_metrics to anon/i);
 });
+
+test('new WB operational tables remain private behind the Auth allowlist', () => {
+  const migration = fs.readFileSync(require.resolve('../supabase/migrations/20261214_z_add_wb_inventory_fbw_and_return_claims.sql'), 'utf8');
+  for (const table of ['wb_stock_history', 'wb_fbw_supplies', 'wb_fbw_supply_items', 'wb_return_claims']) {
+    assert.match(migration, new RegExp(`'${table}'`));
+  }
+  assert.match(migration, /revoke all on public\.%I from public, anon, authenticated/i);
+  assert.match(migration, /grant select on public\.%I to authenticated/i);
+  assert.match(migration, /grant all on public\.%I to service_role/i);
+  assert.match(migration, /a\.user_id = auth\.uid\(\)/i);
+  assert.doesNotMatch(migration, /grant\s+select\s+on\s+public\.%I\s+to\s+anon/i);
+});
+
+test('new WB tables are not queried until the owner allowlist is verified', async () => {
+  const sb = clientWith({ session: { user: { id: 'user-without-grant' } } });
+  await context.renderPrivateWbFinance(sb, '2026-12-01', '2026-12-14');
+  assert.deepEqual(sb.queriedTables, ['wb_analytics_access']);
+});

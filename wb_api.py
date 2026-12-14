@@ -3,6 +3,12 @@ import os
 import time
 import hashlib
 import re
+import csv
+import io
+import json
+import uuid
+import zipfile
+import base64
 from datetime import date, datetime, timedelta, timezone
 from supabase import create_client
 
@@ -32,6 +38,18 @@ def wb_get(url, **kwargs):
 def wb_post(url, **kwargs):
     kwargs.setdefault("timeout", (10, 90))
     return requests.post(url, headers=headers, **kwargs)
+
+def _wb_token_account_type():
+    """Read only the documented acc claim for rate pacing; never log or persist the token."""
+    try:
+        parts = (WB_TOKEN or "").split(".")
+        if len(parts) != 3:
+            return None
+        payload = parts[1] + "=" * (-len(parts[1]) % 4)
+        decoded = json.loads(base64.urlsafe_b64decode(payload.encode("ascii")).decode("utf-8"))
+        return int(decoded.get("acc")) if decoded.get("acc") is not None else None
+    except Exception:
+        return None
 
 def fetch_funnel(nm_ids):
     print("📊 Получение данных воронки...")
@@ -554,6 +572,321 @@ def fetch_returns():
     except Exception as e:
         print(f"❌ Ошибка возвратов: {e}")
         return None
+
+def normalize_wb_return_claims(claims):
+    """Whitelist non-identifying claim fields; never persist photos, SRID or buyer IDs."""
+    rows = []
+    for claim in claims or []:
+        claim_id = claim.get("id")
+        if not claim_id:
+            continue
+        rows.append({
+            "claim_id": str(claim_id),
+            "is_archive": bool(claim.get("_is_archive", False)),
+            "claim_type": claim.get("claim_type"),
+            "status": claim.get("status"),
+            "status_ex": claim.get("status_ex"),
+            "nm_id": claim.get("nm_id"),
+            "product_name": str(claim.get("imt_name") or "")[:300] or None,
+            "created_at": claim.get("dt"),
+            "updated_at": claim.get("dt_update"),
+            "order_at": claim.get("order_dt"),
+            "delivery_at": claim.get("delivery_dt"),
+            "price": _number_or_none(claim.get("price")),
+            "currency_code": str(claim.get("currency_code") or "")[:8] or None,
+            "buyer_comment": redact_customer_text(claim.get("user_comment") or "", 2000) or None,
+            "seller_comment": redact_customer_text(claim.get("wb_comment") or "", 2000) or None,
+            "available_actions": [str(action)[:40] for action in (claim.get("actions") or []) if isinstance(action, str)][:20],
+        })
+    return rows
+
+def fetch_wb_return_claims():
+    """Read-only buyer return claims. Personal identifiers/media are discarded before persistence."""
+    if not SUPABASE_SERVICE_ROLE_KEY:
+        print("🔒 Заявки возвратов покупателей не сохранены: нет service-role ключа.")
+        return False
+    client = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
+    url = "https://returns-api.wildberries.ru/api/v1/claims"
+    all_claims = []
+    try:
+        account_type = _wb_token_account_type()
+        # A Base token is limited to one call/hour. Alternate active/archive and
+        # continue a large page on that side on its next scheduled turn.
+        conservative_rate = account_type not in (3, 4)
+        archive_states = (bool(now_moscow().hour % 2),) if conservative_rate else (False, True)
+        for is_archive in archive_states:
+            state_key = f"return_claims_offset_{'archive' if is_archive else 'active'}"
+            offset = int(_private_state(client, state_key) or 0) if conservative_rate else 0
+            while True:
+                response = wb_get(url, params={"is_archive": str(is_archive).lower(), "limit": 200, "offset": offset})
+                if response.status_code != 200:
+                    print(f"⚠️ Заявки покупателей на возврат недоступны: {response.status_code} - {response.text[:200]}")
+                    return False
+                payload = response.json() or {}
+                claims = payload.get("claims", []) if isinstance(payload, dict) else []
+                all_claims.extend({**claim, "_is_archive": is_archive} for claim in claims)
+                offset += len(claims)
+                total = int(payload.get("total", offset) or offset)
+                if conservative_rate:
+                    _set_private_state(client, state_key, 0 if not claims or offset >= total else offset)
+                    break
+                if not claims or offset >= total:
+                    break
+                time.sleep(3.1)
+        rows = normalize_wb_return_claims(all_claims)
+        for index in range(0, len(rows), 500):
+            client.table("wb_return_claims").upsert(rows[index:index + 500], on_conflict="claim_id").execute()
+        print(f"✅ Заявки возвратов покупателей сохранены: {len(rows)}; персональные ID, фото и видео отброшены.")
+        return True
+    except Exception as error:
+        print(f"❌ Ошибка загрузки заявок возвратов: {error}")
+        return False
+
+def normalize_fbw_supply(supply):
+    supply_id = supply.get("supplyID")
+    preorder_id = supply.get("preorderID")
+    if supply_id is None and preorder_id is None:
+        return None
+    is_preorder = supply_id is None
+    identifier = preorder_id if is_preorder else supply_id
+    ref = ("preorder:" if is_preorder else "supply:") + str(identifier)
+    return {
+        "supply_ref": ref,
+        "supply_id": supply_id,
+        "preorder_id": preorder_id,
+        "is_preorder": is_preorder,
+        "status_id": supply.get("statusID"),
+        "created_at": supply.get("createDate"),
+        "planned_at": supply.get("supplyDate"),
+        "shipped_at": supply.get("factDate"),
+        "updated_at": supply.get("updatedDate"),
+        "warehouse_name": str(supply.get("warehouseName") or "")[:200] or None,
+        "quantity": supply.get("quantity") or 0,
+        "accepted_quantity": supply.get("acceptedQuantity") or 0,
+        "discrepancies": supply.get("discrepancies") or 0,
+        "box_type_id": supply.get("boxTypeID"),
+    }
+
+def _fbw_items_payload(payload):
+    if isinstance(payload, list):
+        return payload
+    if isinstance(payload, dict):
+        for key in ("goods", "items", "data"):
+            if isinstance(payload.get(key), list):
+                return payload[key]
+    return []
+
+def fetch_fbw_supplies():
+    """Read-only FBW supply tracking. Never creates or edits WB supply drafts."""
+    if not SUPABASE_SERVICE_ROLE_KEY:
+        print("🔒 Поставки FBW не сохранены: нет service-role ключа.")
+        return False
+    client = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
+    list_url = "https://supplies-api.wildberries.ru/api/v1/supplies"
+    try:
+        supplies = []
+        offset = 0
+        while True:
+            response = wb_post(list_url, json={"limit": 1000, "offset": offset})
+            if response.status_code != 200:
+                print(f"⚠️ Поставки FBW недоступны: {response.status_code} - {response.text[:200]}")
+                return False
+            payload = response.json()
+            page = payload if isinstance(payload, list) else payload.get("supplies", payload.get("data", []))
+            if not isinstance(page, list):
+                print("⚠️ WB вернул неизвестный формат списка FBW-поставок.")
+                return False
+            supplies.extend(page)
+            offset += len(page)
+            if len(page) < 1000:
+                break
+            time.sleep(2.1)
+
+        supply_rows = [row for row in (normalize_fbw_supply(item) for item in supplies) if row]
+        for index in range(0, len(supply_rows), 500):
+            client.table("wb_fbw_supplies").upsert(supply_rows[index:index + 500], on_conflict="supply_ref").execute()
+
+        # Personal/service tokens allow up to 30/min. Base tokens allow two/hour,
+        # so they only receive the list call here instead of a flood of details.
+        hydrate_limit = 10 if _wb_token_account_type() in (3, 4) else 0
+        hydrate = sorted(
+            (row for row in supply_rows if row["supply_id"] is not None),
+            key=lambda row: row.get("updated_at") or row.get("created_at") or "",
+            reverse=True,
+        )[:hydrate_limit]
+        items_written = 0
+        for supply in hydrate:
+            supply_id = supply["supply_id"]
+            detail_url = f"https://supplies-api.wildberries.ru/api/v1/supplies/{supply_id}"
+            time.sleep(2.1)
+            detail_response = wb_get(detail_url)
+            if detail_response.status_code != 200:
+                # Some list entries are still preorder records or have aged out.
+                continue
+            detail = detail_response.json() or {}
+            detail_fields = {
+                key: detail.get(source) for key, source in {
+                    "warehouse_name": "warehouseName", "actual_warehouse_name": "actualWarehouseName",
+                    "transit_warehouse_name": "transitWarehouseName", "quantity": "quantity",
+                    "accepted_quantity": "acceptedQuantity", "unloading_quantity": "unloadingQuantity",
+                    "ready_for_sale_quantity": "readyForSaleQuantity", "corrected_quantity": "correctedQuantity",
+                    "discrepancies": "discrepancies", "acceptance_cost": "acceptanceCost",
+                    "reject_reason": "rejectReason",
+                }.items() if detail.get(source) is not None
+            }
+            if detail_fields:
+                client.table("wb_fbw_supplies").update(detail_fields).eq("supply_ref", supply["supply_ref"]).execute()
+            offset = 0
+            while True:
+                time.sleep(2.1)
+                goods_response = wb_get(detail_url + "/goods", params={"limit": 1000, "offset": offset})
+                if goods_response.status_code != 200:
+                    break
+                goods = _fbw_items_payload(goods_response.json())
+                item_rows = []
+                for item in goods:
+                    safe = {"supply_ref": supply["supply_ref"], "nm_id": item.get("nmID"),
+                        "vendor_code": str(item.get("vendorCode") or "")[:100] or None,
+                        "barcode": str(item.get("barcode") or "")[:100] or None,
+                        "tech_size": str(item.get("techSize") or "")[:40] or None,
+                        "quantity": item.get("quantity") or 0,
+                        "accepted_quantity": item.get("acceptedQuantity") or 0,
+                        "unloading_quantity": item.get("unloadingQuantity") or 0,
+                        "ready_for_sale_quantity": item.get("readyForSaleQuantity") or 0,
+                        "corrected_quantity": item.get("correctedQuantity") or 0}
+                    key_data = "|".join(str(safe.get(field) or "") for field in ("supply_ref", "nm_id", "vendor_code", "barcode", "tech_size"))
+                    safe["item_key"] = hashlib.sha256(key_data.encode("utf-8")).hexdigest()
+                    item_rows.append(safe)
+                for index in range(0, len(item_rows), 500):
+                    client.table("wb_fbw_supply_items").upsert(item_rows[index:index + 500], on_conflict="item_key").execute()
+                items_written += len(item_rows)
+                offset += len(goods)
+                if len(goods) < 1000:
+                    break
+        print(f"✅ Поставки FBW: {len(supply_rows)}; подробные позиции свежих поставок: {items_written}.")
+        return True
+    except Exception as error:
+        print(f"❌ Ошибка загрузки поставок FBW: {error}")
+        return False
+
+def _normalize_stock_history_csv(blob):
+    """Extract only inventory fields from the WB ZIP/CSV; drop unknown columns."""
+    with zipfile.ZipFile(io.BytesIO(blob)) as archive:
+        candidates = [name for name in archive.namelist() if name.lower().endswith(".csv") and not name.startswith("__MACOSX/")]
+        if not candidates:
+            return []
+        content = archive.read(candidates[0])
+    decoded = None
+    for encoding in ("utf-8-sig", "cp1251"):
+        try:
+            decoded = content.decode(encoding)
+            break
+        except UnicodeDecodeError:
+            continue
+    if decoded is None:
+        raise ValueError("Неизвестная кодировка CSV истории остатков WB")
+    sample = decoded[:4096]
+    try:
+        dialect = csv.Sniffer().sniff(sample, delimiters=";,\t")
+    except csv.Error:
+        dialect = csv.excel
+    reader = csv.DictReader(io.StringIO(decoded), dialect=dialect)
+    aliases = {
+        "nm_id": ("nmid", "нм", "артикул wb"), "vendor_code": ("vendorcode", "supplierarticle", "артикул продавца"),
+        "brand_name": ("brandname", "бренд"), "subject_name": ("subjectname", "предмет"),
+        "warehouse_name": ("warehousename", "склад"), "region_name": ("regionname", "регион"),
+        "tech_size": ("techsize", "размер"), "barcode": ("barcode", "баркод"),
+        "snapshot_date": ("date", "dt", "snapshotdate", "дата"), "quantity": ("quantity", "stockcount", "остаток"),
+        "in_way_to_client": ("inwaytoclient", "впутикклиенту"), "in_way_from_client": ("inwayfromclient", "впутиотклиента"),
+    }
+    def norm(text):
+        return re.sub(r"[^a-zа-я0-9]", "", str(text or "").lower())
+    rows = []
+    for source in reader:
+        values = {norm(key): value for key, value in source.items() if key is not None}
+        row = {}
+        for target, names in aliases.items():
+            value = next((values.get(norm(name)) for name in names if values.get(norm(name)) not in (None, "")), None)
+            if value is not None:
+                row[target] = value.strip() if isinstance(value, str) else value
+        if not row.get("nm_id"):
+            continue
+        try:
+            row["nm_id"] = int(float(str(row["nm_id"]).replace(",", ".")))
+        except (ValueError, TypeError):
+            continue
+        for field in ("quantity", "in_way_to_client", "in_way_from_client"):
+            try: row[field] = float(str(row.get(field) or 0).replace(",", "."))
+            except (ValueError, TypeError): row[field] = 0
+        raw_date = str(row.get("snapshot_date") or "")[:10]
+        try: row["snapshot_date"] = datetime.strptime(raw_date, "%Y-%m-%d").date().isoformat()
+        except ValueError: row["snapshot_date"] = now_moscow().date().isoformat()
+        identity = "|".join(str(row.get(field) or "") for field in ("snapshot_date", "nm_id", "warehouse_name", "tech_size", "barcode"))
+        row["row_key"] = hashlib.sha256(identity.encode("utf-8")).hexdigest()
+        rows.append(row)
+    return rows
+
+def fetch_stock_history_csv():
+    """Daily, resumable stock-history CSV collector. This report is available without Jam."""
+    if not SUPABASE_SERVICE_ROLE_KEY:
+        print("🔒 История остатков CSV не сохранена: нет service-role ключа.")
+        return False
+    client = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
+    today = now_moscow().date()
+    start = today - timedelta(days=89)
+    # One report per day respects the strictest base-token hourly create limit;
+    # alternating WB/merchant stock types covers both models over time.
+    stock_type = "wb" if today.toordinal() % 2 == 0 else "mp"
+    report_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"rusich-stock-history-{stock_type}-{today.isoformat()}"))
+    base = "https://seller-analytics-api.wildberries.ru/api/v2/nm-report/downloads"
+    try:
+        if _private_state(client, "stock_history_csv_completed") == today.isoformat():
+            print("ℹ️ История остатков CSV за сегодня уже загружена.")
+            return True
+        listing = wb_get(base, params={"filter[downloadIds]": report_id})
+        if listing.status_code != 200:
+            print(f"⚠️ Статус истории остатков WB: {listing.status_code} - {listing.text[:200]}")
+            return False
+        payload = listing.json() or {}
+        reports = payload.get("data", []) if isinstance(payload, dict) else payload
+        report = next((item for item in reports if str(item.get("id")) == report_id), None)
+        if report is None:
+            if _private_state(client, "stock_history_csv_report") == report_id:
+                print("⏳ Задание истории остатков создано, ждём появления статуса WB.")
+                return True
+            created = wb_post(base, json={"id": report_id, "reportType": "STOCK_HISTORY_DAILY_CSV", "userReportName": "РУСИЧЪ — история остатков", "params": {
+                "currentPeriod": {"start": start.isoformat(), "end": today.isoformat()}, "stockType": stock_type, "skipDeletedNm": False,
+            }})
+            if created.status_code not in (200, 201, 202):
+                print(f"⚠️ Не удалось запустить CSV истории остатков: {created.status_code} - {created.text[:250]}")
+                return False
+            _set_private_state(client, "stock_history_csv_report", report_id)
+            print(f"⏳ CSV истории остатков ({stock_type}) сформируется в следующей синхронизации.")
+            return True
+        status = str(report.get("status") or "").upper()
+        if status != "SUCCESS":
+            if status in ("FAILED", "ERROR"):
+                retry = wb_post(base + "/retry", json={"downloadId": report_id})
+                if retry.status_code not in (200, 201, 202):
+                    print(f"⚠️ Повторная генерация истории остатков не запущена: {retry.status_code} - {retry.text[:200]}")
+                    return False
+                print("🔁 WB повторно формирует CSV истории остатков после ошибки.")
+                return True
+            print(f"⏳ CSV истории остатков WB: {status or 'ожидание'}; повторим при следующем запуске.")
+            return True
+        download = wb_get(base + "/file/" + report_id)
+        if download.status_code != 200:
+            print(f"⚠️ Архив истории остатков недоступен: {download.status_code} - {download.text[:200]}")
+            return False
+        rows = _normalize_stock_history_csv(download.content)
+        for index in range(0, len(rows), 500):
+            client.table("wb_stock_history").upsert(rows[index:index + 500], on_conflict="row_key").execute()
+        _set_private_state(client, "stock_history_csv_completed", today.isoformat())
+        print(f"✅ История остатков WB сохранена: {len(rows)} строк, период {start} — {today}.")
+        return True
+    except Exception as error:
+        print(f"❌ Ошибка истории остатков WB: {error}")
+        return False
 
 def fetch_ad_stats():
     """Сохраняет дневную статистику рекламы в таблицу, закрытую для anon."""
@@ -1550,6 +1883,18 @@ if __name__ == "__main__":
         fetch_promotions()
         fetch_prices()
         fetch_returns()
+        try:
+            fetch_wb_return_claims()
+        except Exception as e:
+            print(f"⚠️ Заявки покупателей на возврат недоступны: {e}")
+        try:
+            fetch_fbw_supplies()
+        except Exception as e:
+            print(f"⚠️ Поставки FBW недоступны: {e}")
+        try:
+            fetch_stock_history_csv()
+        except Exception as e:
+            print(f"⚠️ История остатков WB недоступна: {e}")
         fetch_ad_stats()
         try:
             fetch_promotion_financials()

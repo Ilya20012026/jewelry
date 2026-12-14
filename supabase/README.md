@@ -95,6 +95,14 @@ allowlist-пользователям, запись выполняет `service_r
 ограничен политикой приложения и списком разрешённых пользователей. GitHub
 Actions может сохранять срезы через `service_role`.
 
+14.12.2026 применена миграция `20261214_z_add_wb_inventory_fbw_and_return_claims.sql`
+в проекте РУСИЧЪ. Она создаёт историю остатков, FBW-поставки с позициями и
+заявки покупателей на возврат. Проверка после применения подтвердила для всех
+четырёх таблиц `RLS=true`, `FORCE RLS=true`, `anon SELECT=false`,
+`authenticated SELECT=true` с owner allowlist policy и запись `service_role`.
+Клиентские данные возвратов хранятся только в приватной таблице; миграция не
+меняет таблицы сотрудников, PIN или проект Yvelirika.
+
 ## История порядка миграций
 
 Целевой проект этого приложения: `kjiybjmisztrwymkwwsg` (`https://kjiybjmisztrwymkwwsg.supabase.co`). Не запускайте эти миграции в проекте Yvelirika.
@@ -114,6 +122,7 @@ Actions может сохранять срезы через `service_role`.
 9. `20261214_add_private_wb_customer_records.sql`
 10. `20261214_enable_private_wb_analytics_owner_auth.sql` (только после проверки Auth-пользователя; инструкция выше)
 11. `20261214_add_wb_item_rating.sql` (после миграции owner auth; защищённая таблица рейтингов)
+12. `20261214_z_add_wb_inventory_fbw_and_return_claims.sql` (применена 14.12.2026; таблицы закрыты для anon)
 
 Не выполняйте файл повторно, если Supabase уже зарегистрировал его как применённый. Базовые миграции до `20261206` также должны быть применены; особенно проверьте `20261204_add_private_wb_analytics.sql` и `20261206_add_wb_fbs_orders.sql`.
 
