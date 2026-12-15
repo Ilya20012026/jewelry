@@ -43,18 +43,21 @@ const server = http.createServer((req, res) => {
       await page.reload();
       await page.waitForFunction(() => document.getElementById('app_main').style.display !== 'none');
       const checks = [];
-      for (const selector of ['.main-tabs button', '#production-tabs button', '#company-tabs button', '#service-tabs button']) {
-        const buttons = page.locator(selector);
-        for (let i = 0; i < await buttons.count(); i++) {
-          const button = buttons.nth(i);
-          if (selector !== '.main-tabs button') {
-            const main = selector.includes('production') ? 'production' : selector.includes('company') ? 'company' : 'service';
-            await page.evaluate(id => showMain(id), main);
-          }
-          try {
-            await button.click({ timeout: 2500 });
-            checks.push(`OK ${await button.innerText()}`);
-          } catch (e) { checks.push(`FAIL ${selector} ${i}: ${e.message.split('\n')[0]}`); failures++; }
+      if (process.env.UI_AUDIT_SCREENSHOTS) {
+        fs.mkdirSync(process.env.UI_AUDIT_SCREENSHOTS, { recursive: true });
+        await page.screenshot({ path: path.join(process.env.UI_AUDIT_SCREENSHOTS, 'workspace-' + viewport.width + '.png') });
+      }
+      const routes = page.locator('.workspace-route');
+      for (let i = 0; i < await routes.count(); i++) {
+        if (viewport.width <= 900) await page.locator('#navigation_toggle').click();
+        const button = routes.nth(i);
+        try {
+          await button.click({ timeout: 5000 });
+          await page.waitForFunction(el => el.getAttribute('aria-current') === 'page', await button.elementHandle());
+          checks.push('OK ' + await button.innerText());
+        } catch (error) {
+          checks.push('FAIL route ' + i + ': ' + error.message.split('\n')[0]);
+          failures++;
         }
       }
       await page.evaluate(() => { showMain('company'); showCompanyTab('analytics'); });
@@ -67,7 +70,7 @@ const server = http.createServer((req, res) => {
       await page.locator('#m_stock').fill('10');
       await page.locator('#m_min_stock').fill('3');
       await page.locator('#sku button[onclick="addMaterial()"]').click();
-      await page.evaluate(() => { showMain('production'); showTab('batches'); renderIndividualOrderMaterialSelect(); });
+      await page.evaluate(() => { showMain('production'); showTab('individual-orders'); });
       await page.locator('#io_customer').fill('Тестовый заказчик');
       await page.locator('#io_item').fill('Тестовое кольцо');
       await page.locator('#io_total').fill('500');

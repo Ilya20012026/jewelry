@@ -184,4 +184,8 @@ function showTab(id, btn) {
   }
   if (id === "archive") renderArchive();
   if (id === "batches") renderBatches();
+  if (id === "individual-orders") {
+    renderIndividualOrderMaterialSelect();
+    renderIndividualOrders();
+  }
 }

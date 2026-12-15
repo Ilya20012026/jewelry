@@ -12,6 +12,7 @@
 <meta name="apple-mobile-web-app-title" content="Ювелирка">
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <link rel="stylesheet" href="src/styles.css">
+<link rel="stylesheet" href="src/workspace.css">
 </head>
 <body>
 <div id="splash_screen" style="position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: #09090b; color: #fff; z-index: 20000; display: flex; align-items: center; justify-content: center; transition: opacity 0.5s ease;">
@@ -53,10 +54,19 @@
   </div>
 </div>
 <div id="app_main" style="display:none;">
-
+  <button id="navigation_backdrop" class="navigation-backdrop" aria-label="Закрыть меню" hidden></button>
+  <aside id="workspace_navigation" class="workspace-navigation" aria-label="Навигация по приложению">
+    <div class="workspace-brand"><span class="workspace-emblem" aria-hidden="true">Р</span><div><strong>РУСИЧЪ</strong><small>Производство · v.2</small></div>
+      <button id="navigation_close" class="navigation-close" aria-label="Закрыть меню">×</button>
+    </div>
+    <nav id="workspace_routes" aria-label="Разделы приложения"></nav>
+  </aside>
   <div class="top-bar-wrapper">
     <header>
-<span class="brand-mark">РУСИЧЪ v.2</span>
+      <div class="workspace-heading">
+        <button id="navigation_toggle" class="navigation-toggle" aria-label="Открыть меню" aria-controls="workspace_navigation" aria-expanded="false">☰</button>
+        <div><span id="workspace_group">Организация</span><strong id="workspace_title">Календарь</strong></div>
+      </div>
       <span class="topbar-user-actions" style="display:flex; align-items:center; gap:12px;">
         <span id="current_user_avatar" style="margin-right:8px;"></span>
         <span id="current_user_name" class="current-user-label" style="font-family:var(--font-head); font-size:10px; color:rgba(255,255,255,0.5); letter-spacing:2px; text-transform:uppercase;"></span>
@@ -127,6 +137,7 @@
 <script src="db.js"></script>
 <script src="cloud.js"></script>
 <script src="autosync.js"></script>
+<script src="src/workspace-navigation.js"></script>
 <script src="src/bootstrap.js"></script>
 <script src="src/pwa.js"></script>
 </body>
