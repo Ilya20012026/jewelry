@@ -192,6 +192,7 @@ def sync_fbs_new_orders(supabase=None):
                 "id": int(order_id),
                 "nm_id": int(order["nmId"]) if order.get("nmId") is not None else None,
                 "article": str(order.get("article") or ""),
+                "wb_order_key": _wb_order_digest(order["rid"]) if order.get("rid") else None,
                 "created_at": order.get("createdAt"),
                 # WB monetary fields are integer minor units (x100). Prefer the seller-country conversion.
                 "price": round(int(order.get("convertedFinalPrice") if order.get("convertedFinalPrice") is not None else order.get("finalPrice") if order.get("finalPrice") is not None else order.get("price") or 0) / 100, 2),
@@ -202,12 +203,55 @@ def sync_fbs_new_orders(supabase=None):
             })
         client = supabase or create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
         if rows:
-            client.table("wb_fbs_orders").upsert(rows, on_conflict="id").execute()
+            try:
+                client.table("wb_fbs_orders").upsert(rows, on_conflict="id").execute()
+            except Exception as error:
+                if "wb_order_key" not in str(error) or not any(code in str(error) for code in ("PGRST204", "42703", "schema cache", "does not exist")):
+                    raise
+                # Continue importing orders until the additive migration is applied.
+                legacy_rows = [{k: v for k, v in row.items() if k != "wb_order_key"} for row in rows]
+                client.table("wb_fbs_orders").upsert(legacy_rows, on_conflict="id").execute()
+                print("Связь FBS с отчётом ожидает миграцию wb_order_key.")
+        backfill_fbs_order_keys(client)
         print(f"✅ Новые FBS-заказы импортированы: {len(rows)}")
         return True
     except Exception as e:
         print(f"❌ Ошибка чтения FBS-заказов: {e}")
         return False
+
+def backfill_fbs_order_keys(client):
+    """Link previously imported FBS orders using the documented assembly rid."""
+    try:
+        cutoff = int((datetime.now(timezone.utc) - timedelta(days=29)).timestamp())
+        existing = _rows_in_pages(client.table("wb_fbs_orders").select("id,wb_order_key,created_at"))
+        missing = {str(row["id"]) for row in existing if not row.get("wb_order_key")
+                   and str(row.get("created_at") or "") >= datetime.fromtimestamp(cutoff, timezone.utc).date().isoformat()}
+        if not missing:
+            return
+        end = int(datetime.now(timezone.utc).timestamp())
+        cursor = 0
+        seen = set()
+        while missing:
+            response = wb_get("https://marketplace-api.wildberries.ru/api/v3/orders", params={
+                "limit": 1000, "next": cursor, "dateFrom": cutoff, "dateTo": end})
+            if response.status_code != 200:
+                print(f"⚠️ История FBS недоступна: HTTP {response.status_code}")
+                return
+            payload = response.json()
+            for order in payload.get("orders", []):
+                order_id = str(order.get("id"))
+                if order_id in missing and order.get("rid"):
+                    client.table("wb_fbs_orders").update({"wb_order_key": _wb_order_digest(order["rid"])}).eq("id", order["id"]).execute()
+                    missing.remove(order_id)
+            cursor = payload.get("next")
+            if not cursor or cursor in seen:
+                break
+            seen.add(cursor)
+            time.sleep(0.25)
+    except Exception as error:
+        # A missing migration or unavailable history must not stop new orders.
+        print(f"⚠️ Связь истории FBS не обновлена: {type(error).__name__}")
+
 
 def _wb_order_digest(srid):
     return hashlib.sha256(("rusich-wb-order:" + str(srid)).encode("utf-8")).hexdigest()
@@ -256,7 +300,6 @@ def _sync_wb_order_archive(client, orders, now):
     products = _rows_in_pages(client.table("products").select("id,article,name"))
     products_by_article = {str(item.get("article") or "").strip().casefold(): item for item in products if item.get("article")}
     saved = 0
-    used_outbound = set()
     for order in eligible:
         srid = str(order.get("srid") or "")
         if not srid:
@@ -279,25 +322,11 @@ def _sync_wb_order_archive(client, orders, now):
         if is_return and sale and sale.get("cost_known") and sale.get("cost") is not None:
             cost = abs(float(sale["cost"]))
         elif not is_return:
-            candidates = []
-            for entry in outbound:
-                if str(entry.get("id")) in used_outbound or entry.get("wbOrderKey"):
-                    continue
-                same_nm = str(entry.get("wbNmId") or "") == nm_id and bool(nm_id)
-                legacy_name_match = bool(article and article.casefold() in str(entry.get("productName") or "").casefold())
-                if same_nm or legacy_name_match:
-                    candidates.append(entry)
-            def distance(entry):
-                try:
-                    return abs((date.fromisoformat(str(entry.get("dateIso") or date_iso)[:10]) - date.fromisoformat(date_iso)).days)
-                except ValueError:
-                    return 10**9
-            candidates.sort(key=distance)
-            if candidates and candidates[0].get("cost") is not None:
-                selected = candidates[0]
-                cost = abs(float(selected["cost"]))
-                used_outbound.add(str(selected["id"]))
-                client.table("archive").update({"wbOrderKey": key}).eq("id", selected["id"]).execute()
+            # Only a recorded order key establishes which shipment was sold.
+            # Product names and nearby dates can match several different orders.
+            candidates = [entry for entry in outbound if str(entry.get("wbOrderKey") or "") == key]
+            if len(candidates) == 1 and candidates[0].get("cost") is not None:
+                cost = abs(float(candidates[0]["cost"]))
         signed_sum = -gross if is_return else gross
         signed_cost = -cost if is_return and cost is not None else cost
         signed_profit = None if signed_cost is None else signed_sum - signed_cost

@@ -61,6 +61,28 @@ const server = http.createServer((req, res) => {
       for (const tab of ['overview', 'stocks', 'seo', 'prices', 'reports']) {
         await page.evaluate(id => showWbTab(id, document.getElementById('wb_tab_' + id)), tab);
       }
+      await page.evaluate(() => { showMain('service'); showTab('sku'); window.open = () => null; });
+      await page.locator('#m_name').fill('Тестовый металл');
+      await page.locator('#m_price').fill('50');
+      await page.locator('#m_stock').fill('10');
+      await page.locator('#m_min_stock').fill('3');
+      await page.locator('#sku button[onclick="addMaterial()"]').click();
+      await page.evaluate(() => { showMain('production'); showTab('batches'); renderIndividualOrderMaterialSelect(); });
+      await page.locator('#io_customer').fill('Тестовый заказчик');
+      await page.locator('#io_item').fill('Тестовое кольцо');
+      await page.locator('#io_total').fill('500');
+      await page.locator('#io_prepay').fill('100');
+      await page.locator('#io_material').selectOption({ label: 'Тестовый металл · г' });
+      await page.locator('#io_material_qty').fill('2');
+      await page.locator('button[onclick="addIndividualOrderMaterial()"]').click();
+      await page.locator('button[onclick="createIndividualOrder()"]').click();
+      const individual = await page.evaluate(() => {
+        const order = data.individual_orders[0];
+        completeIndividualOrder(order.id);
+        completeIndividualOrder(order.id);
+        return { status: order.status, stock: data.materials[0].stock, archiveCount: data.individual_order_archive.length, cost: data.individual_order_archive[0]?.totalCost };
+      });
+      if (individual.status !== 'done' || individual.stock !== 8 || individual.archiveCount !== 1 || individual.cost !== 100) failures++;
       await page.evaluate(() => { showMain('production'); showTab('supplies'); });
       await page.locator('#supplies details summary').click();
       await page.locator('#sup_title').fill('Поставка проверки');
@@ -89,6 +111,21 @@ const server = http.createServer((req, res) => {
       }, createdSupply.id);
       if (viewport.width > 900 && chatResult.before !== chatResult.after) failures++;
       if (!chatResult.messages || supply.remaining !== 3 || supply.archived !== 1 || supply.status !== 'done') failures++;
+      const fbs = await page.evaluate(() => {
+        const order = { id: 'audit-fbs', wbOrderId: '123', wbOrderKey: 'test-key', status: 'new', items: [{ stockId: null, qty: 1 }] };
+        data.supplies.push(order);
+        setFbsSupplyStock(order.id, 0, 'audit-stock');
+        const confirmOriginal = window.confirm;
+        window.confirm = () => false;
+        shipFbsSupply(order.id);
+        const cancelled = order.status === 'new' && data.stock[0].remaining === 3;
+        window.confirm = () => true;
+        shipFbsSupply(order.id);
+        window.confirm = confirmOriginal;
+        return { cancelled, status: order.status, remaining: data.stock[0].remaining,
+          linked: data.archive.some(row => row.wbOrderId === '123' && row.wbOrderKey === 'test-key') };
+      });
+      if (!fbs.cancelled || fbs.status !== 'done' || fbs.remaining !== 2 || !fbs.linked) failures++;
       const restoredScroll = await page.evaluate(() => {
         closeChatWindow();
         const scroll = document.getElementById('chats_list').scrollTop;
@@ -105,7 +142,7 @@ const server = http.createServer((req, res) => {
       await page.locator('#chat_send_btn').click();
       await page.waitForFunction(() => document.getElementById('chat_messages').textContent.includes('Проверка отправки в изолированной среде'));
       if (errors.length) failures++;
-      console.log(JSON.stringify({ viewport, checks, createdSupply, chatResult, restoredScroll, supply, errors }, null, 2));
+      console.log(JSON.stringify({ viewport, checks, individual, createdSupply, chatResult, restoredScroll, supply, fbs, errors }, null, 2));
       await context.close();
     }
   } finally { await browser.close(); server.close(); }

@@ -58,6 +58,22 @@ class FakeSupabase:
 
 
 class WildberriesSyncTests(unittest.TestCase):
+    def test_buyout_cost_requires_exact_order_key(self):
+        client = FakeSupabase()
+        key = wb_api._wb_order_digest('rid-1')
+        orders = [{'srid': 'rid-1', 'status': 'buyout', 'nm_id': '123', 'seller_price': 500,
+                   'created_at': '2026-12-01'}]
+        cards = [{'nm_id': '123', 'vendor_code': 'A', 'title': 'Кольцо'}]
+        outbound = [{'id': 1, 'productName': 'Кольцо', 'wbNmId': '123', 'cost': 99},
+                    {'id': 2, 'wbOrderKey': key, 'cost': 120}]
+        with patch.object(wb_api, '_rows_in_pages', side_effect=[cards, [], outbound, []]):
+            wb_api._sync_wb_order_archive(client, orders, wb_api.now_moscow())
+        self.assertEqual(client.tables['wb_order_archive_operations'].rows[0]['cost'], 120)
+        client = FakeSupabase()
+        with patch.object(wb_api, '_rows_in_pages', side_effect=[cards, [], outbound[:1], []]):
+            wb_api._sync_wb_order_archive(client, orders, wb_api.now_moscow())
+        self.assertIsNone(client.tables['wb_order_archive_operations'].rows[0]['cost'])
+
     def test_return_claim_normalizer_keeps_archive_state_and_redacts_contact_data(self):
         rows = wb_api.normalize_wb_return_claims([{
             "id": "fe3e9337-e9f9-423c-8930-946a8ebef80", "_is_archive": False,

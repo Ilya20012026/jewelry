@@ -7,12 +7,31 @@ async function importWbFbsOrders() {
   _wbFbsImportBusy = true;
   try {
     const sb = await initCloud(); if (!sb) return;
-    const { data: orders, error } = await sb.from('wb_fbs_orders').select('*').order('created_at', { ascending: true }).limit(500);
-    if (error) throw error;
+    const orders = await selectAllRows(sb.from('wb_fbs_orders').select('*').order('id', { ascending: true }));
     data.supplies = data.supplies || []; data.tasks = data.tasks || [];
     let added = 0;
     for (const order of orders || []) {
-      if ((data.supplies || []).some(s => String(s.wbOrderId) === String(order.id))) continue;
+      const existing = (data.supplies || []).find(s => String(s.wbOrderId) === String(order.id));
+      if (existing) {
+        if (order.wb_order_key) {
+          let changed = false;
+          const updatedAt = new Date().toISOString();
+          if (existing.wbOrderKey !== order.wb_order_key) {
+            existing.wbOrderKey = order.wb_order_key;
+            existing.updatedAt = updatedAt;
+            changed = true;
+          }
+          for (const entry of data.archive || []) {
+            if (entry.channel === 'WB FBS' && String(entry.wbOrderId) === String(order.id) && entry.wbOrderKey !== order.wb_order_key) {
+              entry.wbOrderKey = order.wb_order_key;
+              entry.updatedAt = updatedAt;
+              changed = true;
+            }
+          }
+          if (changed) save();
+        }
+        continue;
+      }
       const product = findProductByWbArticle(data.products || [], order.article);
       const stockItem = product && (data.stock || []).find(st => String(st.productId) === String(product.id) && +st.remaining >= 1);
       const date = order.created_at ? localDateKey(new Date(order.created_at)) : localDateKey();
@@ -23,7 +42,7 @@ async function importWbFbsOrders() {
         id, title, date, counterparty_id: null, counterparty_name: 'Wildberries · ФБС', responsible: '',
         status: 'new', items: [{ stockId: stockItem ? stockItem.id : null, qty: 1, productName: itemName }],
         photos: [], note: `Заказ WB #${order.id}; артикул ${order.article || '—'}; nmId ${order.nm_id || '—'}; цена ${(+order.price || 0).toLocaleString('ru-RU')} ₽; склад ${(order.warehouse_names || []).join(', ') || order.warehouse_id || '—'}${!stockItem ? '; изделие/остаток не сопоставлены — требуется проверить карточку и склад' : ''}`,
-        wbOrderId: String(order.id), wbArticle: order.article || '', wbNmId: order.nm_id, wbPrice: order.price, wbCurrencyCode: order.currency_code || 643,
+        wbOrderId: String(order.id), wbOrderKey: order.wb_order_key || null, wbArticle: order.article || '', wbNmId: order.nm_id, wbPrice: order.price, wbCurrencyCode: order.currency_code || 643,
         updatedAt: new Date().toISOString()
       };
       data.supplies.push(supply);
@@ -45,10 +64,23 @@ function shipFbsSupply(id) {
   const supply = (data.supplies || []).find(s => String(s.id) === String(id));
   if (!supply || !supply.wbOrderId) return;
   if (supply.status === 'done') return showToast('Заказ уже списан со склада', 'info');
-  supply.status = 'sent';
-  supply.shippedAt = new Date().toISOString();
-  save();
   finishSupply(id);
+  if (supply.status === 'done') {
+    supply.shippedAt = new Date().toISOString();
+    save();
+  }
+}
+
+function setFbsSupplyStock(supplyId, itemIndex, stockId) {
+  const supply = (data.supplies || []).find(s => String(s.id) === String(supplyId));
+  const item = supply?.items?.[itemIndex];
+  if (!supply?.wbOrderId || supply.status === 'done' || !item) return;
+  const stock = (data.stock || []).find(row => String(row.id) === String(stockId));
+  if (!stock || Number(stock.remaining) < Number(item.qty)) return;
+  item.stockId = stock.id;
+  item.productName = stock.productName;
+  supply.updatedAt = new Date().toISOString();
+  save(); renderSupplies();
 }
 
 // Обновляем функцию инициализации приложения для загрузки категорий
@@ -348,6 +380,11 @@ function renderSupplies() {
             <div style="font-size:13px; margin-bottom:8px; color: #09090b;">
               <b>Состав:</b> ${(s.items || []).map(i => `${escapeHtml(i.productName)} × ${i.qty}`).join(', ')}
             </div>
+            ${s.wbOrderId ? (s.items || []).map((item, index) => `<label style="display:block;color:#222;font-size:12px">Складская партия для списания
+              <select aria-label="Складская партия" data-supply-id="${escapeHtml(s.id)}" onchange="setFbsSupplyStock(this.dataset.supplyId, ${index}, this.value)">
+                <option value="" ${!item.stockId ? 'selected' : ''}>Выберите партию</option>
+                ${(data.stock || []).filter(row => Number(row.remaining) >= Number(item.qty)).map(row => `<option value="${escapeHtml(row.id)}" ${String(row.id) === String(item.stockId) ? 'selected' : ''}>${escapeHtml(row.productName)} · ${escapeHtml(row.batchId || '—')} · ${escapeHtml(row.remaining)} шт</option>`).join('')}
+              </select></label>`).join('') : ''}
             ${s.wbOrderId ? `<div style="font-size:12px;color:#444;margin-bottom:8px;"><b>Заказ WB:</b> #${escapeHtml(s.wbOrderId)} · ${s.wbArticle ? `артикул ${escapeHtml(s.wbArticle)} · ` : ''}${(+s.wbPrice || 0).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2})} ${String(s.wbCurrencyCode || 643)==='643'?'₽':`(валюта ${escapeHtml(s.wbCurrencyCode)})`}${s.items?.some(i => !i.stockId) ? ' · <b style="color:#c53030">Не сопоставлен остаток — списание заблокировано</b>' : ''}</div>` : ''}
             ${s.pdfUrl ? `<a href="${s.pdfUrl}" target="_blank" style="font-size:12px; color:#2b6cb0;">📎 Скачать PDF</a>` : ''}
           </div>
@@ -669,7 +706,7 @@ function finishSupply(id) {
       date: now.toLocaleString(), dateIso,
       productName: item.productName,
       channel: s.wbOrderId ? 'WB FBS' : 'Поставка', wbOrderId: s.wbOrderId || null,
-      wbNmId: s.wbNmId == null ? null : String(s.wbNmId), wbOrderKey: null,
+      wbNmId: s.wbNmId == null ? null : String(s.wbNmId), wbOrderKey: s.wbOrderKey || null,
       batchId: item.batchId,
       qty: item.qty,
       price: 0, sum: 0,
