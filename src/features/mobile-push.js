@@ -234,7 +234,8 @@ function openRusichPushLink(link) {
   if (typeof link !== 'string') return;
   const [type, id] = link.split(':');
   if (!id) return;
-  if (type === 'chat') openChat(id);
+  if (type === 'assistant') window.dispatchEvent(new Event('rusich-open-assistant'));
+  else if (type === 'chat') openChat(id);
   else if (type === 'task') {
     const task = (data.tasks || []).find(t => String(t.id) === id);
     if (task) { showMain('company'); showCompanyTab('calendar'); selectDay(task.date_start); }
@@ -257,7 +258,7 @@ function openPendingRusichPush() {
     const [type, id] = link.split(':');
     const collection = type === 'chat' ? data.chats : type === 'task' ? data.tasks : type === 'board' ? data.board_tasks :
       type === 'batch' ? data.batches : type === 'supply' ? data.supplies : null;
-    if (type !== 'calendar' && (!collection || !collection.some(item => String(item.id) === id))) return;
+    if (!['calendar', 'assistant'].includes(type) && (!collection || !collection.some(item => String(item.id) === id))) return;
     url.searchParams.delete('rusichPush');
     history.replaceState(null, '', url);
     openRusichPushLink(link);

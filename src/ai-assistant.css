@@ -1,0 +1,43 @@
+.ai-launcher {
+  position: fixed; right: 22px; bottom: 22px; z-index: 80;
+  border: 1px solid #a93245; border-radius: 24px; padding: 12px 18px;
+  color: #fff; background: #922637; box-shadow: 0 5px 24px #0008;
+  font: 600 14px var(--font-body, sans-serif); cursor: pointer;
+}
+.ai-dialog {
+  width: min(620px, calc(100vw - 24px)); max-width: none; max-height: min(780px, 90dvh);
+  padding: 0; background: #191a1e; color: #f1f1f2; border: 1px solid #383940;
+  border-radius: 18px; box-shadow: 0 18px 70px #0009; overflow: hidden;
+}
+.ai-dialog[open] { display: flex; flex-direction: column; }
+.ai-dialog::backdrop { background: #0008; }
+.ai-header, .ai-tabs { display: flex; align-items: center; gap: 8px; padding: 14px 18px; border-bottom: 1px solid #34353b; }
+.ai-header { justify-content: space-between; }
+.ai-header strong, .ai-header small { display: block; }
+.ai-header strong { font-size: 20px; }
+.ai-header small, .ai-notice, .ai-proposal small { color: #a8a9b2; font-size: 13px; }
+.ai-dialog button { color: inherit; border: 1px solid #42434a; background: #27282e; border-radius: 9px; padding: 8px 12px; cursor: pointer; }
+.ai-dialog button:hover, .ai-tabs button.active { background: #59232d; border-color: #a93245; }
+.ai-dialog button:disabled { opacity: .55; cursor: wait; }
+.ai-tabs { flex-wrap: wrap; }
+.ai-body { padding: 16px 18px; overflow: auto; min-height: 180px; }
+.ai-log { display: flex; flex-direction: column; gap: 9px; overflow: auto; max-height: 48dvh; }
+.ai-message { padding: 10px 13px; border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; max-width: 94%; }
+.ai-user { align-self: flex-end; background: #58232e; }
+.ai-assistant { align-self: flex-start; background: #27282e; }
+.ai-compose, .ai-form { display: flex; gap: 8px; margin: 12px 0; }
+.ai-form { flex-direction: column; }
+.ai-form label { display: flex; flex-direction: column; gap: 5px; }
+.ai-dialog input, .ai-dialog textarea {
+  background: #222329; border: 1px solid #42434a; border-radius: 9px; padding: 9px 11px;
+  color: #fff; font: inherit; min-width: 0;
+}
+.ai-compose textarea { flex: 1; resize: vertical; }
+.ai-proposal { border: 1px solid #48414a; border-radius: 12px; padding: 12px; margin: 10px 0; overflow-wrap: anywhere; }
+.ai-proposal p { white-space: pre-wrap; }
+.ai-proposal pre { overflow: auto; max-height: 280px; padding: 10px; background: #101115; font-size: 12px; }
+@media (max-width: 600px) {
+  .ai-launcher { right: 12px; bottom: 12px; padding: 10px 13px; }
+  .ai-dialog { width: calc(100vw - 16px); max-height: 92dvh; }
+  .ai-compose { flex-direction: column; }
+}
