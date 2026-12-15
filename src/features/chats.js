@@ -3,6 +3,7 @@ let _pendingChatFile = null;
 let _notificationsPanelVisible = false;
 let _chatFilter = 'all';
 let _chatSendInFlight = false;
+let _chatReplyTo = null;
 
 const CHAT_READ_KEY_PREFIX = 'rusich_chat_reads_v1_';
 
@@ -117,8 +118,12 @@ function renderChats() {
   const user = getCurrentUser();
   if (!user) return;
   const isAdmin = user.role === "admin";
+  const workspace = chatWorkspaceEnsure();
+  renderChatFolderTabs();
+  const pinnedIds = new Set(workspace?.pins || []);
+  const folder = workspace?.folders.find(f => f.id === chatWorkspaceFolder);
 
-  let chats = (data.chats || []).filter(c => c.type !== "task" && !c.archived);
+  let chats = (data.chats || []).filter(c => !c.archived);
   if (!isAdmin) {
     const myChatIds = new Set((data.chat_participants || []).filter(p => String(p.employee_id) === String(user.id)).map(p => String(p.chat_id)));
     chats = chats.filter(c => myChatIds.has(String(c.id)) || c.type === "announcements" || c.type === "general");
@@ -137,7 +142,7 @@ function renderChats() {
   const readState = mergedChatReadState(user.id);
   const search = (document.getElementById('chat_search')?.value || '').trim().toLocaleLowerCase('ru-RU');
   chats.sort((a, b) => {
-    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+    if (pinnedIds.has(String(a.id)) !== pinnedIds.has(String(b.id))) return pinnedIds.has(String(a.id)) ? -1 : 1;
     const aLast = (messagesByChat.get(String(a.id)) || []).reduce((last, item) => !last || new Date(item.created_at || 0) > new Date(last.created_at || 0) ? item : last, null);
     const bLast = (messagesByChat.get(String(b.id)) || []).reduce((last, item) => !last || new Date(item.created_at || 0) > new Date(last.created_at || 0) ? item : last, null);
     return new Date(bLast?.created_at || b.updatedAt || 0) - new Date(aLast?.created_at || a.updatedAt || 0);
@@ -151,7 +156,8 @@ function renderChats() {
     const messages = messagesByChat.get(String(chat.id)) || [];
     const unread = countUnreadChatMessages(chat.id, messages, user.id, readState);
     if (_chatFilter === 'unread' && !unread) return false;
-    if (_chatFilter === 'pinned' && !chat.pinned) return false;
+    if (_chatFilter === 'pinned' && !pinnedIds.has(String(chat.id))) return false;
+    if (folder && !folder.chatIds.includes(String(chat.id))) return false;
     if (search) {
       const haystack = [chat.title, ...messages.slice(-40).map(message => message.text || message.file_name || '')].join(' ').toLocaleLowerCase('ru-RU');
       if (!haystack.includes(search)) return false;
@@ -170,27 +176,23 @@ function renderChats() {
     const unread = countUnreadChatMessages(c.id, chatMessages, user.id, readState);
     const chatId = escapeHtml(String(c.id));
     const active = String(c.id) === String(_currentChatId);
-    const typeLabel = c.type === 'announcements' ? 'Объявления' : c.type === 'general' ? 'Общий чат' : `${participantsByChat.get(String(c.id)) || 0} участников`;
-    return `<div class="chat-item ${c.pinned ? 'pinned' : ''} ${active ? 'active' : ''} ${unread ? 'has-unread' : ''}" role="button" tabindex="0" aria-current="${active ? 'true' : 'false'}" data-chat-id="${chatId}" onclick="openChat(this.dataset.chatId)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openChat(this.dataset.chatId)}">
+    const pinned = pinnedIds.has(String(c.id));
+    const typeLabel = c.type === 'announcements' ? 'Объявления' : c.type === 'general' ? 'Общий чат' : c.type === 'task' ? 'Обсуждение задачи' : `${participantsByChat.get(String(c.id)) || 0} участников`;
+    return `<div class="chat-item ${pinned ? 'pinned' : ''} ${active ? 'active' : ''} ${unread ? 'has-unread' : ''}" role="button" tabindex="0" aria-current="${active ? 'true' : 'false'}" data-chat-id="${chatId}" onclick="openChat(this.dataset.chatId)" onkeydown="if(event.target===this&&(event.key==='Enter'||event.key===' ')){event.preventDefault();openChat(this.dataset.chatId)}">
         <span class="chat-item-avatar" aria-hidden="true">${c.type === 'announcements' ? '◈' : c.type === 'general' ? '◎' : '✉'}</span>
         <span class="chat-item-info">
           <span class="chat-item-heading"><span class="chat-item-title">${escapeHtml(c.title || "Без названия")}</span><time class="chat-item-time">${formatChatListTime(latest?.created_at || c.updatedAt)}</time></span>
           <span class="chat-item-preview">${escapeHtml(preview)}</span>
           <span class="chat-item-meta">${escapeHtml(typeLabel)}${msgCount ? ` · ${msgCount} сообщ.` : ''}</span>
         </span>
-        <span class="chat-item-trailing">${unread ? `<span class="chat-unread-badge" aria-label="${unread} непрочитанных">${unread > 99 ? '99+' : unread}</span>` : ''}${c.pinned ? '<span class="chat-item-badge" title="Закреплён">◆</span>' : ''}${isAdmin && c.type !== 'announcements' && c.type !== 'general' ? `<span class="chat-item-actions"><button class="chat-list-action" title="${c.pinned ? 'Открепить' : 'Закрепить'}" aria-label="${c.pinned ? 'Открепить чат' : 'Закрепить чат'}" onclick="event.stopPropagation();toggleChatPin('${chatId}')">${c.pinned ? '★' : '☆'}</button><button class="chat-list-action" title="В архив" aria-label="Архивировать чат" onclick="event.stopPropagation();archiveChat('${chatId}')">⌄</button></span>` : ''}</span>
+        <span class="chat-item-trailing">${unread ? `<span class="chat-unread-badge" aria-label="${unread} непрочитанных">${unread > 99 ? '99+' : unread}</span>` : ''}<span class="chat-item-actions"><button class="chat-list-action" title="${pinned ? 'Открепить' : 'Закрепить'}" aria-label="${pinned ? 'Открепить чат' : 'Закрепить чат'}" onclick="event.stopPropagation();togglePersonalChatPin(this.closest('.chat-item').dataset.chatId)">${pinned ? '★' : '☆'}</button>${isAdmin && !['announcements','general'].includes(c.type) ? `<button class="chat-list-action" title="В архив" aria-label="Архивировать чат" onclick="event.stopPropagation();archiveChat(this.closest('.chat-item').dataset.chatId)">⌄</button>` : ''}</span></span>
       </div>`;
   }).join("");
   if (listEl.getClientRects().length) listEl.scrollTop = _chatListScrollTop;
 }
 
 function toggleChatPin(chatId) {
-  const chat = (data.chats || []).find(item => String(item.id) === String(chatId));
-  if (!chat || getCurrentUser()?.role !== 'admin') return;
-  chat.pinned = !chat.pinned;
-  chat.updatedAt = new Date().toISOString();
-  save(true);
-  renderChats();
+  togglePersonalChatPin(chatId);
 }
 
 function archiveChat(chatId) {
@@ -248,19 +250,12 @@ async function openTaskChat(linkedId, title) {
 }
 
 function deleteCurrentChat() {
-  if (!_currentChatId) return;
-  const chat = (data.chats || []).find(c => String(c.id) === String(_currentChatId));
-  if (!chat) return;
-  if (chat.type === "announcements" || chat.type === "general") return alert("Системный чат удалить нельзя");
-  if (!confirm("Удалить чат «" + chat.title + "» и все сообщения?")) return;
-  data.chats = data.chats.filter(c => String(c.id) !== String(_currentChatId));
-  data.messages = (data.messages || []).filter(m => String(m.chat_id) !== String(_currentChatId));
-  data.chat_participants = (data.chat_participants || []).filter(p => String(p.chat_id) !== String(_currentChatId));
-  save(); closeChatWindow(); showToast("✅ Чат удалён", "success");
+  requestChatDestruction('delete');
 }
 
 function openChat(chatId) {
   const user = getCurrentUser(); if (!user) return;
+  if (String(_currentChatId) !== String(chatId)) cancelChatReply();
   const chat = (data.chats || []).find(c => String(c.id) === String(chatId));
   if (!chat) return alert("Чат не найден");
   const list = document.getElementById('chats_list');
@@ -291,6 +286,8 @@ function openChat(chatId) {
   if (activeView) activeView.style.display = 'flex';
   const title = document.getElementById("chat_title");
   if (title) title.textContent = chat.title || "Без названия";
+  const linked = document.getElementById('chat_linked_task');
+  if (linked) linked.hidden = !chat.linked_id;
   renderChatParticipants(chatId);
   renderChatMessages(chatId);
   markChatRead(chatId);
@@ -309,8 +306,14 @@ function openChat(chatId) {
   // On touch devices leave focus on the list until the user taps the composer.
   if (input && !window.matchMedia('(pointer: coarse)').matches) input.focus({ preventScroll: true });
 }
+function openChatLinkedWork() {
+  const chat = (data.chats || []).find(c => String(c.id) === String(_currentChatId));
+  if (!chat?.linked_id || typeof openRusichPushLink !== 'function') return;
+  openRusichPushLink((chat.linked_type === 'batch' ? 'batch:' : 'task:') + chat.linked_id);
+}
 
 function closeChatWindow() {
+  cancelChatReply();
   _currentChatId = null;
   document.getElementById('company-chat')?.classList.remove('has-active-chat');
   const activeView = document.getElementById('chat_active_view');
@@ -335,6 +338,7 @@ function renderChatMessages(chatId) {
   if (messages.length === 0) { el.innerHTML = `<p class="hint" style="text-align:center;">Пока нет сообщений. Напишите первым!</p>`; return; }
 
   let lastDay = '';
+  const messageById = new Map(messages.map(message => [String(message.id), message]));
   el.innerHTML = messages.map(m => {
     const isOwn = String(m.sender_id) === myId;
     const messageDate = m.created_at ? new Date(m.created_at) : null;
@@ -351,12 +355,28 @@ function renderChatMessages(chatId) {
     }
     const senderEmp = (data.employees || []).find(emp => String(emp.id) === String(m.sender_id));
     const avatarHtml = senderEmp ? getAvatarHtml(senderEmp, 28) : getAvatarHtml({id: m.sender_id, name: m.sender_name || "—"}, 28);
+    const replied = m.reply_to && messageById.get(String(m.reply_to));
+    const quote = replied ? `<div class="chat-message-quote"><b>${escapeHtml(replied.sender_name || 'Сотрудник')}</b><span>${escapeHtml((replied.text || replied.file_name || 'Вложение').slice(0, 120))}</span></div>` : '';
     return `${divider}<article class="chat-message ${isOwn ? 'own' : ''}">
         <div class="chat-message-header">${avatarHtml}<span class="chat-message-sender">${escapeHtml(m.sender_name || "—")}</span><time class="chat-message-time">${timeStr}</time></div>
-        ${m.text ? `<div class="chat-message-text">${escapeHtml(m.text)}</div>` : ""}${fileHtml}</article>`;
+        ${quote}${m.text ? `<div class="chat-message-text">${escapeHtml(m.text)}</div>` : ""}${fileHtml}
+        <button type="button" class="chat-message-reply" data-message-id="${escapeHtml(m.id)}" onclick="startChatReply(this.dataset.messageId)">Ответить</button></article>`;
   }).join("");
   el.scrollTop = el.scrollHeight;
   if (String(_currentChatId) === String(chatId)) markChatRead(chatId, messages);
+}
+function startChatReply(id) {
+  const message = (data.messages || []).find(m => String(m.id) === String(id) && String(m.chat_id) === String(_currentChatId));
+  if (!message) return;
+  _chatReplyTo = { id: String(id), chatId: String(_currentChatId) };
+  document.getElementById('chat_reply_text').textContent = 'Ответ для ' + (message.sender_name || 'сотрудника') + ' · ' + (message.text || message.file_name || 'Вложение').slice(0, 100);
+  document.getElementById('chat_reply_preview').hidden = false;
+  document.getElementById('chat_input')?.focus({ preventScroll: true });
+}
+function cancelChatReply() {
+  _chatReplyTo = null;
+  const preview = document.getElementById('chat_reply_preview');
+  if (preview) preview.hidden = true;
 }
 
 async function sendMessage() {
@@ -372,6 +392,8 @@ async function sendMessage() {
   const sendButton = document.getElementById('chat_send_btn');
   if (sendButton) sendButton.disabled = true;
   const msg = { id: "m_" + Date.now() + "_" + Math.floor(Math.random()*1000), chat_id: _currentChatId, sender_id: String(user.id), sender_name: user.name + (user.role === "admin" ? " (админ)" : ""), text: text || null, file_url: _pendingChatFile ? _pendingChatFile.url : null, file_name: _pendingChatFile ? _pendingChatFile.name : null, file_type: _pendingChatFile ? _pendingChatFile.type : null, created_at: new Date().toISOString(), updatedAt: new Date().toISOString() };
+  msg.reply_to = _chatReplyTo?.chatId === String(_currentChatId) ? _chatReplyTo.id : null;
+  cancelChatReply();
   data.messages = data.messages || []; data.messages.push(msg);
 
   // Проверяем упоминания @username

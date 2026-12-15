@@ -137,6 +137,10 @@
             <button data-chat-filter="unread" onclick="setChatFilter('unread',this)">Непрочитанные</button>
             <button data-chat-filter="pinned" onclick="setChatFilter('pinned',this)">Закреплённые</button>
           </div>
+          <div class="chat-folder-toolbar">
+            <div id="chat_folder_tabs" class="chat-folder-tabs" aria-label="Папки чатов"></div>
+            <button type="button" class="chat-folder-manage" onclick="openChatFolderManager()" title="Управлять папками">▤ Папки</button>
+          </div>
           <div id="chats_list" class="messenger-chat-list"></div>
           <p id="chats_empty" class="messenger-empty hint" style="display:none;">Чатов пока нет. Создайте чат или очистите фильтр.</p>
         </aside>
@@ -150,9 +154,12 @@
                 <select id="chat_add_participant" class="master-hidden" aria-label="Добавить участника"><option value="">Добавить участника…</option></select>
                 <button class="action master-hidden" onclick="addChatParticipant()">＋</button>
               </div></div>
-              <button class="action danger master-hidden" onclick="deleteCurrentChat()" title="Удалить чат" aria-label="Удалить чат">×</button>
+              <button id="chat_linked_task" type="button" class="action chat-header-action" onclick="openChatLinkedWork()" hidden>К задаче</button>
+              <button class="action master-hidden chat-header-action" onclick="requestChatDestruction('clear')" title="Очистить сообщения" aria-label="Очистить сообщения">Очистить</button>
+              <button class="action danger master-hidden chat-header-action" onclick="requestChatDestruction('delete')" title="Удалить чат" aria-label="Удалить чат">×</button>
             </header>
             <div id="chat_messages" class="messenger-messages" aria-live="polite"></div>
+            <div id="chat_reply_preview" class="chat-reply-preview" hidden><span id="chat_reply_text"></span><button type="button" class="chat-list-action" onclick="cancelChatReply()" aria-label="Отменить ответ">×</button></div>
             <div class="messenger-composer">
               <input id="chat_file" type="file" style="display:none" onchange="uploadChatFile(this)">
               <button class="action messenger-attach" onclick="document.getElementById('chat_file').click()" title="Прикрепить файл" aria-label="Прикрепить файл">＋</button>
@@ -163,6 +170,23 @@
           </div>
         </section>
       </div>
+      <dialog id="chat_folders_dialog" class="chat-workspace-dialog" aria-label="Папки чатов">
+        <h3>Папки проектов</h3>
+        <p>Личные папки помогают собрать рабочие обсуждения. Один чат может быть в нескольких папках.</p>
+        <div class="chat-dialog-row"><input id="chat_folder_new_name" maxlength="60" placeholder="Название новой папки" aria-label="Название новой папки"><button type="button" class="action" onclick="createChatFolder()">Создать</button></div>
+        <label for="chat_folder_select">Папка</label>
+        <select id="chat_folder_select" onchange="chatWorkspaceManageFolder=this.value;renderChatFolderManager()"></select>
+        <div class="chat-dialog-row"><input id="chat_folder_name" maxlength="60" aria-label="Название папки"><button id="chat_folder_rename" type="button" class="action" onclick="renameChatFolder()">Сохранить</button></div>
+        <div id="chat_folder_members" class="chat-folder-members"></div>
+        <div class="chat-dialog-row"><button id="chat_folder_delete" type="button" class="action danger" onclick="deleteChatFolder()">Удалить папку</button><button type="button" class="action" onclick="document.getElementById('chat_folders_dialog').close()">Готово</button></div>
+      </dialog>
+      <dialog id="chat_confirm_dialog" class="chat-workspace-dialog" aria-labelledby="chat_confirm_title">
+        <h3 id="chat_confirm_title"></h3><p id="chat_confirm_description"></p>
+        <label for="chat_confirm_pin">PIN руководителя</label>
+        <input id="chat_confirm_pin" type="password" inputmode="numeric" autocomplete="off" maxlength="12">
+        <p id="chat_confirm_error" role="status" aria-live="polite"></p>
+        <div class="chat-dialog-row"><button id="chat_confirm_submit" type="button" class="action danger" onclick="confirmChatDestruction()">Подтвердить</button><button type="button" class="action" onclick="closeChatDestruction()">Отмена</button></div>
+      </dialog>
     </div>
 
     <div id="company-analytics" class="tab">

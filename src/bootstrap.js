@@ -16,6 +16,7 @@
     'src/features/workspace-sections.js',
     'src/features/calendar.js',
     'src/features/mobile-push.js',
+    'src/features/chat-workspace.js',
     'src/features/chats.js',
     'src/features/boards.js',
     'src/features/notifications.js',

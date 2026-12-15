@@ -32,6 +32,7 @@ test('opening a chat restores its conversation pane after main navigation hides 
     renderChatMessages() {},
     markChatRead() {},
     renderChats() {},
+    cancelChatReply() {},
     setTimeout() {},
   };
   vm.createContext(context);

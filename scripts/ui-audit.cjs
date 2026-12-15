@@ -136,6 +136,16 @@ const server = http.createServer((req, res) => {
         if (!(await page.locator('#rusich_push_status').textContent()).includes('PIN')) failures++;
       }
       await page.locator('#rusich_push_panel button[onclick="closeRusichPushPanel()"]').click();
+      await page.locator('.chat-folder-manage').click();
+      await page.locator('#chat_folder_new_name').fill('Проект проверки');
+      await page.locator('#chat_folders_dialog button[onclick="createChatFolder()"]').click();
+      await page.locator('#chat_folder_members label').filter({ hasText: 'Тестовый чат 20' }).locator('input').check();
+      await page.locator('#chat_folders_dialog button[onclick*=".close()"]').click();
+      await page.locator('#chat_folder_tabs button').filter({ hasText: 'Проект проверки' }).click();
+      if (await page.locator('#chats_list .chat-item').count() !== 1) failures++;
+      await page.locator('#chats_list .chat-list-action').first().click();
+      if (!(await page.locator('#chats_list .chat-list-action').first().getAttribute('aria-label')).includes('Открепить')) failures++;
+      await page.locator('#chat_folder_tabs button').filter({ hasText: 'Все папки' }).click();
       const chatResult = await page.evaluate(() => {
         showMain('company'); showCompanyTab('chat');
         const list = document.getElementById('chats_list');
@@ -180,6 +190,21 @@ const server = http.createServer((req, res) => {
       await page.locator('#chat_input').fill('Проверка отправки в изолированной среде');
       await page.locator('#chat_send_btn').click();
       await page.waitForFunction(() => document.getElementById('chat_messages').textContent.includes('Проверка отправки в изолированной среде'));
+      await page.locator('#chat_messages .chat-message-reply').last().click();
+      if (!(await page.locator('#chat_reply_preview').isVisible())) failures++;
+      await page.locator('#chat_input').fill('Ответ проверки');
+      await page.locator('#chat_send_btn').click();
+      await page.waitForFunction(() => document.getElementById('chat_messages').textContent.includes('Ответ проверки'));
+      if (!(await page.locator('#chat_messages .chat-message-quote').count())) failures++;
+      await page.evaluate(() => { window.initCloud = async () => ({ rpc: async () => ({ data: { ok: true }, error: null }) }); });
+      await page.evaluate(() => requestChatDestruction('clear'));
+      await page.locator('#chat_confirm_pin').fill('12');
+      await page.locator('#chat_confirm_submit').click();
+      if (!(await page.locator('#chat_confirm_error').textContent()).includes('PIN')) failures++;
+      await page.locator('#chat_confirm_pin').fill('1234');
+      await page.locator('#chat_confirm_submit').click();
+      await page.waitForFunction(() => !document.getElementById('chat_confirm_dialog').open);
+      if (!(await page.evaluate(() => data.chats.some(c => c.id === 'audit-chat-20') && !data.messages.some(m => m.chat_id === 'audit-chat-20')))) failures++;
       if (errors.length) failures++;
       console.log(JSON.stringify({ viewport, checks, individual, createdSupply, chatResult, restoredScroll, supply, fbs, errors }, null, 2));
       await context.close();
