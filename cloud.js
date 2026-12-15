@@ -317,7 +317,7 @@ async function initRealtime(onDataChanged) {
   const tablesToWatch = [
     'materials', 'products', 'cycles', 'opokas',
     'batches', 'stock', 'archive', 'tasks',
-    'employees', 'groups', 'chats', 'messages', 'chat_participants', 'chat_reads', 'notifications'
+    'employees', 'groups', 'chats', 'messages', 'chat_participants', 'chat_reads', 'notifications', 'board_tasks', 'supplies'
   ];
 
   const channel = sb.channel('realtime-sync');

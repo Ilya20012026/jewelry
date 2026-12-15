@@ -7,6 +7,27 @@ let chatWorkspaceSaveChain = Promise.resolve();
 let chatWorkspaceFolder = '';
 let chatWorkspaceManageFolder = '';
 let chatDestructiveAction = null;
+let chatResponsibleFilter = '';
+function setChatResponsibleFilter(value) {
+  chatResponsibleFilter = String(value || '');
+  renderChats();
+}
+function renderChatResponsibleFilter(isAdmin) {
+  const wrap = document.getElementById('chat_responsible_filter_wrap');
+  const select = document.getElementById('chat_responsible_filter');
+  if (!wrap || !select) return;
+  wrap.hidden = !isAdmin;
+  if (!isAdmin) { chatResponsibleFilter = ''; return; }
+  const ids = new Set((data.chats || []).filter(c => c.type === 'task' && !c.archived && c.responsible_id)
+    .map(c => String(c.responsible_id)));
+  if (chatResponsibleFilter && chatResponsibleFilter !== 'unassigned' && !ids.has(chatResponsibleFilter)) chatResponsibleFilter = '';
+  select.replaceChildren(new Option('Все чаты', ''));
+  for (const employee of (data.employees || []).filter(e => ids.has(String(e.id))).sort((a,b) => a.name.localeCompare(b.name, 'ru'))) {
+    select.add(new Option(employee.name, String(employee.id)));
+  }
+  select.add(new Option('Без ответственного', 'unassigned'));
+  select.value = chatResponsibleFilter;
+}
 
 function chatWorkspaceNormalize(value) {
   const pins = Array.isArray(value?.pins) ? [...new Set(value.pins.map(String))] : [];

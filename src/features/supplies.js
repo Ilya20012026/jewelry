@@ -428,17 +428,7 @@ function renderSupplies() {
 
 
 function openSupplyChat(supplyId, title) {
-  const user = getCurrentUser(); if (!user) return;
-  let chat = (data.chats || []).find(c => c.linked_type === 'supply' && String(c.linked_id) === String(supplyId));
-
-  if (!chat) {
-    chat = { id: "c_" + Date.now() + "_" + Math.floor(Math.random()*1000), type: "task", title: "📦 Поставка: " + title, linked_id: String(supplyId), linked_type: "supply", pinned: false, created_by: String(user.id), updatedAt: new Date().toISOString() };
-    data.chats = data.chats || []; data.chats.push(chat);
-    data.chat_participants = data.chat_participants || []; data.chat_participants.push({ chat_id: chat.id, employee_id: String(user.id) });
-    save(); renderChats();
-  }
-
-  openChat(chat.id);
+  return openTaskChat(supplyId, "Поставка: " + title, 'supply');
 }
 
 async function markSupplyBox(id) {

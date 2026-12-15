@@ -205,6 +205,15 @@ const server = http.createServer((req, res) => {
       await page.locator('#chat_confirm_submit').click();
       await page.waitForFunction(() => !document.getElementById('chat_confirm_dialog').open);
       if (!(await page.evaluate(() => data.chats.some(c => c.id === 'audit-chat-20') && !data.messages.some(m => m.chat_id === 'audit-chat-20')))) failures++;
+      await page.evaluate(() => {
+        closeChatWindow();
+        data.chats.push({ id: 'audit-task-chat', type: 'task', title: 'Задача проверки', responsible_id: 'audit-user' });
+        renderChats();
+      });
+      await page.locator('#chat_responsible_filter').selectOption('audit-user');
+      if (await page.locator('#chats_list .chat-item').count() !== 1) failures++;
+      if (!(await page.locator('#chats_list .chat-item').innerText()).includes('Задача проверки')) failures++;
+      await page.locator('#chat_responsible_filter').selectOption('');
       if (errors.length) failures++;
       console.log(JSON.stringify({ viewport, checks, individual, createdSupply, chatResult, restoredScroll, supply, fbs, errors }, null, 2));
       await context.close();

@@ -240,7 +240,7 @@ function openRusichPushLink(link) {
     if (task) { showMain('company'); showCompanyTab('calendar'); selectDay(task.date_start); }
   } else if (type === 'board') {
     const task = (data.board_tasks || []).find(t => String(t.id) === id);
-    if (task) { showMain('company'); showCompanyTab('boards'); openTaskModal(id); }
+    if (task) { showMain('company'); showCompanyTab('boards'); openTaskModal(task.id); }
   } else if (type === 'batch') {
     showMain('production'); showTab('batches'); scrollToLinkedRecord('batch', id);
   } else if (type === 'supply') {

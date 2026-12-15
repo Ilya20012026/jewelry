@@ -63,6 +63,8 @@ async function initApp() {
         }
       }
       if (table === 'chat_reads') renderChats();
+      if (table === 'chats') renderChats();
+      if (table === 'board_tasks') renderBoards();
       if (table === 'messages' || table === 'chat_participants') {
         if (table === 'messages' && payload?.eventType === 'INSERT') notifyIncomingChatMessage(payload.new);
         if (typeof _currentChatId !== 'undefined' && _currentChatId) { renderChatMessages(_currentChatId); renderChatParticipants(_currentChatId); }

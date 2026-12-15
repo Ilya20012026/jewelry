@@ -141,6 +141,10 @@
             <div id="chat_folder_tabs" class="chat-folder-tabs" aria-label="Папки чатов"></div>
             <button type="button" class="chat-folder-manage" onclick="openChatFolderManager()" title="Управлять папками">▤ Папки</button>
           </div>
+          <label id="chat_responsible_filter_wrap" class="chat-responsible-filter" hidden>
+            <span>Ответственный</span>
+            <select id="chat_responsible_filter" onchange="setChatResponsibleFilter(this.value)" aria-label="Фильтр по ответственному"></select>
+          </label>
           <div id="chats_list" class="messenger-chat-list"></div>
           <p id="chats_empty" class="messenger-empty hint" style="display:none;">Чатов пока нет. Создайте чат или очистите фильтр.</p>
         </aside>

@@ -245,6 +245,8 @@ table th { letter-spacing:.3px; }
 .chat-folder-tabs button,.chat-folder-manage { flex:0 0 auto;margin:0;padding:6px 9px;border:1px solid var(--border-light);border-radius:8px;background:#222228;color:#ccc;font-size:11px;cursor:pointer; }
 .chat-folder-tabs button.active { background:#40212b;border-color:#824052;color:white; }
 .chat-folder-manage { font-size:17px;line-height:1; }
+.chat-responsible-filter:not([hidden]) { display:flex;align-items:center;gap:7px;margin:0 12px 10px;color:#bdbdc6;font-size:11px; }
+.chat-responsible-filter select { flex:1;min-width:0;width:auto;margin:0;padding:6px 8px;font-size:12px; }
 .chat-workspace-dialog { width:min(440px,calc(100vw - 28px));max-height:calc(100dvh - 28px);overflow:auto;padding:20px;border:1px solid #494950;border-radius:16px;background:#202026;color:#eee; }
 .chat-workspace-dialog::backdrop { background:#000a; }
 .chat-workspace-dialog h3 { margin:0 0 8px;padding:0;border:0; }

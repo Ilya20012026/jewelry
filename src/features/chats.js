@@ -120,6 +120,7 @@ function renderChats() {
   const isAdmin = user.role === "admin";
   const workspace = chatWorkspaceEnsure();
   renderChatFolderTabs();
+  renderChatResponsibleFilter(isAdmin);
   const pinnedIds = new Set(workspace?.pins || []);
   const folder = workspace?.folders.find(f => f.id === chatWorkspaceFolder);
 
@@ -157,6 +158,8 @@ function renderChats() {
     const unread = countUnreadChatMessages(chat.id, messages, user.id, readState);
     if (_chatFilter === 'unread' && !unread) return false;
     if (_chatFilter === 'pinned' && !pinnedIds.has(String(chat.id))) return false;
+    if (isAdmin && chatResponsibleFilter && (chat.type !== 'task' ||
+      (chatResponsibleFilter === 'unassigned' ? !!chat.responsible_id : String(chat.responsible_id || '') !== chatResponsibleFilter))) return false;
     if (folder && !folder.chatIds.includes(String(chat.id))) return false;
     if (search) {
       const haystack = [chat.title, ...messages.slice(-40).map(message => message.text || message.file_name || '')].join(' ').toLocaleLowerCase('ru-RU');
@@ -177,7 +180,8 @@ function renderChats() {
     const chatId = escapeHtml(String(c.id));
     const active = String(c.id) === String(_currentChatId);
     const pinned = pinnedIds.has(String(c.id));
-    const typeLabel = c.type === 'announcements' ? 'Объявления' : c.type === 'general' ? 'Общий чат' : c.type === 'task' ? 'Обсуждение задачи' : `${participantsByChat.get(String(c.id)) || 0} участников`;
+    const owner = c.responsible_id && (data.employees || []).find(e => String(e.id) === String(c.responsible_id));
+    const typeLabel = c.type === 'announcements' ? 'Объявления' : c.type === 'general' ? 'Общий чат' : c.type === 'task' ? (owner ? 'Ответственный: ' + owner.name : 'Обсуждение задачи') : `${participantsByChat.get(String(c.id)) || 0} участников`;
     return `<div class="chat-item ${pinned ? 'pinned' : ''} ${active ? 'active' : ''} ${unread ? 'has-unread' : ''}" role="button" tabindex="0" aria-current="${active ? 'true' : 'false'}" data-chat-id="${chatId}" onclick="openChat(this.dataset.chatId)" onkeydown="if(event.target===this&&(event.key==='Enter'||event.key===' ')){event.preventDefault();openChat(this.dataset.chatId)}">
         <span class="chat-item-avatar" aria-hidden="true">${c.type === 'announcements' ? '◈' : c.type === 'general' ? '◎' : '✉'}</span>
         <span class="chat-item-info">
@@ -234,19 +238,47 @@ document.getElementById('chat_new_title')?.addEventListener('keydown', event => 
   if (event.key === 'Enter') { event.preventDefault(); createCustomChat(); }
 });
 
-async function openTaskChat(linkedId, title) {
+async function openTaskChat(linkedId, title, kind = null) {
   const user = getCurrentUser();
   if (!user) return alert("Войдите заново");
-  let chat = (data.chats || []).find(c => String(c.linked_id) === String(linkedId));
+  kind = kind || (String(linkedId).startsWith('batch_') ? 'batch' : 'task');
+  linkedId = String(linkedId);
+  const table = { task: 'tasks', board: 'board_tasks', batch: 'batches', supply: 'supplies' }[kind];
+  if (!table) return;
+  const findChat = c => c.linked_type === kind && String(c.linked_id) === linkedId;
+  let chat = (data.chats || []).find(findChat);
+  const sourceId = kind === 'batch' ? linkedId.replace(/^batch_/, '') : linkedId;
+  const source = (data[table] || []).find(row => String(row.id) === sourceId);
+  if (!chat && source?.responsible && navigator.onLine) {
+    try {
+      const sb = await initCloud();
+      if (sb) {
+        const pushed = await safeUpsert(sb, table, [cleanRow(source)]);
+        if (!pushed.ok) throw new Error(pushed.error);
+        const { data: rows, error } = await sb.from('chats').select('*').eq('linked_type', kind).eq('linked_id', linkedId).order('id').limit(1);
+        if (error) throw error;
+        if (rows?.[0]) { chat = rows[0]; (data.chats ||= []).push(chat); }
+      }
+    } catch (error) { console.warn('Не удалось получить обсуждение:', error); }
+  }
+  if (!chat && source?.responsible) {
+    showToast('Обсуждение появится после синхронизации задачи с сервером.', 'warn'); return;
+  }
 
   if (!chat) {
-    chat = { id: "c_" + Date.now() + "_" + Math.floor(Math.random()*1000), type: "task", title: "📦 " + title, linked_id: String(linkedId), linked_type: linkedId.startsWith("batch_") ? "batch" : "task", pinned: false, created_by: String(user.id), updatedAt: new Date().toISOString() };
+    chat = { id: "c_" + Date.now() + "_" + Math.floor(Math.random()*1000), type: "task", title: title || "Рабочая задача", linked_id: linkedId, linked_type: kind, pinned: false, created_by: String(user.id), updatedAt: new Date().toISOString() };
     data.chats = data.chats || []; data.chats.push(chat);
     data.chat_participants = data.chat_participants || []; data.chat_participants.push({ chat_id: chat.id, employee_id: String(user.id) });
     save(); renderChats(); showToast("✅ Чат для задачи создан", "success");
   }
 
   openChat(chat.id);
+}
+function openBoardTaskChat() {
+  const task = (data.board_tasks || []).find(t => String(t.id) === String(_currentTaskId));
+  if (!task) return;
+  closeTaskModal();
+  openTaskChat(task.id, task.title, 'board');
 }
 
 function deleteCurrentChat() {
@@ -309,7 +341,9 @@ function openChat(chatId) {
 function openChatLinkedWork() {
   const chat = (data.chats || []).find(c => String(c.id) === String(_currentChatId));
   if (!chat?.linked_id || typeof openRusichPushLink !== 'function') return;
-  openRusichPushLink((chat.linked_type === 'batch' ? 'batch:' : 'task:') + chat.linked_id);
+  const kind = ['batch','supply','board','task'].includes(chat.linked_type) ? chat.linked_type : 'task';
+  const id = kind === 'batch' ? String(chat.linked_id).replace(/^batch_/, '') : chat.linked_id;
+  openRusichPushLink(kind + ':' + id);
 }
 
 function closeChatWindow() {
@@ -476,7 +510,7 @@ function renderChatParticipants(chatId) {
     return `<span class="chat-participant-chip" style="display:inline-flex;align-items:center;gap:4px;">
       ${avatarHtml}
       ${escapeHtml(p.name)}
-      ${isAdmin ? `<button onclick="removeChatParticipant('${p.chat_id}', '${p.employee_id}')">×</button>` : ''}
+      ${isAdmin && String(chat?.responsible_id || '') !== String(p.employee_id) ? `<button onclick="removeChatParticipant('${p.chat_id}', '${p.employee_id}')">×</button>` : ''}
     </span>`;
   }).join("");
 
@@ -497,6 +531,18 @@ async function addChatParticipant() {
   data.chat_participants = data.chat_participants || [];
   const exists = data.chat_participants.find(p => String(p.chat_id) === String(chatId) && String(p.employee_id) === String(empId));
   if (exists) return alert("Уже добавлен");
+  const taskChat = (data.chats || []).find(c => String(c.id) === String(chatId) && c.type === 'task');
+  if (taskChat) {
+    const user = getCurrentUser();
+    try {
+      const sb = await initCloud();
+      if (!sb || !user?.pin || user.role !== 'admin') throw new Error('Нет доступа к серверу');
+      const { data: result, error } = await sb.rpc('rusich_invite_task_chat_member', {
+        p_admin: String(user.id), p_pin: user.pin, p_chat: String(chatId), p_employee: String(empId)
+      });
+      if (error || !result?.ok) throw new Error('Не удалось подтвердить приглашение');
+    } catch (error) { showToast(error.message, 'error'); return; }
+  }
 
   const newParticipant = { chat_id: chatId, employee_id: empId };
   clearDeleted(data, 'chat_participants', chatParticipantKey(chatId, empId));
