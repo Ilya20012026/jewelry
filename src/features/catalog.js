@@ -45,12 +45,15 @@ function addMaterial() {
     // Если ввели 999999 или больше - считаем материал бесконечным
     infinite: (stockVal >= 999999),
     type: document.getElementById("m_type").value || "",
-    density
+    density,
+    iconKey: newMaterialAppearance.key,
+    iconColor: newMaterialAppearance.color
   });
 
   ["m_name","m_brand","m_price","m_stock","m_density"].forEach(id => document.getElementById(id).value = "");
   document.getElementById("m_min_stock").value = "0";
   document.getElementById("m_type").value = "";
+  resetNewMaterialPicker();
   save(); renderMaterials(); renderAllMaterialSelects();
   showToast("✅ Материал добавлен", "success");
 }
@@ -126,7 +129,7 @@ function renderMaterials() {
     const isLow = !isInfinite && RusichAccounting.isAtOrBelowMinimumStock(m.stock, minStock);
     return `
     <tr class="${isLow ? 'stock-low-row' : ''}">
-      <td>${escapeHtml(m.name)}</td>
+      <td><span class="material-name">${materialIconMarkup(m)}${escapeHtml(m.name)}</span></td>
       <td>${escapeHtml(typeDisplay)}</td>
       <td>${m.density ? fmt(m.density) : "—"}</td>
       <td>${escapeHtml(m.brand) || "—"}</td>
@@ -134,19 +137,19 @@ function renderMaterials() {
       <td>${fmt(m.price)} ₽</td>
       <td>${stockDisplay}${isLow ? `<span class="stock-low-badge" title="Минимум: ${fmt(minStock, 3)} ${escapeHtml(m.unit)}">Низкий остаток · минимум ${fmt(minStock, 3)}</span>` : ''}</td>
       <td><input aria-label="Минимальный остаток ${escapeHtml(m.name)}" type="number" min="0" step="0.001" value="${minStock}" onchange="setMaterialMinStock('${String(m.id).replace(/'/g, "\\'")}', this.value)" style="width:110px"></td>
-      <td><button class="action" onclick="topUp(${m.id})">+</button></td>
+      <td><button class="action" onclick="topUp(${m.id})">+</button><button class="action" onclick="editMaterialAppearance('${escapeHtml(m.id)}')">Иконка</button></td>
       <td><button class="action danger master-hidden" onclick="delMaterial(${m.id})">×</button></td>
     </tr>`;
   }).join("");
   if (typeof renderWorkspaceCards === 'function') renderWorkspaceCards('materials', sortedMaterials.map(m => {
     const low = !m.infinite && RusichAccounting.isAtOrBelowMinimumStock(m.stock, m.minStock);
     return `<article class="workspace-entity ${low ? 'is-low' : ''}">
-      <div class="entity-heading"><span class="entity-symbol">◈</span><div><h4>${escapeHtml(m.name)}</h4><small>${escapeHtml(m.brand || m.type || 'Материал')}</small></div></div>
+      <div class="entity-heading">${materialIconMarkup(m)}<div><h4>${escapeHtml(m.name)}</h4><small>${escapeHtml(m.brand || m.type || 'Материал')}</small></div></div>
       <div class="entity-value">${m.infinite ? '∞' : fmt(m.stock, 3)} <small>${escapeHtml(m.unit)}</small></div>
       <div class="entity-meta"><span>Цена за единицу</span><b>${fmt(m.price)} ₽</b></div>
       <div class="entity-meta"><span>Минимальный остаток</span><input aria-label="Минимальный остаток" type="number" min="0" step="0.001" value="${Number(m.minStock) || 0}" onchange="setMaterialMinStock('${escapeHtml(m.id)}', this.value)"></div>
       ${low ? '<span class="entity-alert">Низкий остаток</span>' : ''}
-      ${m.infinite ? '' : `<div class="entity-actions"><button class="action" onclick="topUp('${escapeHtml(m.id)}')">Пополнить</button></div>`}
+      <div class="entity-actions">${m.infinite ? '' : `<button class="action" onclick="topUp('${escapeHtml(m.id)}')">Пополнить</button>`}<button class="action" onclick="editMaterialAppearance('${escapeHtml(m.id)}')">Иконка и цвет</button></div>
     </article>`;
   }), 'Материалов пока нет');
 }

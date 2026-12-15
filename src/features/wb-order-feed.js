@@ -19,7 +19,7 @@ function mergeWbOrderOperationsIntoArchive(rows) {
     if (!id) continue;
     const operation = {
       id: Number(row.id), source: 'wb_order_feed', wbOrderKey: row.wb_order_key,
-      wbOrderStatus: row.wb_order_status, nmId: row.nm_id, warehouseName: row.warehouse_name,
+      wbOrderStatus: row.wb_order_status, wbFulfillment: row.fulfillment || null, nmId: row.nm_id, warehouseName: row.warehouse_name,
       article: row.article, date: row.date ? new Date(`${row.date}T12:00:00`).toLocaleDateString('ru-RU') : '—',
       dateIso: row.date, productName: row.product_name || 'Изделие WB', batchId: 'WB', qty: Number(row.qty) || 1,
       price: row.price == null ? null : Number(row.price), sum: row.sum == null ? null : Number(row.sum),
@@ -32,7 +32,7 @@ function mergeWbOrderOperationsIntoArchive(rows) {
       const current = data.archive[index];
       // Only reconcile records owned by this importer; never overwrite a manual row
       // that happens to use the same id in legacy local data.
-      if (current?.source === 'wb_order_feed') {
+      if (current?.source === 'wb_order_feed' || (!current?.source && current?.wbOrderKey && String(current.wbOrderKey) === String(row.wb_order_key))) {
         const merged = { ...current, ...operation };
         const comparable = value => {
           const copy = { ...value };

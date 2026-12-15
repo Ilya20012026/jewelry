@@ -15,12 +15,14 @@
     'src/features/workspace-cards.js',
     'src/features/workspace-sections.js',
     'src/features/calendar.js',
+    'src/features/mobile-push.js',
     'src/features/chats.js',
     'src/features/boards.js',
     'src/features/notifications.js',
     'src/features/section-navigation.js',
     'src/features/employees.js',
     'src/features/app-navigation.js',
+    'src/features/material-appearance.js',
     'src/features/catalog.js',
     'src/features/batches.js',
     'src/features/individual-orders.js',
@@ -60,6 +62,7 @@
     document.getElementById('app_modals').innerHTML = await getMarkup('src/views/modals.html');
 
     for (const path of featureFiles) await loadClassicScript(path);
+    initNewMaterialPicker();
   } catch (error) {
     console.error('Не удалось запустить РУСИЧЪ:', error);
     document.getElementById('splash_screen')?.remove();

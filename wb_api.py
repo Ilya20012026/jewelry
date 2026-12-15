@@ -315,7 +315,8 @@ def _sync_wb_order_archive(client, orders, now):
         name = str((product or {}).get("name") or card.get("title") or (article or nm_id or "Товар WB"))
         date_value = order.get("created_at") if status == "buyout" else (order.get("status_updated_at") or order.get("created_at"))
         date_iso = str(date_value or now.isoformat())[:10]
-        gross = abs(_number_or_none(order.get("seller_price")) or 0)
+        seller_price = _number_or_none(order.get("seller_price"))
+        gross = abs(seller_price) if seller_price is not None and seller_price > 0 else None
         is_return = status != "buyout"
         sale = operation_map.get((key, "buyout"))
         cost = None
@@ -327,14 +328,15 @@ def _sync_wb_order_archive(client, orders, now):
             candidates = [entry for entry in outbound if str(entry.get("wbOrderKey") or "") == key]
             if len(candidates) == 1 and candidates[0].get("cost") is not None:
                 cost = abs(float(candidates[0]["cost"]))
-        signed_sum = -gross if is_return else gross
+        signed_sum = None if gross is None else -gross if is_return else gross
         signed_cost = -cost if is_return and cost is not None else cost
-        signed_profit = None if signed_cost is None else signed_sum - signed_cost
+        signed_profit = None if signed_cost is None or signed_sum is None else signed_sum - signed_cost
         label = "Возврат · брак" if source_status == "returnDefective" else "Возврат" if is_return else "Выкуп"
         record = {
             "id": _wb_order_operation_id(key, status), "wb_order_key": key, "wb_order_status": status,
-            "nm_id": nm_id or None, "warehouse_name": order.get("warehouseName"), "product_name": name, "article": article or None,
-            "date": date_iso, "qty": 1, "price": -gross if is_return else gross,
+            "nm_id": nm_id or None, "warehouse_name": order.get("warehouse_name") or order.get("warehouseName"), "product_name": name, "article": article or None,
+            "fulfillment": "seller" if order.get("is_mp") is True else "wb" if order.get("is_mp") is False else None,
+            "date": date_iso, "qty": 1, "price": signed_sum,
             "sum": signed_sum, "cost": signed_cost, "cost_known": cost is not None,
             "profit": signed_profit, "channel": "Возврат WB" if is_return else "Поставщик WB",
             "note": f"{label} WB · цена продавца до удержаний, не выплата.{'' if cost is not None else ' Себестоимость не сопоставлена с отгрузкой.'}",

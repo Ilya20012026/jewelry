@@ -70,10 +70,18 @@ const server = http.createServer((req, res) => {
       await page.locator('#m_price').fill('50');
       await page.locator('#m_stock').fill('10');
       await page.locator('#m_min_stock').fill('3');
+      await page.locator('#material_new_appearance [data-icon="ingot"]').click();
+      await page.locator('#material_new_appearance [data-color="#d6a64b"]').click();
       await page.locator('#sku button[onclick="addMaterial()"]').click();
       const materialTools = page.locator('[data-collection-tools="materials"]');
       await materialTools.locator('input').fill('Тестовый металл');
       if (!(await page.locator('#materials_cards .workspace-entity').first().isVisible())) failures++;
+      await page.locator('#materials_cards button[onclick^="editMaterialAppearance"]').first().click();
+      await page.locator('#material_edit_picker [data-icon="ring"]').click();
+      await page.locator('#material_edit_picker [data-color="#5b8fe8"]').click();
+      await page.locator('#material_appearance_save').click();
+      const appearance = await page.evaluate(() => ({ key: data.materials[0].iconKey, color: data.materials[0].iconColor }));
+      if (appearance.key !== 'ring' || appearance.color !== '#5b8fe8') failures++;
       await materialTools.locator('[data-mode="table"]').click();
       if (!(await page.locator('#m_table').isVisible())) failures++;
       await materialTools.locator('[data-mode="cards"]').click();

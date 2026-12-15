@@ -35,13 +35,17 @@ async function enableBrowserChatNotifications() {
   const permission = Notification.permission === 'default' ? await Notification.requestPermission() : Notification.permission;
   if (permission !== 'granted') return showToast('Разрешите уведомления в настройках браузера', 'warn');
   if (button) { button.textContent = 'Уведомления включены'; button.disabled = true; }
-  showToast('Уведомления о сообщениях включены на этом устройстве', 'success');
+  showToast('Уведомления включены. Они приходят, пока приложение подключено', 'success');
 }
 
 function notifyIncomingChatMessage(message) {
   const user = getCurrentUser();
+  if (typeof isRusichPushEnabled === 'function' && isRusichPushEnabled()) return;
   if (!user || !message || String(message.sender_id) === String(user.id) || !('Notification' in window) || Notification.permission !== 'granted') return;
   if (String(_currentChatId || '') === String(message.chat_id) && document.visibilityState === 'visible') return;
+  const visibleChat = (data.chats || []).find(item => String(item.id) === String(message.chat_id));
+  const member = (data.chat_participants || []).some(p => String(p.chat_id) === String(message.chat_id) && String(p.employee_id) === String(user.id));
+  if (!visibleChat || (!member && visibleChat.type !== 'general' && visibleChat.type !== 'announcements' && user.role !== 'admin')) return;
   const seenKey = `rusich_chat_notified_${String(user.id)}`;
   let seen = [];
   try { seen = JSON.parse(sessionStorage.getItem(seenKey) || '[]'); } catch (_) {}
@@ -49,12 +53,24 @@ function notifyIncomingChatMessage(message) {
   seen.push(String(message.id));
   try { sessionStorage.setItem(seenKey, JSON.stringify(seen.slice(-200))); } catch (_) {}
   const chat = (data.chats || []).find(item => String(item.id) === String(message.chat_id));
-  const notification = new Notification(chat?.title || 'Новое сообщение', {
-    body: `${message.sender_name || 'Сотрудник'}: ${String(message.text || 'Отправил(а) вложение').slice(0, 180)}`,
-    tag: `rusich-chat-${message.chat_id}`,
-  });
+  const options = {
+    body: (message.sender_name || 'Сотрудник') + ': ' + String(message.text || 'Отправил(а) вложение').slice(0, 180),
+    tag: 'rusich-chat-' + message.chat_id,
+    data: { chatId: String(message.chat_id) }
+  };
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.getRegistration().then(registration => {
+      if (registration) return registration.showNotification(chat?.title || 'Новое сообщение', options);
+    }).catch(error => console.warn('Не удалось показать уведомление:', error));
+    return;
+  }
+  const notification = new Notification(chat?.title || 'Новое сообщение', options);
   notification.onclick = () => { window.focus(); openChat(message.chat_id); notification.close(); };
 }
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', event => {
+  if (event.data?.type === 'open-rusich-chat' && getCurrentUser()) openChat(event.data.chatId);
+});
 
 function markChatRead(chatId, messages = (data.messages || []).filter(message => String(message.chat_id) === String(chatId))) {
   const user = getCurrentUser();

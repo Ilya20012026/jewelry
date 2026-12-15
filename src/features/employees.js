@@ -331,6 +331,8 @@ function showApp() {
   if (typeof renderAll === "function") renderAll();
   if (typeof renderEmployees === "function") renderEmployees();
   if (typeof renderNotifications === "function") renderNotifications();
+  if (typeof refreshRusichPushButton === 'function') refreshRusichPushButton();
+  if (typeof openPendingRusichPush === 'function') setTimeout(openPendingRusichPush, 0);
 
   // Показываем напоминание сразу после входа, не ожидая фоновой синхронизации.
   if (typeof checkShiftStart === 'function') checkShiftStart();
@@ -370,6 +372,7 @@ function hideApp() {
 
 function doLogout() {
   if (!confirm("Выйти из приложения?")) return;
+  if (typeof detachRusichPushOnLogout === 'function') detachRusichPushOnLogout();
   if (window._realtimeChannel) {
     window._realtimeChannel.unsubscribe();
     window._realtimeChannel = null;

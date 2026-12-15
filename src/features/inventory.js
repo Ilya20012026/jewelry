@@ -138,14 +138,27 @@ function renderArchive() {
   document.getElementById("archive_table").innerHTML = sortedArchive.map(a => {
     const costKnown = a.costKnown !== false && a.cost != null && Number.isFinite(Number(a.cost));
     const profitCls = Number(a.profit) >= 0 ? "profit" : "loss";
-    const origin = a.source === 'wb_finance' ? 'WB · отчёт' : (a.batchId ? `#${a.batchId}` : '—');
-    const deleteAction = a.source === 'wb_finance' || a.source === 'wb_order_feed' ? '' : `<button class="action danger master-hidden" onclick="delArchive('${escapeHtml(a.id)}')">×</button>`;
-    return `<tr><td>${escapeHtml(a.date)}</td><td>${escapeHtml(a.productName)} <small>(${escapeHtml(origin)})</small></td><td>${a.qty}</td><td>${a.price == null ? '—' : `${fmt(a.price)} ₽`}</td><td>${a.sum == null ? '—' : `${fmt(a.sum)} ₽`}</td><td>${costKnown ? `${fmt(a.cost)} ₽` : '—'}</td><td class="${costKnown ? profitCls : ''}">${costKnown && a.profit != null ? `${fmt(a.profit)} ₽` : '—'}</td><td>${escapeHtml(a.channel)}</td><td>${escapeHtml(a.note) || "—"}</td><td>${deleteAction}</td></tr>`;
+    const origin = a.wbFulfillment === 'seller' ? 'WB · склад продавца' : a.wbFulfillment === 'wb' ? 'WB · склад WB (ФБО)' : a.source === 'wb_finance' ? 'WB · отчёт' : (a.batchId ? `#${a.batchId}` : '—');
+    const automaticWb = a.source === 'wb_finance' || a.source === 'wb_order_feed' ||
+      (!!a.wbOrderKey && ['Поставщик WB', 'Возврат WB'].includes(a.channel));
+    const deleteAction = automaticWb ? '' : `<button class="action danger master-hidden" onclick="delArchive('${escapeHtml(a.id)}')">×</button>`;
+    const wbOperation = ['Поставщик WB', 'Возврат WB', 'ВБ'].includes(a.channel);
+    const hasPrice = a.price != null && Number.isFinite(Number(a.price)) && (!wbOperation || Number(a.price) !== 0);
+    const shipmentPrice = a.channel === 'WB FBS' && Number(a.wbPrice) > 0;
+    const currency = Number(a.wbCurrencyCode || 643);
+    const priceLabel = shipmentPrice
+      ? `${fmt(a.wbPrice)} ${currency === 643 ? '₽' : 'код валюты ' + currency}<small>Цена заказа WB</small>`
+      : hasPrice ? `${fmt(wbOperation ? Math.abs(Number(a.price)) : a.price)} ₽` : a.channel === 'WB FBS' ? 'Нет цены заказа' : 'Нет данных';
+    const priceAction = a.channel === 'ВБ' && !(Number(a.price) > 0) && !a.wbOrderKey
+      ? `<button class="action master-hidden" onclick="setLegacyWbArchivePrice('${escapeHtml(a.id)}')">Указать цену</button>` : '';
+    return `<tr><td>${escapeHtml(a.date)}</td><td>${escapeHtml(a.productName)} <small>(${escapeHtml(origin)})</small></td><td>${a.qty}</td><td>${priceLabel} ${priceAction}</td><td>${a.sum == null ? '—' : `${fmt(a.sum)} ₽`}</td><td>${costKnown ? `${fmt(a.cost)} ₽` : '—'}</td><td class="${costKnown ? profitCls : ''}">${costKnown && a.profit != null ? `${fmt(a.profit)} ₽` : '—'}</td><td>${escapeHtml(a.channel)}</td><td>${escapeHtml(a.note) || "—"}</td><td>${deleteAction}</td></tr>`;
   }).join("");
 
   const totalQty = list.reduce((s,a) => s + (+a.qty || 0), 0);
   const totalSum = RusichAccounting.sumMoney(list.map(a => a.sum || 0)) || 0;
-  const knownCostRows = list.filter(a => a.costKnown !== false && a.cost != null && Number.isFinite(Number(a.cost)));
+  // FBS shipment transfers stock to the marketplace. The sale records its cost
+  // separately when WB confirms the buyout.
+  const knownCostRows = list.filter(a => a.channel !== 'WB FBS' && a.costKnown !== false && a.cost != null && Number.isFinite(Number(a.cost)));
   const totalCost = RusichAccounting.sumMoney(knownCostRows.map(a => a.cost)) || 0;
   const totalProfit = RusichAccounting.sumMoney(knownCostRows.map(a => a.profit == null ? (Number(a.sum) || 0) - (Number(a.cost) || 0) : a.profit)) || 0;
   const knownRevenue = RusichAccounting.sumMoney(knownCostRows.map(a => a.sum || 0)) || 0;
@@ -156,7 +169,7 @@ function renderArchive() {
   list.forEach(a => { if (!byChannel[a.channel]) byChannel[a.channel] = { qty:0, sum:0 }; byChannel[a.channel].qty += +a.qty || 0; byChannel[a.channel].sum += +a.sum || 0; });
   document.getElementById("channel_summary").innerHTML = Object.entries(byChannel).map(([ch, v]) => {
     const sum = RusichAccounting.roundMoney(v.sum) || 0;
-    const knownRows = list.filter(row => row.channel === ch && row.costKnown !== false && row.cost != null && Number.isFinite(Number(row.cost)));
+    const knownRows = list.filter(row => row.channel === ch && row.channel !== 'WB FBS' && row.costKnown !== false && row.cost != null && Number.isFinite(Number(row.cost)));
     const knownSum = RusichAccounting.sumMoney(knownRows.map(row => row.sum || 0)) || 0;
     const knownCost = RusichAccounting.sumMoney(knownRows.map(row => row.cost)) || 0;
     const p = RusichAccounting.roundMoney(knownSum - knownCost) || 0;
@@ -166,8 +179,24 @@ function renderArchive() {
   renderLifetimeSummary();
   renderServiceOverview();
 }
+function setLegacyWbArchivePrice(id) {
+  const row = (data.archive || []).find(item => String(item.id) === String(id));
+  if (!row || row.channel !== 'ВБ' || row.wbOrderKey || Number(row.price) > 0) return;
+  const raw = prompt('Цена за единицу, ₽. Она изменит сумму и результат этой записи.');
+  if (raw === null) return;
+  const price = Number(raw.trim().replace(',', '.'));
+  if (!Number.isFinite(price) || price <= 0 || !Number.isSafeInteger(Number(row.qty)) || Number(row.qty) <= 0)
+    return showToast('Проверьте цену и количество', 'warn');
+  row.price = RusichAccounting.roundMoney(price);
+  row.sum = RusichAccounting.roundMoney(row.price * Number(row.qty));
+  row.profit = row.cost != null && Number.isFinite(Number(row.cost)) ? RusichAccounting.roundMoney(row.sum - Number(row.cost)) : null;
+  row.updatedAt = new Date().toISOString();
+  save(); renderArchive(); showToast('Цена сохранена', 'success');
+}
 function delArchive(id) {
-  if ((data.archive || []).some(row => String(row.id) === String(id) && ['wb_finance', 'wb_order_feed'].includes(row.source))) return showToast('Автоматическая строка из отчёта WB защищена от ручного удаления.', 'warn');
+  if ((data.archive || []).some(row => String(row.id) === String(id) &&
+      (['wb_finance', 'wb_order_feed'].includes(row.source) || (row.wbOrderKey && ['Поставщик WB', 'Возврат WB'].includes(row.channel)))))
+    return showToast('Автоматическая строка из отчёта WB защищена от ручного удаления.', 'warn');
   if (!confirm("Удалить запись из архива? Товар на склад не вернётся, а финансовая строка будет удалена.")) return;
   markDeleted(data, "archive", id); save(); renderArchive();
 }

@@ -1,0 +1,113 @@
+import webpush from "npm:web-push@3.6.7";
+
+const base = Deno.env.get("SUPABASE_URL")!;
+const service = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const headers = { apikey: service, Authorization: "Bearer " + service, "Content-Type": "application/json" };
+const cors = {
+  "Access-Control-Allow-Origin": "https://ilya20012026.github.io",
+  "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-rusich-dispatch",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+function reply(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
+}
+async function db(path: string, method = "GET", body?: unknown, extra: Record<string,string> = {}) {
+  const res = await fetch(base + "/rest/v1/" + path, {
+    method, headers: { ...headers, ...extra }, body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error("Database request failed: " + res.status);
+  const text = await res.text();
+  return text ? JSON.parse(text) : null;
+}
+function validEndpoint(value: unknown): value is string {
+  try {
+    if (typeof value !== "string" || value.length > 2048) return false;
+    const url = new URL(value);
+    const host = url.hostname;
+    return url.protocol === "https:" && !url.username && !url.password && !url.port &&
+      (host === "fcm.googleapis.com" || host.endsWith(".push.apple.com") ||
+       host === "updates.push.services.mozilla.com" || host.endsWith(".notify.windows.com"));
+  } catch { return false; }
+}
+async function dispatch() {
+  const config = (await db("rusich_push_config?id=eq.main&select=*"))[0];
+  if (!config) throw new Error("Push is not configured");
+  webpush.setVapidDetails("mailto:admin@rusich.example", config.public_key, config.private_key);
+  const queue = await db("rpc/rusich_push_claim", "POST", {});
+  let delivered = 0;
+  for (const item of queue) {
+    const subs = await db("rusich_push_subscriptions?employee_id=eq." + encodeURIComponent(item.employee_id) + "&select=*");
+    const done: string[] = item.payload.delivered || [];
+    let failed = false;
+    for (const sub of subs) {
+      if (done.includes(sub.endpoint)) continue;
+      if (!validEndpoint(sub.endpoint)) continue;
+      try {
+        await webpush.sendNotification(sub.subscription, JSON.stringify({
+          title: item.payload.title, body: item.payload.body, link: item.payload.link,
+        }), { TTL: 3600, timeout: 10000 });
+        done.push(sub.endpoint);
+        delivered++;
+      } catch (error) {
+        const status = (error as { statusCode?: number }).statusCode;
+        if (status === 404 || status === 410) {
+          await db("rusich_push_subscriptions?endpoint=eq." + encodeURIComponent(sub.endpoint), "DELETE");
+        } else failed = true;
+      }
+    }
+    if (failed) {
+      await db("rusich_push_queue?id=eq." + item.id, "PATCH", {
+        payload: { ...item.payload, delivered: done }, locked_until: null,
+        available_at: new Date(Date.now() + 60000 * Math.min(item.attempts, 10)).toISOString(),
+      });
+    } else await db("rusich_push_queue?id=eq." + item.id, "DELETE");
+  }
+  return { delivered };
+}
+Deno.serve(async req => {
+  if (req.method === "OPTIONS") return new Response(null, { headers: cors });
+  if (req.method !== "POST") return reply({ error: "Method not allowed" }, 405);
+  try {
+    const input = await req.json();
+    const config = (await db("rusich_push_config?id=eq.main&select=public_key,dispatch_secret"))[0];
+    if (!config) return reply({ error: "Push is not configured" }, 503);
+    if (input.action === "key") return reply({ publicKey: config.public_key });
+    if (input.action === "dispatch") {
+      if (req.headers.get("x-rusich-dispatch") !== config.dispatch_secret) return reply({ error: "Forbidden" }, 403);
+      return reply(await dispatch());
+    }
+    if (input.action === "selftest") {
+      if (req.headers.get("x-rusich-dispatch") !== config.dispatch_secret) return reply({ error: "Forbidden" }, 403);
+      const keys = webpush.generateVAPIDKeys();
+      webpush.setVapidDetails("mailto:admin@rusich.example", keys.publicKey, keys.privateKey);
+      const clientKeys = webpush.generateVAPIDKeys();
+      const auth = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
+      const request = webpush.generateRequestDetails({
+        endpoint: "https://fcm.googleapis.com/fcm/send/selftest",
+        keys: { p256dh: clientKeys.publicKey, auth },
+      }, "test");
+      return reply({ encrypted: !!request.body });
+    }
+    if (input.action !== "subscribe" && input.action !== "unsubscribe") return reply({ error: "Unknown action" }, 400);
+    const employee = String(input.employeeId || "");
+    const pin = String(input.pin || "");
+    if (!employee || employee.length > 100 || !/^\d{4,12}$/.test(pin)) return reply({ error: "Invalid credentials" }, 400);
+    const rows = await db("employees?id=eq." + encodeURIComponent(employee) + "&select=pin");
+    if (!rows[0]) return reply({ error: "Invalid credentials" }, 403);
+    if (!await db("rpc/rusich_push_allow_attempt", "POST", { p_employee: employee })) return reply({ error: "Too many attempts" }, 429);
+    if (String(rows[0].pin || "") !== pin) return reply({ error: "Invalid credentials" }, 403);
+    const sub = input.subscription;
+    if (!validEndpoint(sub?.endpoint) || typeof sub?.keys?.p256dh !== "string" || typeof sub?.keys?.auth !== "string")
+      return reply({ error: "Invalid subscription" }, 400);
+    if (input.action === "unsubscribe") {
+      await db("rusich_push_subscriptions?endpoint=eq." + encodeURIComponent(sub.endpoint) + "&employee_id=eq." + encodeURIComponent(employee), "DELETE");
+    } else {
+      await db("rusich_push_subscriptions?on_conflict=endpoint", "POST", {
+        endpoint: sub.endpoint, employee_id: employee, subscription: sub, updated_at: new Date().toISOString(),
+      }, { Prefer: "resolution=merge-duplicates" });
+    }
+    return reply({ ok: true });
+  } catch {
+    return reply({ error: "Push request failed" }, 500);
+  }
+});

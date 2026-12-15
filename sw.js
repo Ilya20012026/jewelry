@@ -1,4 +1,4 @@
-const CACHE_NAME = 'jewelry-v30';
+const CACHE_NAME = 'jewelry-v31';
 const FILES_TO_CACHE = [
   './',
   './index.html',
@@ -19,12 +19,14 @@ const FILES_TO_CACHE = [
   './src/features/core.js',
   './src/features/calendar.js',
   './src/features/chats.js',
+  './src/features/mobile-push.js',
   './src/features/boards.js',
   './src/features/notifications.js',
   './src/features/section-navigation.js',
   './src/features/employees.js',
   './src/features/app-navigation.js',
   './src/features/catalog.js',
+  './src/features/material-appearance.js',
   './src/features/batches.js',
   './src/features/individual-orders.js',
   './src/features/inventory.js',
@@ -58,6 +60,35 @@ self.addEventListener('activate', event => {
     ))
   );
   self.clients.claim();
+});
+
+self.addEventListener('push', event => {
+  let payload = {};
+  try { payload = event.data?.json() || {}; } catch (_) {}
+  event.waitUntil(self.registration.showNotification(payload.title || 'РУСИЧЪ', {
+    body: payload.body || 'Новое уведомление',
+    icon: new URL('icon-192.png', self.registration.scope).href,
+    data: { link: typeof payload.link === 'string' ? payload.link : '' }
+  }));
+});
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const chatId = event.notification.data?.chatId;
+  const link = event.notification.data?.link || (chatId ? 'chat:' + chatId : '');
+  if (!link) return;
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const client = windows.find(windowClient => windowClient.url.startsWith(self.registration.scope));
+    if (client) {
+      await client.focus();
+      client.postMessage({ type: 'open-rusich-push', link });
+    } else {
+      const url = new URL(self.registration.scope);
+      url.searchParams.set('rusichPush', link);
+      await self.clients.openWindow(url.href);
+    }
+  })());
 });
 
 self.addEventListener('fetch', event => {

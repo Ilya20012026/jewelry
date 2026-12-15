@@ -18,7 +18,7 @@
           <input id="m_stock" type="number" step="0.01" placeholder="Остаток" value="0" style="flex:1;">
           <input id="m_min_stock" type="number" min="0" step="0.001" placeholder="Минимум для предупреждения" value="0" style="flex:1;">
           <input id="m_density" type="number" step="0.01" placeholder="Плотность (г/см³)" style="flex:1;">
-          <select id="m_type" style="flex:1;">
+          <select id="m_type" style="flex:1;" onchange="changeNewMaterialType(this.value)">
             <option value="">— Тип —</option>
             <option value="metal">Металл</option>
             <option value="wax">Воск</option>
@@ -30,6 +30,7 @@
           </select>
           <button class="action" onclick="addMaterial()" style="width:auto;">Добавить</button>
         </div>
+        <div id="material_new_appearance"></div>
       </div>
       <div class="card">
         <div id="materials_summary" class="summary" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin-bottom:16px;"></div>
@@ -132,7 +133,7 @@
         <div class="summary" id="archive_summary" style="display:flex; gap:16px; flex-wrap:wrap; margin-top:16px; margin-bottom:16px;"></div>
         <div style="overflow-x:auto;">
           <table>
-            <thead><tr><th>Дата</th><th>Изделие</th><th>Кол-во</th><th>Цена</th><th>Сумма</th><th>Себест.</th><th>Прибыль</th><th>Канал</th><th>Комментарий</th><th></th></tr></thead>
+            <thead><tr><th>Дата</th><th>Изделие</th><th>Кол-во</th><th>Цена за ед.</th><th>Сумма</th><th>Себест.</th><th>Прибыль</th><th>Канал</th><th>Комментарий</th><th></th></tr></thead>
             <tbody id="archive_table"></tbody>
           </table>
         </div>

@@ -94,6 +94,7 @@ async function initApp() {
       try {
         if (navigator.onLine) {
           await runAutosync(() => data, (d) => { data = d; renderAll(); });
+          if (typeof openPendingRusichPush === 'function') openPendingRusichPush();
         }
       } catch (error) {
         console.warn('Первая синхронизация не завершилась; смена проверяется по локальным данным:', error.message);
