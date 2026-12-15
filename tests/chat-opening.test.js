@@ -21,7 +21,8 @@ test('opening a chat restores its conversation pane after main navigation hides 
     _currentChatId: null,
     _pendingChatFile: null,
     data: { chats: [{ id: 'chat-1', title: 'Рабочий чат' }] },
-    getCurrentUser: () => ({ id: 'user-1' }),
+    getCurrentUser: () => ({ id: 'user-1', role: 'admin' }),
+    canOpenWorkspaceChat: () => true,
     document: {
       querySelector: () => null,
       getElementById: id => elements.get(id) || null,

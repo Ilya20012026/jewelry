@@ -7,6 +7,16 @@ let chatWorkspaceSaveChain = Promise.resolve();
 let chatWorkspaceFolder = '';
 let chatWorkspaceManageFolder = '';
 let chatDestructiveAction = null;
+function systemChatRank(chat) {
+  if (String(chat?.id) === 'announcements' || chat?.type === 'announcements') return 0;
+  if (String(chat?.id) === 'general' || chat?.type === 'general') return 1;
+  return 2;
+}
+function canOpenWorkspaceChat(chat, user) {
+  if (!chat || !user) return false;
+  return user.role === 'admin' || systemChatRank(chat) < 2 ||
+    (data.chat_participants || []).some(p => String(p.chat_id) === String(chat.id) && String(p.employee_id) === String(user.id));
+}
 let chatResponsibleFilter = '';
 function setChatResponsibleFilter(value) {
   chatResponsibleFilter = String(value || '');
@@ -99,9 +109,12 @@ window.addEventListener('online', () => {
   chatWorkspaceEnsure();
 });
 function chatWorkspaceIsPinned(id) {
-  return !!chatWorkspaceEnsure()?.pins.includes(String(id));
+  const chat = (data.chats || []).find(c => String(c.id) === String(id));
+  return systemChatRank(chat) < 2 || !!chatWorkspaceEnsure()?.pins.includes(String(id));
 }
 function togglePersonalChatPin(id) {
+  const chat = (data.chats || []).find(c => String(c.id) === String(id));
+  if (systemChatRank(chat) < 2) return;
   const prefs = chatWorkspaceEnsure(); if (!prefs) return;
   id = String(id);
   prefs.pins = prefs.pins.includes(id) ? prefs.pins.filter(x => x !== id) : [...prefs.pins, id];
@@ -148,7 +161,7 @@ function renderChatFolderManager() {
   list.replaceChildren();
   const user = getCurrentUser();
   const allowed = new Set((data.chat_participants || []).filter(p => String(p.employee_id) === String(user.id)).map(p => String(p.chat_id)));
-  const chats = (data.chats || []).filter(c => !c.archived &&
+  const chats = (data.chats || []).filter(c => !c.archived && systemChatRank(c) === 2 &&
     (user.role === 'admin' || allowed.has(String(c.id)) || ['general','announcements'].includes(c.type)));
   if (!folder) { list.textContent = 'Создайте папку, чтобы добавить в неё чаты.'; return; }
   for (const chat of chats) {

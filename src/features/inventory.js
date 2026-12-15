@@ -332,15 +332,16 @@ async function uiFullSync() {
 }
 function renderArchivedChats() {
   const listEl = document.getElementById("archived_chats_list"); if (!listEl) return;
-  const archived = (data.chats || []).filter(c => c.archived === true);
+  const archived = (data.chats || []).filter(c => c.archived === true && systemChatRank(c) === 2);
   if (archived.length === 0) { listEl.innerHTML = `<p class="hint">Архив пуст.</p>`; return; }
 
   listEl.innerHTML = archived.map(c => `
-    <div class="chat-item" onclick="openChat('${c.id}')">
+    <div class="chat-item" onclick="openChat(this.dataset.chatId)" data-chat-id="${escapeHtml(c.id)}">
       <div class="chat-item-info">
         <div class="chat-item-title">${escapeHtml(c.title)}</div>
         <div class="chat-item-meta">Архивирован</div>
       </div>
+      ${getCurrentUser()?.role === 'admin' ? '<button type="button" class="action" onclick="event.stopPropagation();restoreChat(this.closest(\'.chat-item\').dataset.chatId)">Вернуть</button>' : ''}
     </div>
   `).join("");
 }

@@ -208,12 +208,19 @@ const server = http.createServer((req, res) => {
       await page.evaluate(() => {
         closeChatWindow();
         data.chats.push({ id: 'audit-task-chat', type: 'task', title: 'Задача проверки', responsible_id: 'audit-user' });
+        data.chats.push({ id: 'general', type: 'general', title: 'Общий чат', archived: true });
+        data.chats.push({ id: 'announcements', type: 'announcements', title: 'Объявления' });
+        togglePersonalChatPin('announcements');
         renderChats();
       });
       await page.locator('#chat_responsible_filter').selectOption('audit-user');
-      if (await page.locator('#chats_list .chat-item').count() !== 1) failures++;
-      if (!(await page.locator('#chats_list .chat-item').innerText()).includes('Задача проверки')) failures++;
+      const filteredIds = await page.locator('#chats_list .chat-item').evaluateAll(items => items.map(item => item.dataset.chatId));
+      if (filteredIds.join(',') !== 'announcements,general,audit-task-chat') failures++;
+      if (await page.locator('#chats_list .chat-item').first().locator('button').count()) failures++;
       await page.locator('#chat_responsible_filter').selectOption('');
+      await page.evaluate(() => setChatFilter('pinned'));
+      const pinnedIds = await page.locator('#chats_list .chat-item').evaluateAll(items => items.map(item => item.dataset.chatId));
+      if (pinnedIds[0] !== 'announcements' || pinnedIds[1] !== 'general') failures++;
       if (errors.length) failures++;
       console.log(JSON.stringify({ viewport, checks, individual, createdSupply, chatResult, restoredScroll, supply, fbs, errors }, null, 2));
       await context.close();

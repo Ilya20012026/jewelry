@@ -124,7 +124,7 @@ function renderChats() {
   const pinnedIds = new Set(workspace?.pins || []);
   const folder = workspace?.folders.find(f => f.id === chatWorkspaceFolder);
 
-  let chats = (data.chats || []).filter(c => !c.archived);
+  let chats = (data.chats || []).filter(c => !c.archived || systemChatRank(c) < 2);
   if (!isAdmin) {
     const myChatIds = new Set((data.chat_participants || []).filter(p => String(p.employee_id) === String(user.id)).map(p => String(p.chat_id)));
     chats = chats.filter(c => myChatIds.has(String(c.id)) || c.type === "announcements" || c.type === "general");
@@ -143,6 +143,8 @@ function renderChats() {
   const readState = mergedChatReadState(user.id);
   const search = (document.getElementById('chat_search')?.value || '').trim().toLocaleLowerCase('ru-RU');
   chats.sort((a, b) => {
+    const systemOrder = systemChatRank(a) - systemChatRank(b);
+    if (systemOrder) return systemOrder;
     if (pinnedIds.has(String(a.id)) !== pinnedIds.has(String(b.id))) return pinnedIds.has(String(a.id)) ? -1 : 1;
     const aLast = (messagesByChat.get(String(a.id)) || []).reduce((last, item) => !last || new Date(item.created_at || 0) > new Date(last.created_at || 0) ? item : last, null);
     const bLast = (messagesByChat.get(String(b.id)) || []).reduce((last, item) => !last || new Date(item.created_at || 0) > new Date(last.created_at || 0) ? item : last, null);
@@ -154,6 +156,8 @@ function renderChats() {
   if (summary) summary.textContent = unreadTotal ? `${chats.length} чатов · ${unreadTotal} непрочитанных` : `${chats.length} чатов · всё прочитано`;
 
   chats = chats.filter(chat => {
+    // System conversations stay visible above every personal filter.
+    if (systemChatRank(chat) < 2) return true;
     const messages = messagesByChat.get(String(chat.id)) || [];
     const unread = countUnreadChatMessages(chat.id, messages, user.id, readState);
     if (_chatFilter === 'unread' && !unread) return false;
@@ -179,7 +183,8 @@ function renderChats() {
     const unread = countUnreadChatMessages(c.id, chatMessages, user.id, readState);
     const chatId = escapeHtml(String(c.id));
     const active = String(c.id) === String(_currentChatId);
-    const pinned = pinnedIds.has(String(c.id));
+    const system = systemChatRank(c) < 2;
+    const pinned = system || pinnedIds.has(String(c.id));
     const owner = c.responsible_id && (data.employees || []).find(e => String(e.id) === String(c.responsible_id));
     const typeLabel = c.type === 'announcements' ? 'Объявления' : c.type === 'general' ? 'Общий чат' : c.type === 'task' ? (owner ? 'Ответственный: ' + owner.name : 'Обсуждение задачи') : `${participantsByChat.get(String(c.id)) || 0} участников`;
     return `<div class="chat-item ${pinned ? 'pinned' : ''} ${active ? 'active' : ''} ${unread ? 'has-unread' : ''}" role="button" tabindex="0" aria-current="${active ? 'true' : 'false'}" data-chat-id="${chatId}" onclick="openChat(this.dataset.chatId)" onkeydown="if(event.target===this&&(event.key==='Enter'||event.key===' ')){event.preventDefault();openChat(this.dataset.chatId)}">
@@ -189,7 +194,7 @@ function renderChats() {
           <span class="chat-item-preview">${escapeHtml(preview)}</span>
           <span class="chat-item-meta">${escapeHtml(typeLabel)}${msgCount ? ` · ${msgCount} сообщ.` : ''}</span>
         </span>
-        <span class="chat-item-trailing">${unread ? `<span class="chat-unread-badge" aria-label="${unread} непрочитанных">${unread > 99 ? '99+' : unread}</span>` : ''}<span class="chat-item-actions"><button class="chat-list-action" title="${pinned ? 'Открепить' : 'Закрепить'}" aria-label="${pinned ? 'Открепить чат' : 'Закрепить чат'}" onclick="event.stopPropagation();togglePersonalChatPin(this.closest('.chat-item').dataset.chatId)">${pinned ? '★' : '☆'}</button>${isAdmin && !['announcements','general'].includes(c.type) ? `<button class="chat-list-action" title="В архив" aria-label="Архивировать чат" onclick="event.stopPropagation();archiveChat(this.closest('.chat-item').dataset.chatId)">⌄</button>` : ''}</span></span>
+        <span class="chat-item-trailing">${unread ? `<span class="chat-unread-badge" aria-label="${unread} непрочитанных">${unread > 99 ? '99+' : unread}</span>` : ''}<span class="chat-item-actions">${system ? '<span class="chat-fixed-pin" title="Закреплено для всех" aria-label="Закреплено для всех">◆</span>' : `<button class="chat-list-action" title="${pinned ? 'Открепить' : 'Закрепить'}" aria-label="${pinned ? 'Открепить чат' : 'Закрепить чат'}" onclick="event.stopPropagation();togglePersonalChatPin(this.closest('.chat-item').dataset.chatId)">${pinned ? '★' : '☆'}</button>`}${isAdmin && !system ? `<button class="chat-list-action" title="В архив" aria-label="Архивировать чат" onclick="event.stopPropagation();archiveChat(this.closest('.chat-item').dataset.chatId)">⌄</button>` : ''}</span></span>
       </div>`;
   }).join("");
   if (listEl.getClientRects().length) listEl.scrollTop = _chatListScrollTop;
@@ -208,6 +213,14 @@ function archiveChat(chatId) {
   save(true);
   renderChats();
   showToast('Чат перенесён в архив', 'success');
+}
+function restoreChat(chatId) {
+  const chat = (data.chats || []).find(c => String(c.id) === String(chatId));
+  if (!chat || getCurrentUser()?.role !== 'admin' || !chat.archived) return;
+  chat.archived = false;
+  chat.updatedAt = new Date().toISOString();
+  save(true); renderArchivedChats(); renderChats();
+  showToast('Чат возвращён из архива', 'success');
 }
 
 function toggleChatComposer(force) {
@@ -287,9 +300,10 @@ function deleteCurrentChat() {
 
 function openChat(chatId) {
   const user = getCurrentUser(); if (!user) return;
-  if (String(_currentChatId) !== String(chatId)) cancelChatReply();
   const chat = (data.chats || []).find(c => String(c.id) === String(chatId));
   if (!chat) return alert("Чат не найден");
+  if (!canOpenWorkspaceChat(chat, user)) return showToast('Нет доступа к этому чату', 'warn');
+  if (String(_currentChatId) !== String(chatId)) cancelChatReply();
   const list = document.getElementById('chats_list');
   if (list?.getClientRects().length) _chatListScrollTop = list.scrollTop;
   if (_pendingChatFile?.chatId && String(_pendingChatFile.chatId) !== String(chatId)) {
@@ -583,6 +597,8 @@ async function addChatParticipant() {
 }
 
 function removeChatParticipant(chatId, empId) {
+  const chat = (data.chats || []).find(c => String(c.id) === String(chatId));
+  if (getCurrentUser()?.role !== 'admin' || String(chat?.responsible_id || '') === String(empId)) return;
   if (!confirm("Убрать участника из чата?")) return;
   markDeleted(data, 'chat_participants', chatParticipantKey(chatId, empId));
   save(); renderChatParticipants(chatId);
