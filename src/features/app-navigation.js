@@ -182,7 +182,10 @@ function showTab(id, btn) {
     }
     renderSupplies();
   }
-  if (id === "archive") renderArchive();
+  if (id === "archive") {
+    renderArchive();
+    if (typeof refreshWbArchiveFromCloud === 'function') refreshWbArchiveFromCloud();
+  }
   if (id === "batches") renderBatches();
   if (id === "individual-orders") {
     renderIndividualOrderMaterialSelect();

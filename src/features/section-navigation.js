@@ -65,24 +65,28 @@ function showWbTab(id, btn) {
   const analyticsSection = btn?.closest('#company-analytics') || document.getElementById('company-analytics');
   if (!analyticsSection) return;
 
-  // Скрываем все вкладки Wildberries только внутри этого раздела (только прямые дети)
-  const tabs = analyticsSection.querySelectorAll(':scope > .tab');
-  const tabButtons = analyticsSection.querySelectorAll(':scope > .tabs > button');
+  // The WB panels and their buttons live inside the analytics card.
+  const tabs = analyticsSection.querySelectorAll(':scope > .card > .tab');
+  const tabButtons = analyticsSection.querySelectorAll(':scope > .card > .tabs > button');
+  const target = Array.from(tabs).find(tab => tab.id === 'wb-' + id);
+  if (!target) return;
 
   tabs.forEach(tab => {
     tab.classList.remove('active');
+    tab.hidden = true;
   });
 
   // Убираем активный класс со всех кнопок вкладок внутри раздела
   tabButtons.forEach(b => {
     b.classList.remove('active');
+    b.setAttribute('aria-pressed', 'false');
   });
 
   // Показываем выбранную вкладку и активируем кнопку
-  const target = document.getElementById('wb-' + id);
-  if (!target) return;
+  target.hidden = false;
   target.classList.add('active');
-  if (btn) btn.classList.add('active');
+  if (!btn) btn = Array.from(tabButtons).find(button => button.id === 'wb_tab_' + id);
+  if (btn) { btn.classList.add('active'); btn.setAttribute('aria-pressed', 'true'); }
 
   // Загружаем данные для выбранной вкладки
   switch(id) {

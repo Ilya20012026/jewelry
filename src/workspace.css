@@ -232,3 +232,4 @@ table th { letter-spacing:.3px; }
 .rusich-push-actions { display:flex; flex-wrap:wrap; gap:8px; }
 #rusich_push_status[data-state=error] { color:#ffb4ad; }
 #rusich_push_status[data-state=success] { color:#86efac; }
+#company-analytics .card > .tab[hidden] { display:none !important; }

@@ -88,7 +88,7 @@ Deno.serve(async req => {
       }, "test");
       return reply({ encrypted: !!request.body });
     }
-    if (input.action !== "subscribe" && input.action !== "unsubscribe") return reply({ error: "Unknown action" }, 400);
+    if (!["subscribe", "unsubscribe", "test"].includes(input.action)) return reply({ error: "Unknown action" }, 400);
     const employee = String(input.employeeId || "");
     const pin = String(input.pin || "");
     if (!employee || employee.length > 100 || !/^\d{4,12}$/.test(pin)) return reply({ error: "Invalid credentials" }, 400);
@@ -97,8 +97,29 @@ Deno.serve(async req => {
     if (!await db("rpc/rusich_push_allow_attempt", "POST", { p_employee: employee })) return reply({ error: "Too many attempts" }, 429);
     if (String(rows[0].pin || "") !== pin) return reply({ error: "Invalid credentials" }, 403);
     const sub = input.subscription;
-    if (!validEndpoint(sub?.endpoint) || typeof sub?.keys?.p256dh !== "string" || typeof sub?.keys?.auth !== "string")
-      return reply({ error: "Invalid subscription" }, 400);
+    if (!validEndpoint(sub?.endpoint)) {
+      let host = "";
+      try { host = new URL(String(sub?.endpoint || "")).hostname; } catch { /* invalid URL */ }
+      return reply({ error: "unsupported_push_service", host }, 400);
+    }
+    if (typeof sub?.keys?.p256dh !== "string" || typeof sub?.keys?.auth !== "string")
+      return reply({ error: "invalid_subscription" }, 400);
+    if (input.action === "test") {
+      const saved = await db("rusich_push_subscriptions?endpoint=eq." + encodeURIComponent(sub.endpoint) +
+        "&employee_id=eq." + encodeURIComponent(employee) + "&select=subscription");
+      if (!saved[0]) return reply({ error: "subscription_not_registered" }, 404);
+      webpush.setVapidDetails("mailto:admin@rusich.example", config.public_key,
+        (await db("rusich_push_config?id=eq.main&select=private_key"))[0].private_key);
+      try {
+        await webpush.sendNotification(saved[0].subscription, JSON.stringify({
+          title: "Проверка уведомлений РУСИЧЪ", body: "Тестовое push-уведомление",
+        }), { TTL: 120, timeout: 10000 });
+      } catch (error) {
+        const status = (error as { statusCode?: number }).statusCode || 0;
+        return reply({ error: "push_delivery_failed", providerStatus: status }, 502);
+      }
+      return reply({ ok: true });
+    }
     if (input.action === "unsubscribe") {
       await db("rusich_push_subscriptions?endpoint=eq." + encodeURIComponent(sub.endpoint) + "&employee_id=eq." + encodeURIComponent(employee), "DELETE");
     } else {

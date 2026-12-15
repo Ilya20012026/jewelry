@@ -1,3 +1,30 @@
+let _wbArchiveRefreshPromise = null;
+function refreshWbArchiveFromCloud() {
+  if (_wbArchiveRefreshPromise) return _wbArchiveRefreshPromise;
+  _wbArchiveRefreshPromise = (async () => {
+    if (!navigator.onLine) return;
+    const sb = await initCloud();
+    if (!sb) return;
+    const rows = [];
+    for (let offset = 0; ; offset += 1000) {
+      const { data: page, error } = await sb.from('archive').select('*')
+        .in('channel', ['Поставщик WB', 'Возврат WB'])
+        .not('wbOrderKey', 'is', null).order('id').range(offset, offset + 999);
+      if (error) throw new Error(error.message);
+      rows.push(...(page || []));
+      if (!page || page.length < 1000) break;
+    }
+    if (!rows.length) return;
+    const canonical = new Map(rows.map(row => [String(row.id), row]));
+    data.archive = [...(data.archive || []).filter(row => !canonical.has(String(row.id))), ...rows];
+    if (data.deleted?.archive) data.deleted.archive = data.deleted.archive.filter(id => !canonical.has(String(id)));
+    await saveData(data);
+    renderArchive();
+  })().catch(error => console.warn('Не удалось обновить суммы архива WB:', error.message))
+    .finally(() => { _wbArchiveRefreshPromise = null; });
+  return _wbArchiveRefreshPromise;
+}
+
 function mergeWbOrderOperationsIntoArchive(rows) {
   data.archive = data.archive || [];
   const activeReturnedKeys = new Set((rows || [])

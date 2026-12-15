@@ -133,7 +133,9 @@ function applyTombstones(data, deletedMap) {
   for (const t of AUTOSYNC_TABLES) {
     const ids = new Set(merged[t]);
     if (ids.size === 0) continue;
-    data[t] = (data[t] || []).filter(item => !ids.has(syncRowKey(t, item)));
+    data[t] = (data[t] || []).filter(item =>
+      (t === 'archive' && typeof isServerWbArchiveRow === 'function' && isServerWbArchiveRow(item)) ||
+      !ids.has(syncRowKey(t, item)));
   }
   return data;
 }
@@ -295,6 +297,10 @@ function mergeByUpdatedAt(local, remote) {
       const key = String(item.id);
       const cur = map.get(key);
       if (!cur) { map.set(key, item); continue; }
+      if (t === 'archive' && typeof isServerWbArchiveRow === 'function' && isServerWbArchiveRow(item)) {
+        map.set(key, item);
+        continue;
+      }
       const tLocal  = cur.updatedAt ? Date.parse(cur.updatedAt) : 0;
       const tRemote = item.updatedAt ? Date.parse(item.updatedAt) : 0;
       if (tRemote > tLocal) map.set(key, item);

@@ -19,6 +19,12 @@ function syncRowKey(table, row) {
   return String(row?.id);
 }
 
+// Confirmed WB operations are written by the server and must never be
+// overwritten by an older offline browser.
+function isServerWbArchiveRow(row) {
+  return !!row?.wbOrderKey && ['Поставщик WB', 'Возврат WB'].includes(row.channel);
+}
+
 function upsertConflictTarget(table) {
   return table === 'chat_participants' ? 'chat_id,employee_id' : 'id';
 }
@@ -190,7 +196,9 @@ async function pushAll(localData) {
       continue;
     }
 
-    const rows = (localData[table] || []).map(cleanRow);
+    const rows = (localData[table] || [])
+      .filter(row => table !== 'archive' || !isServerWbArchiveRow(row))
+      .map(cleanRow);
     if (rows.length === 0) { summary[table] = 0; continue; }
 
     let tableFailed = null;
@@ -270,7 +278,7 @@ function mergeData(localData, remoteData) {
     for (const item of localArr) map.set(syncRowKey(table, item), item);
     for (const item of remoteArr) {
       const key = syncRowKey(table, item);
-      if (!map.has(key)) map.set(key, item);
+      if (!map.has(key) || (table === 'archive' && isServerWbArchiveRow(item))) map.set(key, item);
     }
     merged[table] = [...map.values()];
   }

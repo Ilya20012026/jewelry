@@ -122,6 +122,7 @@
             <input id="rusich_push_pin" type="password" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="PIN">
             <div class="rusich-push-actions">
               <button id="rusich_push_submit" type="button" class="action" onclick="saveRusichPush()">Включить уведомления</button>
+              <button id="rusich_push_test" type="button" class="action" onclick="testRusichPush()" disabled>Проверить push</button>
               <button type="button" class="action" onclick="closeRusichPushPanel()">Закрыть</button>
             </div>
           </section>
@@ -221,7 +222,7 @@
           <div class="wb-overview-note"><span aria-hidden="true">ⓘ</span><span id="wb_overview_private_status">Показатели финансового отчёта, удержаний и рекламы выводятся отдельно и только через защищённый доступ.</span><button class="action" onclick="showWbTab('prices',document.getElementById('wb_tab_prices'))">Финансы и реклама</button></div>
         </div>
 
-        <div id="wb-stocks" class="tab">
+        <div id="wb-stocks" class="tab" hidden>
           <p class="hint">Сравнение остатков на Wildberries и на вашем складе</p>
           <div class="row" style="margin-bottom:16px;">
             <button class="action" onclick="renderWbStocks()" style="width:auto; background: #cb11ab; border-color: #cb11ab; color: white; box-shadow: 0 4px 12px rgba(203, 17, 171, 0.3);">🔄 Обновить все</button>
@@ -241,7 +242,7 @@
           </div>
         </div>
 
-        <div id="wb-seo" class="tab">
+        <div id="wb-seo" class="tab" hidden>
   <h4>SEO-Рентген (Аналитика WB)</h4>
   <p class="hint">Данные по воронке и карточкам. Выберите период для анализа.</p>
 
@@ -305,7 +306,7 @@
   </details>
 </div>
 
-        <div id="wb-prices" class="tab">
+        <div id="wb-prices" class="tab" hidden>
           <h4>Коммерческая аналитика Wildberries</h4>
           <p class="hint">Цены, акции и воронка заказов. Воронка показывает заказы и выкупы, а не фактические выплаты продавцу.</p>
           <button class="action" onclick="renderFinanceDashboard()" style="width:auto; background: #cb11ab; border-color: #cb11ab; color: white; box-shadow: 0 4px 12px rgba(203, 17, 171, 0.3);">🔄 Обновить данные</button>
@@ -474,7 +475,7 @@
           </div>
         </div>
 
-        <div id="wb-reports" class="tab">
+        <div id="wb-reports" class="tab" hidden>
           <p class="hint">Формирует Excel-книгу с читабельными колонками. Воронка и фактические финансовые строки идут отдельными листами и не смешиваются.</p>
           <div class="row">
             <input type="date" id="wb-reports-from">

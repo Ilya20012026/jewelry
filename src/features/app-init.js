@@ -94,6 +94,7 @@ async function initApp() {
       try {
         if (navigator.onLine) {
           await runAutosync(() => data, (d) => { data = d; renderAll(); });
+          if (typeof refreshWbArchiveFromCloud === 'function') await refreshWbArchiveFromCloud();
           if (typeof openPendingRusichPush === 'function') openPendingRusichPush();
         }
       } catch (error) {

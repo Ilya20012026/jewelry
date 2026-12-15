@@ -63,6 +63,8 @@ const server = http.createServer((req, res) => {
       await page.evaluate(() => { showMain('company'); showCompanyTab('analytics'); });
       for (const tab of ['overview', 'stocks', 'seo', 'prices', 'reports']) {
         await page.evaluate(id => showWbTab(id, document.getElementById('wb_tab_' + id)), tab);
+        const visibleWbTabs = await page.locator('#company-analytics .card > .tab:visible').evaluateAll(nodes => nodes.map(node => node.id));
+        if (visibleWbTabs.length !== 1 || visibleWbTabs[0] !== 'wb-' + tab) failures++;
       }
       await page.evaluate(() => { showMain('service'); showTab('sku'); window.open = () => null; });
       await page.locator('#sku .workspace-form-details > summary').click();
