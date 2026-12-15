@@ -127,7 +127,14 @@ function writeOffMaterial(matId, qty, strict = false) {
     return null;
   }
 
-  const cost = RusichAccounting.materialCost(qty, m.price);
+  const quantity = Number(qty);
+  if (!Number.isFinite(quantity) || quantity < 0 ||
+      Math.abs(quantity - RusichAccounting.roundQuantity(quantity, 3)) > 1e-9 ||
+      (!m.infinite && (!Number.isFinite(Number(m.stock)) || Number(m.stock) < 0))) {
+    showToast('Проверьте остаток и количество материала. Точность списания составляет 0,001 единицы.', 'error');
+    return null;
+  }
+  const cost = RusichAccounting.materialCost(quantity, m.price);
   if (cost === null) {
     showToast(`Некорректное количество или цена материала "${m.name}". Списание отменено.`, "error");
     return null;
@@ -145,7 +152,7 @@ function writeOffMaterial(matId, qty, strict = false) {
     m.updatedAt = new Date().toISOString();
     if (typeof renderMaterials === 'function') renderMaterials();
   }
-  save();
+  // The caller saves the completed stage together with its material changes.
   return cost;
 }
 
@@ -661,56 +668,22 @@ function finishGroup(groupId) {
   const groupBatches = data.batches.filter(b => String(b.groupId) === String(groupId));
   if (groupBatches.length === 0) return;
   const incomplete = groupBatches.filter(b => !b.finished || +b.stage !== 9);
-  const warning = incomplete.length
-    ? ` В ${incomplete.length} партиях этапы не завершены; в себестоимость попадут только уже записанные расходы.`
-    : "";
-  if (!confirm("Закрыть задание и переместить партии на склад?" + warning)) return;
+  // Only packaging can receive finished goods. Closing a group must never
+  // bypass material consumption or quality control on unfinished batches.
+  if (incomplete.length) return alert(`Сначала завершите все этапы в партиях: ${incomplete.length}. Остатки не изменены.`);
+  if (!confirm("Закрыть завершённое производственное задание?")) return;
 
-  // Подготавливаем все складские поступления заранее: ошибка в одной записи
-  // не должна закрыть часть партий и оставить группу в смешанном состоянии.
-  const receipts = [];
-  const projectedStock = new Map();
-  for (const b of groupBatches) {
-    if (!Number.isSafeInteger(+b.qty) || +b.qty <= 0) return alert(`У партии ${b.id} некорректное количество. Группа не изменена.`);
-    const stageCosts = Object.values(b.stageCosts || {});
-    if (stageCosts.some(value => !Number.isFinite(+value) || +value < 0)) return alert(`У партии ${b.id} некорректная себестоимость. Группа не изменена.`);
-    const totalCost = RusichAccounting.sumMoney(stageCosts);
-    if (totalCost === null) return alert(`Не удалось рассчитать себестоимость партии ${b.id}. Группа не изменена.`);
-    const existingStock = findStockForProduct(b.productId, b.productName);
-    if (existingStock && !data.stock.some(s => stockContainsBatch(s, b.id))) {
-      const key = String(existingStock.id);
-      const prior = projectedStock.get(key);
-      const receipt = RusichAccounting.receiveInventory(
-        prior ? prior.remaining : existingStock.remaining,
-        prior ? prior.costPerUnit : existingStock.costPerUnit,
-        prior ? prior.remainingValue : existingStock.remainingValue,
-        b.qty, totalCost
-      );
-      if (!receipt) return alert(`Не удалось пересчитать складскую запись партии ${b.id}. Группа не изменена.`);
-      projectedStock.set(key, receipt);
-      receipts.push({ batch: b, existingStock, receipt, totalCost });
-    } else if (!data.stock.some(s => stockContainsBatch(s, b.id))) {
-      receipts.push({ batch: b, totalCost });
+  // Every batch was received when packaging completed. Closing the group
+  // only closes the assignment, even if its stock has already been issued.
+  for (const batch of groupBatches) {
+    const total = RusichAccounting.sumMoney(Object.values(batch.stageCosts || {}));
+    if (!Number.isSafeInteger(+batch.qty) || +batch.qty <= 0 ||
+        Object.values(batch.stageCosts || {}).some(value => !Number.isFinite(+value) || +value < 0) || total === null) {
+      return alert('Некорректное количество или себестоимость партии. Задание не изменено.');
     }
   }
-
-  // Ручное закрытие группы остаётся доступным, но повторный запуск не дублирует склад.
-  groupBatches.forEach(b => {
-    b.finished = true;
-    b.stage = 9;
-    b.totalCost = RusichAccounting.sumMoney(Object.values(b.stageCosts || {}));
-  });
-  receipts.forEach(({ batch: b, existingStock, receipt, totalCost }) => {
-    if (existingStock) {
-      existingStock.costPerUnit = receipt.costPerUnit;
-      existingStock.remaining = receipt.remaining;
-      existingStock.remainingValue = receipt.remainingValue;
-      existingStock.lastReceiptQty = b.qty;
-      existingStock.batchId = existingStock.batchId + ", " + b.id;
-      existingStock.updatedAt = new Date().toISOString();
-    } else {
-      data.stock.push({ id: uid()+"_"+b.id, batchId: b.id, productId: b.productId, productName: b.productName, remaining: b.qty, lastReceiptQty: b.qty, remainingValue: totalCost, costPerUnit: +(totalCost / b.qty).toFixed(6) });
-    }
+  groupBatches.forEach(batch => {
+    batch.totalCost = RusichAccounting.sumMoney(Object.values(batch.stageCosts || {}));
   });
 
   // 2. Гасим задачу в календаре

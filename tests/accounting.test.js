@@ -12,6 +12,9 @@ test('material cost is rounded to kopecks and rejects invalid inputs', () => {
   assert.equal(accounting.materialCost(-1, 10), null);
   assert.equal(accounting.materialCost(1, -10), null);
   assert.equal(accounting.materialCost(1, Number.NaN), null);
+  assert.equal(accounting.materialCost(1, null), null);
+  assert.equal(accounting.materialCost('', 10), null);
+  assert.equal(accounting.materialCost(1, false), null);
 });
 
 test('weighted average uses the incoming batch total before per-unit rounding', () => {
@@ -58,6 +61,14 @@ test('sums already-rounded transaction amounts without binary floating drift', (
   assert.equal(accounting.sumMoney([0.1, 0.2, 0.3]), 0.6);
   assert.equal(accounting.sumMoney([0.1, -0.2]), -0.1);
   assert.equal(accounting.sumMoney([1, Number.NaN]), null);
+});
+
+test('known sales result includes signed returns and excludes missing costs', () => {
+  const result = accounting.knownSalesResult(
+    [{ sum: 100, cost: 40 }, { sum: 80, cost: null }],
+    [{ sum: -25, cost: -10 }, { sum: 20, costKnown: false, cost: 5 }]
+  );
+  assert.deepEqual(result, { count: 2, result: 45 });
 });
 
 test('finished-product lot warning uses 30 percent of its last receipt', () => {

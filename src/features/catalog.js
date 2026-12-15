@@ -79,17 +79,20 @@ function topUp(id) {
 
   if (v === null || v.trim() === "") return;
 
-  const amount = parseFloat(v.replace(',', '.'));
+  const amount = Number(v.trim().replace(',', '.'));
 
   if (!Number.isFinite(amount) || amount <= 0) {
     return showToast("❌ Количество для пополнения должно быть больше нуля", "error");
+  }
+  if (Math.abs(amount - RusichAccounting.roundQuantity(amount, 3)) > 1e-9 ||
+      !Number.isFinite(Number(m.stock)) || Number(m.stock) < 0) {
+    return showToast('Проверьте остаток и количество. Допустимо до трёх знаков после запятой.', 'error');
   }
 
   if (m.infinite) return showToast("Материал отмечен как безлимитный; его остаток не меняется", "info");
 
   m.stock = RusichAccounting.roundQuantity((+m.stock || 0) + amount, 3);
   m.lastAddedQty = amount;
-  if (m.stock >= 999999) m.infinite = true;
 
   m.updatedAt = new Date().toISOString();
 

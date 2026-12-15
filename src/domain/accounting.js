@@ -4,6 +4,7 @@
   if (typeof module !== 'undefined' && module.exports) module.exports = accounting;
 })(globalThis, function createAccounting() {
   function finiteNumber(value) {
+    if (value == null || typeof value === 'boolean' || (typeof value === 'string' && !value.trim())) return null;
     const number = Number(value);
     return Number.isFinite(number) ? number : null;
   }
@@ -108,6 +109,21 @@
     return cents / 100;
   }
 
+  function knownSalesResult(sales, returns) {
+    let count = 0;
+    const amounts = [];
+    for (const [rows, sign] of [[sales, 1], [returns, -1]]) {
+      for (const row of rows || []) {
+        if (row.costKnown === false || finiteNumber(row.cost) === null || finiteNumber(row.sum) === null) continue;
+        const revenue = sign * Math.abs(Number(row.sum));
+        const cost = sign * Math.abs(Number(row.cost));
+        amounts.push(roundMoney(revenue - cost));
+        count++;
+      }
+    }
+    return { count, result: sumMoney(amounts) };
+  }
+
   function isLowRelativeToBaseline(remaining, baseline, threshold = 0.3) {
     const current = finiteNumber(remaining);
     const added = finiteNumber(baseline);
@@ -134,6 +150,7 @@
     transactionTotals,
     transactionTotalsFromCost,
     sumMoney,
+    knownSalesResult,
     isLowRelativeToBaseline,
     isAtOrBelowMinimumStock,
   });

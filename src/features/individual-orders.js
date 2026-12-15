@@ -92,7 +92,8 @@ function completeIndividualOrder(id) {
   if (!order || order.status === 'done') return;
   const requested = new Map();
   for (const row of order.materials || []) {
-    if (!Number.isFinite(+row.qty) || +row.qty <= 0) return showToast('В заказе некорректное количество материала', 'error');
+    if (!Number.isFinite(+row.qty) || +row.qty <= 0 ||
+        Math.abs(+row.qty - RusichAccounting.roundQuantity(+row.qty, 3)) > 1e-9) return showToast('В заказе некорректное количество материала. Допустимо до трёх знаков после запятой.', 'error');
     const key = String(row.materialId);
     const item = requested.get(key) || { materialId: row.materialId, qty: 0 };
     item.qty += +row.qty;

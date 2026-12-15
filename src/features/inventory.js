@@ -228,12 +228,11 @@ function renderLifetimeSummary() {
     ...sales.map(row => Number(row.sum) || 0),
     ...returns.map(row => -Math.abs(Number(row.sum) || 0)),
   ]) || 0;
-  const knownCostSales = sales.filter(row => row.costKnown !== false && row.cost != null && Number.isFinite(Number(row.cost)));
-  const knownProfit = RusichAccounting.sumMoney(knownCostSales.map(row => Number.isFinite(Number(row.profit)) ? Number(row.profit) : (Number(row.sum) || 0) - (Number(row.cost) || 0))) || 0;
+  const known = RusichAccounting.knownSalesResult(sales, returns);
   const cells = [
     ['Продано нетто за всё время', `${fmt(unitsSold - unitsReturned, 0)} шт`, 'Продажи минус зарегистрированные возвраты'],
     ['Выручка по учтённым продажам', `${fmt(revenue)} ₽`, 'Продажи и возвраты из архива операций'],
-    ['Результат с известной себестоимостью', `${fmt(knownProfit)} ₽`, `Учтено операций: ${knownCostSales.length}`],
+    ['Результат с известной себестоимостью', known.count ? `${fmt(known.result)} ₽` : '—', `Продажи и возвраты с себестоимостью: ${known.count}`],
   ];
   el.innerHTML = `<div class="lifetime-heading"><div><h3>Итоги работы · за всё время</h3><span class="hint">По операциям, сохранённым в архиве. Фактические выплаты WB показываются отдельно в аналитике WB.</span></div></div><div class="lifetime-grid">${cells.map(([label, value, note]) => `<div class="box"><div class="label">${label}</div><div class="value">${value}</div><div class="hint">${note}</div></div>`).join('')}</div>`;
 }

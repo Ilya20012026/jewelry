@@ -55,6 +55,28 @@ function loadFeature(context, filename) {
   vm.runInContext(source, context, { filename });
 }
 
+test('closing a group cannot receive a finished batch a second time after stock was issued', () => {
+  const batch = { id: 1, groupId: 2, qty: 3, finished: true, stage: 9, stageCosts: { 1: 30 } };
+  const data = { batches: [batch], groups: [{ id: 2, title: 'Группа' }], stock: [], tasks: [], employees: [] };
+  const context = createAppContext(data);
+  loadFeature(context, 'batches.js');
+  context.renderBatches = () => {};
+  context.finishGroup(2);
+  assert.equal(data.stock.length, 0);
+  assert.equal(batch.totalCost, 30);
+});
+
+test('closing a group cannot bypass unfinished material-consuming stages', () => {
+  const batch = { id: 1, groupId: 2, qty: 3, finished: false, stage: 4, stageCosts: { 1: 30 } };
+  const data = { batches: [batch], groups: [{ id: 2, title: 'Группа' }], stock: [], tasks: [], employees: [] };
+  const context = createAppContext(data);
+  loadFeature(context, 'batches.js');
+  context.finishGroup(2);
+  assert.equal(batch.finished, false);
+  assert.equal(data.stock.length, 0);
+  assert.equal(context.saves, 0);
+});
+
 test('casting stage deducts gross metal, returns the unused amount, and costs only consumed metal', () => {
   const batch = { id: 1, productId: 7, productName: 'Кольцо', qty: 1, stage: 4, stages: { 4: {} }, stageCosts: {} };
   const metal = { id: 2, name: 'Золото', stock: 100, price: 50, infinite: false };
@@ -156,7 +178,7 @@ test('group completion preflights every batch before changing any batch or stock
   assert.equal(batches[0].totalCost, undefined);
   assert.equal(data.stock.length, 0);
   assert.equal(batches[1].stage, 3);
-  assert.match(context.alerts[0], /некорректное количество/);
+  assert.match(context.alerts[0], /завершите все этапы/);
 });
 
 test('deleting a draft supply never adds units back to stock', () => {
