@@ -20,13 +20,17 @@ create table if not exists public.rusich_ai_requests (
 create table if not exists public.rusich_ai_limits (
   user_id uuid primary key, window_start timestamptz not null, calls integer not null
 );
+create table if not exists public.rusich_ai_wb_cache (
+  scope text primary key, payload jsonb not null, fetched_at timestamptz not null default now()
+);
 alter table public.rusich_ai_profiles enable row level security;
 alter table public.rusich_ai_reminders enable row level security;
 alter table public.rusich_ai_events enable row level security;
 alter table public.rusich_ai_requests enable row level security;
 alter table public.rusich_ai_limits enable row level security;
-revoke all on public.rusich_ai_profiles, public.rusich_ai_reminders, public.rusich_ai_events, public.rusich_ai_requests, public.rusich_ai_limits from public,anon,authenticated;
-grant all on public.rusich_ai_profiles, public.rusich_ai_reminders, public.rusich_ai_events, public.rusich_ai_requests, public.rusich_ai_limits to service_role;
+alter table public.rusich_ai_wb_cache enable row level security;
+revoke all on public.rusich_ai_profiles, public.rusich_ai_reminders, public.rusich_ai_events, public.rusich_ai_requests, public.rusich_ai_limits, public.rusich_ai_wb_cache from public,anon,authenticated;
+grant all on public.rusich_ai_profiles, public.rusich_ai_reminders, public.rusich_ai_events, public.rusich_ai_requests, public.rusich_ai_limits, public.rusich_ai_wb_cache to service_role;
 
 create or replace function public.rusich_ai_allow_call(p_user uuid) returns boolean
 language plpgsql security definer set search_path='' as $$

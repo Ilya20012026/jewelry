@@ -33,7 +33,13 @@ jobs:
         run: |
           if [[ -z "$SUPABASE_ACCESS_TOKEN" || -z "$OPENAI_API_KEY" ]]; then
             echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "Deployment skipped. Configure SUPABASE_ACCESS_TOKEN and OPENAI_API_KEY in repository Actions secrets." >> "$GITHUB_STEP_SUMMARY"
+            for name in SUPABASE_ACCESS_TOKEN OPENAI_API_KEY; do
+              if [[ -z "${!name}" ]]; then
+                echo "::error::Missing repository Actions secret: $name"
+                echo "Missing repository Actions secret: $name" >> "$GITHUB_STEP_SUMMARY"
+              fi
+            done
+            exit 1
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi

@@ -135,12 +135,65 @@ async function wbRanking(a: Record<string,unknown>) {
   return {from,to,metric,rows:ranked.map(r=>({...r,stock:stocks.get(String(r.nm_id))||null})),
     rows_read:offset,truncated:truncated||stockTruncated, note:"Открытия карточки и показы различаются. Остатки — последний доступный снимок, возможна задержка."};
 }
-async function liveWb() {
+async function liveWb(scope:string,nm:unknown) {
   const token=Deno.env.get("WB_TOKEN");
   if (!token) return {error:"wb_token_not_configured", note:"Используйте сохранённые данные WB."};
+  if(!["funnel","stocks","ads","support"].includes(scope)) return {error:"invalid_scope"};
+  const cached=await db("rusich_ai_wb_cache?scope=eq."+scope);
+  const ttl=scope==="support"?3600000:900000;
+  const target=cleanText(nm,20);
+  function summarize(payload:any,at:string) {
+    const out={...payload,cached_at:at};
+    const key=Array.isArray(out.products)?"products":Array.isArray(out.rows)?"rows":"";
+    if(key) {
+      let rows=out[key];
+      if(target) rows=rows.filter((r:any)=>String(r.nm_id)===target);
+      else if(key==="products") rows=[...rows].sort((a:any,b:any)=>Number(b.statistics?.openCount||0)-Number(a.statistics?.openCount||0));
+      else rows=[...rows].sort((a:any,b:any)=>(a.fbs+a.fbo)-(b.fbs+b.fbo));
+      out[key]=rows.slice(0,50); out.matched=rows.length;
+    }
+    return out;
+  }
+  if(cached[0] && Date.now()-Date.parse(cached[0].fetched_at)<ttl)
+    return summarize(cached[0].payload,cached[0].fetched_at);
+  async function wb(url:string,body?:unknown) {
+    const r=await fetch(url,{method:body===undefined?"GET":"POST",headers:{Authorization:token,"Content-Type":"application/json"},
+      body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
+    if(!r.ok) throw new Error("wb_"+r.status);
+    return r.json();
+  }
+  async function save(payload:unknown) {
+    const fetched_at=new Date().toISOString();
+    await db("rusich_ai_wb_cache?on_conflict=scope","POST",{scope,payload,fetched_at},{Prefer:"resolution=merge-duplicates"});
+    return summarize(payload,fetched_at);
+  }
+  if(scope==="ads") {
+    const [balance,counts]=await Promise.all([wb("https://advert-api.wildberries.ru/adv/v1/balance"),
+      wb("https://advert-api.wildberries.ru/adv/v1/promotion/count")]);
+    return save({scope,balance:project(balance,["balance","net","bonus","currency"]),
+      campaigns:(counts.adverts||[]).map((g:any)=>({status:g.status,count:g.count}))});
+  }
+  if(scope==="support") {
+    const [questions,feedbacks]=await Promise.all([
+      wb("https://feedbacks-api.wildberries.ru/api/v1/questions/count-unanswered"),
+      wb("https://feedbacks-api.wildberries.ru/api/v1/feedbacks/count-unanswered")]);
+    return save({scope,questions:questions.data,feedbacks:feedbacks.data});
+  }
   const ids=await db("wb_cards?select=nm_id&limit=1000");
   const nmIds=ids.map((r:Record<string,unknown>)=>Number(r.nm_id)).filter((n:number)=>Number.isSafeInteger(n)&&n>0);
   if(!nmIds.length) return {error:"no_cards"};
+  if(scope==="stocks") {
+    const [fbs,fbo]=await Promise.all([
+      wb("https://seller-analytics-api.wildberries.ru/api/analytics/v1/stocks-report/seller-warehouses",{}),
+      wb("https://seller-analytics-api.wildberries.ru/api/analytics/v1/stocks-report/wb-warehouses",{nmIds})]);
+    const totals=new Map<string,{fbs:number,fbo:number}>();
+    for(const [key,result] of [["fbs",fbs],["fbo",fbo]] as const) for(const item of result.data?.items||[]) {
+      const id=String(item.nmId), entry=totals.get(id)||{fbs:0,fbo:0};
+      entry[key]+=Number(item.quantity)||0; totals.set(id,entry);
+    }
+    return save({scope,rows:[...totals].slice(0,1000).map(([nm_id,q])=>({nm_id,...q})),
+      note:"ФБО ограничено первыми 1000 известными карточками."});
+  }
   const date=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Moscow",year:"numeric",month:"2-digit",day:"2-digit"});
   const parts=date.formatToParts(new Date()); const p=(k:string)=>parts.find(x=>x.type===k)?.value;
   const today=p("year")+"-"+p("month")+"-"+p("day");
@@ -150,9 +203,9 @@ async function liveWb() {
   });
   if(!res.ok) return {error:"wb_request_failed",status:res.status};
   const body=await res.json();
-  return {date:today,products:(body.data?.products||[]).map((r:Record<string,any>)=>({
+  return save({date:today,products:(body.data?.products||[]).map((r:Record<string,any>)=>({
     nm_id:r.product?.nmId,title:r.product?.title,statistics:r.statistic?.selected,
-  })), note:"Только первые 1000 известных карточек, данные за сегодня."};
+  })), note:"Только первые 1000 известных карточек, данные за сегодня."});
 }
 const string=(description:string)=>({type:"string",description});
 function allowedCodePath(path:unknown) {
@@ -214,7 +267,9 @@ const tools=[
   tool("rank_products","Рейтинг товаров WB за период с последним снимком остатков.",{
     from:string("YYYY-MM-DD"),to:string("YYYY-MM-DD"),metric:{type:"string",enum:["views","opens"]},
   },["from","to","metric"]),
-  tool("live_wb","Запросить актуальную воронку WB за сегодня, если серверный WB_TOKEN настроен.",{},[]),
+  tool("live_wb","Запросить актуальные данные WB. Требует серверный WB_TOKEN; ответы кешируются.",{
+    scope:{type:"string",enum:["funnel","stocks","ads","support"]},nm_id:string("Артикул WB или пустая строка"),
+  },["scope","nm_id"]),
   tool("read_code","Прочитать разрешённый файл исходного кода из main. Требует подключения GitHub.",{
     path:string("Путь src/features/имя.js или src/имя.css"),
   },["path"]),
@@ -287,7 +342,7 @@ async function runChat(owner:string,input:Record<string,any>) {
         const args=JSON.parse(call.arguments||"{}");
         if(call.name==="read_data") { value=await readSource(args); if(sources[args.source]) used.add(args.source); }
         if(call.name==="rank_products") { value=await wbRanking(args); used.add("wb_funnel / wb_stocks"); }
-        if(call.name==="live_wb") { value=await liveWb(); used.add("WB API"); }
+        if(call.name==="live_wb") { value=await liveWb(args.scope,args.nm_id); used.add("WB API"); }
         if(call.name==="read_code") value=await readCode(args);
         if(call.name==="propose_code") {
           const p=validateProposal({...args,kind:"code"});
