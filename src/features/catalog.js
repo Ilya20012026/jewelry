@@ -325,7 +325,7 @@ function renderProducts() {
   const sortedProducts = [...filtered].sort(sortByArticle);
   document.getElementById("p_table").innerHTML = sortedProducts.map(p => `
     <tr>
-      <td>${(p && p.photo) ? `<img src="${p.photo}" alt="" style="width:50px;height:50px;object-fit:contain;object-position:center;background:#292930;border-radius:4px;cursor:pointer;" onclick="window.open('${p.photo}','_blank')">` : "—"}</td>
+      <td>${(p && p.photo) ? `<img src="${p.photo}" alt="" style="width:50px;height:50px;object-fit:cover;object-position:center;background:#292930;border-radius:4px;cursor:pointer;" onclick="window.open('${p.photo}','_blank')">` : "—"}</td>
       <td>${escapeHtml(p.article) || "—"}</td>
       <td>${escapeHtml(p.name)}</td>
       <td>${escapeHtml(p.category) || "—"}</td>

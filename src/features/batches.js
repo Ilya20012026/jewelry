@@ -482,7 +482,7 @@ function renderBatchCard(b) {
   if (typeof renderAllMaterialSelects === 'function') renderAllMaterialSelects();
   const p = data.products.find(x => x.id === b.productId); if (!p) return "";
   const s = b.stages; const st = b.stage;
-  const photoHtml = (p && p.photo) ? `<img src="${p.photo}" alt="" style="width:60px;height:60px;object-fit:contain;object-position:center;background:#292930;border-radius:4px;flex-shrink:0;cursor:pointer;" onclick="window.open('${p.photo}','_blank')">` : "";
+  const photoHtml = (p && p.photo) ? `<img src="${p.photo}" alt="" style="width:60px;height:60px;object-fit:cover;object-position:center;background:#292930;border-radius:4px;flex-shrink:0;cursor:pointer;" onclick="window.open('${p.photo}','_blank')">` : "";
 
   let progressHtml = '<div class="progress-track">';
   for (let i = 1; i <= 8; i++) {
