@@ -61,7 +61,7 @@ def fetch_funnel(nm_ids):
     date_end = now_moscow().date()
     date_start = date_end - timedelta(days=6)
 
-    supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
+    supabase = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY or SUPABASE_KEY)
 
     all_success = True
     id_batches = [nm_ids[index:index + 1000] for index in range(0, len(nm_ids), 1000)]
@@ -431,7 +431,7 @@ def save_to_supabase(nm_ids, fbs_stocks, fbo_stocks, cards_by_nm=None):
         print("⚠️ Снимок не сохранён: источник остатков недоступен. Старые значения не затронуты.")
         return False
     try:
-        supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
+        supabase = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY or SUPABASE_KEY)
         rows = []
         current_date = now_moscow().strftime('%Y-%m-%d')
         cards_by_nm = cards_by_nm or {}
@@ -471,7 +471,7 @@ def fetch_promotions():
         if response.status_code == 200:
             data = response.json()
             promotions = data.get("data", {}).get("promoList", [])
-            supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
+            supabase = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY or SUPABASE_KEY)
             rows = []
             for promo in promotions:
                 rows.append({
@@ -513,7 +513,7 @@ def fetch_prices():
             print("ℹ️ В ответе нет данных о ценах (список пуст)")
             return
 
-        supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
+        supabase = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY or SUPABASE_KEY)
         rows = []
         for good in goods:
             sizes = good.get("sizes", []) or []
@@ -594,7 +594,7 @@ def fetch_returns():
                 params["offset"] = fetched
 
         if rows:
-            supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
+            supabase = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY or SUPABASE_KEY)
             supabase.table("wb_returns").upsert(rows, on_conflict="id").execute()
             print(f"✅ Возвраты сохранены: {len(rows)} записей")
         return rows
@@ -1873,6 +1873,8 @@ if __name__ == "__main__":
     print("СТАРТ ПРОГРАММЫ")
     if not WB_TOKEN:
         raise SystemExit("Не задан обязательный секрет WB_TOKEN. Добавьте токен в окружение запуска.")
+    if not SUPABASE_SERVICE_ROLE_KEY:
+        raise SystemExit("Для записи данных WB требуется SUPABASE_SERVICE_ROLE_KEY целевого проекта.")
 
     if os.environ.get("WB_FBS_ONLY") == "1":
         if not SUPABASE_SERVICE_ROLE_KEY:
@@ -1882,9 +1884,8 @@ if __name__ == "__main__":
             raise SystemExit("Синхронизация новых FBS-заказов завершилась ошибкой.")
         raise SystemExit(0)
 
-    # Public key is intentionally used only for public stock/card tables.
-    # Private finance, advertising and FBS data create their own service-role clients.
-    supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
+    # All collector writes require the server-side service role.
+    supabase = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY or SUPABASE_KEY)
 
     # 1. Сначала загружаем все страницы карточек WB.
     if not sync_cards(supabase):
