@@ -1,4 +1,4 @@
-const CACHE_NAME = 'jewelry-v37';
+const CACHE_NAME = 'jewelry-v38';
 const FILES_TO_CACHE = [
   './',
   './index.html',

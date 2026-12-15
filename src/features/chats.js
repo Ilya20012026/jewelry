@@ -27,15 +27,7 @@ function mergedChatReadState(userId) {
 }
 
 async function enableBrowserChatNotifications() {
-  const button = document.getElementById('chat_notifications_button');
-  if (!('Notification' in window)) {
-    if (button) button.title = 'Браузер не поддерживает уведомления';
-    return showToast('Браузер не поддерживает уведомления', 'warn');
-  }
-  const permission = Notification.permission === 'default' ? await Notification.requestPermission() : Notification.permission;
-  if (permission !== 'granted') return showToast('Разрешите уведомления в настройках браузера', 'warn');
-  if (button) { button.textContent = 'Уведомления включены'; button.disabled = true; }
-  showToast('Уведомления включены. Они приходят, пока приложение подключено', 'success');
+  if (typeof toggleRusichPush === 'function') toggleRusichPush();
 }
 
 function notifyIncomingChatMessage(message) {

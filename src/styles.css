@@ -480,7 +480,7 @@
 .messenger-sidebar-heading { display:flex;align-items:center;justify-content:space-between;gap:12px;padding:20px 18px 12px; }
 .messenger-sidebar-heading > div:first-child { min-width:0; }
 .messenger-heading-actions { display:flex;flex:0 0 auto;gap:6px;align-items:center; }
-.messenger-sidebar-heading .chat-push-button { position:relative;display:grid;place-items:center;flex:0 0 36px; }
+.messenger-sidebar-heading .chat-push-button { position:relative;display:grid;place-items:center;flex:0 0 36px;font-size:0;line-height:0;overflow:hidden; }
 .chat-push-button svg { width:20px;height:20px; }
 .chat-push-button.is-enabled::after { content:"";position:absolute;top:3px;right:3px;width:8px;height:8px;border-radius:50%;background:#75e5a5;border:1px solid #202026; }
 .messenger-sidebar-heading h3 { margin:0;padding:0;border:0;font-size:19px; }
