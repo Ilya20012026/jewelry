@@ -478,6 +478,11 @@
 .messenger-shell { display:grid;grid-template-columns:minmax(260px,330px) minmax(0,1fr);grid-template-rows:minmax(0,1fr);height:clamp(360px,calc(100dvh - 200px),860px);border:1px solid var(--border-light);border-radius:var(--r-lg);overflow:hidden;background:#101014; }
 .messenger-sidebar { min-width:0;min-height:0;display:flex;flex-direction:column;border-right:1px solid var(--border-light);background:#151519; }
 .messenger-sidebar-heading { display:flex;align-items:center;justify-content:space-between;gap:12px;padding:20px 18px 12px; }
+.messenger-sidebar-heading > div:first-child { min-width:0; }
+.messenger-heading-actions { display:flex;flex:0 0 auto;gap:6px;align-items:center; }
+.messenger-sidebar-heading .chat-push-button { position:relative;display:grid;place-items:center;flex:0 0 36px; }
+.chat-push-button svg { width:20px;height:20px; }
+.chat-push-button.is-enabled::after { content:"";position:absolute;top:3px;right:3px;width:8px;height:8px;border-radius:50%;background:#75e5a5;border:1px solid #202026; }
 .messenger-sidebar-heading h3 { margin:0;padding:0;border:0;font-size:19px; }
 .messenger-sidebar-heading .hint { margin:4px 0 0;font-size:11px; }
 .messenger-sidebar-heading .action { width:36px;height:36px;margin:0;padding:0;font-size:22px; }

@@ -122,6 +122,13 @@ const server = http.createServer((req, res) => {
       await page.evaluate(() => { showMain('company'); showCompanyTab('chat'); });
       await page.locator('#chat_notifications_button').click();
       if (!(await page.locator('#rusich_push_panel').isVisible())) failures++;
+      if (!(await page.locator('#rusich_push_panel').evaluate(panel => panel.matches(':modal')))) failures++;
+      const pushHeader = await page.locator('.messenger-sidebar-heading').evaluate(heading => {
+        const title = heading.firstElementChild.getBoundingClientRect();
+        const actions = heading.querySelector('.messenger-heading-actions').getBoundingClientRect();
+        return { separated: title.right <= actions.left };
+      });
+      if (!pushHeader.separated) failures++;
       if (!(await page.locator('#rusich_push_status').textContent()).trim()) failures++;
       if (await page.locator('#rusich_push_submit').isEnabled()) {
         await page.locator('#rusich_push_pin').fill('12');

@@ -112,9 +112,9 @@
         <aside class="messenger-sidebar" aria-label="Список чатов">
           <div class="messenger-sidebar-heading">
             <div><h3>Сообщения</h3><p id="chat_list_summary" class="hint">Внутренний мессенджер команды</p></div>
-            <div style="display:flex;gap:6px;align-items:center"><button id="chat_notifications_button" type="button" class="action" onclick="if(typeof toggleRusichPush==='function'){toggleRusichPush()}else{document.getElementById('rusich_push_panel').hidden=false;document.getElementById('rusich_push_status').textContent='Обновите страницу для загрузки настроек уведомлений.';}" aria-controls="rusich_push_panel" aria-expanded="false" title="Настроить уведомления">🔔 Push</button><button class="action master-hidden" onclick="toggleChatComposer()" title="Создать чат" aria-label="Создать чат" aria-controls="chat_new_form" aria-expanded="false">＋</button></div>
+            <div class="messenger-heading-actions"><button id="chat_notifications_button" type="button" class="action chat-push-button" onclick="toggleRusichPush()" aria-label="Настроить уведомления" aria-controls="rusich_push_panel" aria-expanded="false" title="Настроить уведомления"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 20a2 2 0 0 0 4 0"/></svg></button><button class="action master-hidden" onclick="toggleChatComposer()" title="Создать чат" aria-label="Создать чат" aria-controls="chat_new_form" aria-expanded="false">＋</button></div>
           </div>
-          <section id="rusich_push_panel" class="rusich-push-panel" aria-label="Настройка push-уведомлений" hidden>
+          <dialog id="rusich_push_panel" class="rusich-push-panel" aria-label="Настройка push-уведомлений" hidden>
             <strong>Уведомления на этом устройстве</strong>
             <p>Получайте сообщения, упоминания и назначения задач, даже когда приложение закрыто.</p>
             <p id="rusich_push_status" role="status" aria-live="polite"></p>
@@ -123,9 +123,10 @@
             <div class="rusich-push-actions">
               <button id="rusich_push_submit" type="button" class="action" onclick="saveRusichPush()">Включить уведомления</button>
               <button id="rusich_push_test" type="button" class="action" onclick="testRusichPush()" disabled>Проверить push</button>
+              <button id="rusich_push_retry" type="button" class="action" onclick="retryRusichPush()" hidden>Повторить проверку</button>
               <button type="button" class="action" onclick="closeRusichPushPanel()">Закрыть</button>
             </div>
-          </section>
+          </dialog>
           <div id="chat_new_form" class="messenger-new-chat master-hidden" hidden>
             <input id="chat_new_title" type="text" maxlength="80" placeholder="Название нового чата" aria-label="Название нового чата">
             <button class="action" onclick="createCustomChat()">Создать</button>

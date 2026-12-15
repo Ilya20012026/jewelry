@@ -224,10 +224,15 @@ table th { letter-spacing:.3px; }
 .material-appearance-dialog { color:inherit; background:#202124; border:1px solid #494b50; border-radius:18px; padding:22px; width:min(440px, calc(100vw - 32px)); max-height:85vh; overflow:auto; }
 .material-appearance-dialog::backdrop { background:#0009; }
 .rusich-push-panel[hidden] { display:none !important; }
+.rusich-push-panel [hidden] { display:none !important; }
 .rusich-push-panel {
-  display:grid; gap:9px; flex:0 0 auto; padding:14px; margin:4px 0 10px;
+  position:fixed; inset:0; margin:auto; width:min(440px, calc(100vw - 28px)); max-height:calc(100dvh - 28px); overflow:auto;
+  display:grid; gap:12px; padding:20px;
   border:1px solid #526079; border-radius:14px; background:#252c39; color:#f1f3f7;
 }
+.rusich-push-panel:not([open]) { display:none; }
+.rusich-push-panel::backdrop { background:rgba(0,0,0,.65); }
+.rusich-push-actions .action { width:auto;margin:0;padding:9px 12px; }
 .rusich-push-panel p { margin:0; font-size:13px; line-height:1.45; }
 .rusich-push-panel label { font-size:13px; }
 .rusich-push-panel input { width:100%; min-width:0; }

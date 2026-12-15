@@ -3,9 +3,14 @@ const RUSICH_PUSH_URL = 'https://kjiybjmisztrwymkwwsg.supabase.co/functions/v1/r
 const RUSICH_PUSH_LOCAL = 'rusich_push_employee_v1';
 let rusichPushPrepared = null;
 async function rusichPushRequest(payload) {
-  const response = await fetch(RUSICH_PUSH_URL, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
-  });
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  let response;
+  try {
+    response = await fetch(RUSICH_PUSH_URL, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: controller.signal
+    });
+  } finally { clearTimeout(timeout); }
   const result = await response.json().catch(() => ({}));
   if (!response.ok) {
     const errors = {
@@ -52,6 +57,8 @@ function toggleRusichPush() {
   if (!panel) return;
   if (!panel.hidden) return closeRusichPushPanel();
   panel.hidden = false;
+  if (typeof panel.showModal === 'function') panel.showModal();
+  else panel.setAttribute('open', '');
   document.getElementById('chat_notifications_button')?.setAttribute('aria-expanded', 'true');
   const submit = document.getElementById('rusich_push_submit');
   const test = document.getElementById('rusich_push_test');
@@ -75,6 +82,8 @@ function toggleRusichPush() {
 }
 async function prepareRusichPushBrowser() {
   const submit = document.getElementById('rusich_push_submit');
+  const retry = document.getElementById('rusich_push_retry');
+  if (retry) retry.hidden = true;
   rusichPushPrepared = null;
   submit.disabled = true;
   try {
@@ -101,12 +110,23 @@ async function prepareRusichPushBrowser() {
     } else rusichPushStatus(isRusichPushEnabled() ? 'Уведомления подключены. Введите PIN и нажмите «Проверить push» для тестовой доставки.' : 'Введите PIN и нажмите «Включить уведомления». После подключения можно отправить тест.', '');
   } catch (error) {
     const panel = document.getElementById('rusich_push_panel');
-    if (panel && !panel.hidden) rusichPushStatus(rusichPushError(error), 'error');
+    if (panel && !panel.hidden) {
+      rusichPushStatus(rusichPushError(error), 'error');
+      if (retry) retry.hidden = false;
+    }
   }
+}
+function retryRusichPush() {
+  rusichPushStatus('Проверяем настройки браузера…', '');
+  prepareRusichPushBrowser();
 }
 function closeRusichPushPanel() {
   const panel = document.getElementById('rusich_push_panel');
-  if (panel) panel.hidden = true;
+  if (panel) {
+    if (typeof panel.close === 'function' && panel.open) panel.close();
+    else panel.removeAttribute?.('open');
+    panel.hidden = true;
+  }
   const pin = document.getElementById('rusich_push_pin');
   if (pin) pin.value = '';
   document.getElementById('chat_notifications_button')?.setAttribute('aria-expanded', 'false');
@@ -160,7 +180,8 @@ async function saveRusichPush() {
 }
 function rusichPushError(error) {
   if (error?.name === 'NotAllowedError') return 'Браузер запретил уведомления. ' + rusichBrowserHint();
-  if (error?.name === 'AbortError' || error?.name === 'InvalidStateError')
+  if (error?.name === 'AbortError') return 'Сервис push не ответил вовремя. Повторите проверку.';
+  if (error?.name === 'InvalidStateError')
     return 'Браузер не смог создать push-подписку. Проверьте интернет, разрешения сайта и повторите попытку.';
   if (error?.name === 'TypeError') return 'Не удалось подключиться к сервису push. Проверьте интернет и повторите попытку.';
   return error?.message || 'Не удалось настроить уведомления. Повторите попытку.';
@@ -201,9 +222,14 @@ async function testRusichPush() {
 function refreshRusichPushButton() {
   const button = document.getElementById('chat_notifications_button');
   if (!button) return;
-  button.textContent = isRusichPushEnabled() ? '🔔 Push включены' : '🔔 Push';
+  button.classList?.toggle('is-enabled', isRusichPushEnabled());
+  button.setAttribute('aria-label', isRusichPushEnabled() ? 'Уведомления включены. Настроить' : 'Настроить уведомления');
   button.title = isRusichPushEnabled() ? 'Отключить push на этом устройстве' : 'Включить push на этом устройстве';
 }
+document.getElementById('rusich_push_panel')?.addEventListener?.('cancel', event => {
+  event.preventDefault();
+  closeRusichPushPanel();
+});
 function openRusichPushLink(link) {
   if (typeof link !== 'string') return;
   const [type, id] = link.split(':');
