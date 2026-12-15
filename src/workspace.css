@@ -146,6 +146,35 @@ table th { letter-spacing:.3px; }
 .workspace-form-details[open] > summary { margin-bottom:18px; }
 #main-production:not(:has(#products.active)) .lifetime-summary { display:none; }
 #chat_new_form[hidden] { display:none !important; }
+.workspace-form-details > summary,.workspace-disclosure > summary {
+  display:flex; align-items:center; justify-content:space-between; gap:12px;
+  list-style:none; cursor:pointer; color:#eee; font:600 15px var(--font-body);
+}
+.workspace-form-details > summary::after,.workspace-disclosure > summary::after {
+  content:"+"; color:#d694a0; font-size:20px; font-weight:400;
+}
+.workspace-form-details[open] > summary::after,.workspace-disclosure[open] > summary::after { content:"−"; }
+.workspace-disclosure { margin-top:10px; padding:14px 16px; border:1px solid var(--line); border-radius:12px; background:#1b1b20; }
+.workspace-disclosure > section { margin:12px 0 0 !important; padding:12px 0 0; border:0; border-top:1px solid var(--line); background:transparent; }
+.workspace-disclosure > section > .wb-panel-heading h5,.workspace-disclosure > section > h5:first-child { display:none; }
+#company-analytics > .card > h3 { color:#eee !important; border-bottom-color:var(--line) !important; }
+#company-analytics .action {
+  background:#30242a !important; color:#f6e8ec !important; border-color:#67404a !important; box-shadow:none !important;
+}
+#company-analytics .wb-overview-grid { gap:12px; }
+#company-analytics .wb-overview-panel,#company-analytics .wb-finance-block {
+  border-color:var(--line); border-radius:12px;
+}
+#company-analytics .wb-panel-heading h5,#company-analytics .wb-finance-block h5 {
+  font:600 15px var(--font-body); text-transform:none; letter-spacing:0;
+}
+#supplies [data-supply-id] {
+  background:#202026 !important; color:#ececf1 !important; border:1px solid var(--line) !important;
+  border-left:3px solid #8a1c2c !important; border-radius:12px; padding:16px !important;
+}
+#supplies [data-supply-id] h4,#supplies [data-supply-id] div { color:inherit !important; }
+#supplies [data-supply-id] h4 { font:600 16px var(--font-body); }
+#supplies [data-supply-id] button { border-radius:8px; padding:7px 10px; font-size:12px; }
 @media (max-width:900px) {
   #app_main { padding-left:0; }
   .workspace-navigation { transform:translateX(-100%); visibility:hidden; width:min(290px,85vw); }

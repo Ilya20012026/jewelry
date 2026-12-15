@@ -205,6 +205,7 @@ async function renderContractors(categoryId = null) {
         data.contractors = contractors || [];
 
         if (!contractors || contractors.length === 0) {
+            if (typeof renderWorkspaceCards === 'function') renderWorkspaceCards('contractors', [], 'В категории пока нет контрагентов');
             tableEl.innerHTML = `
                 <tr>
                     <td colspan="6" style="text-align: center; padding: 40px; color: #888;">
@@ -216,6 +217,15 @@ async function renderContractors(categoryId = null) {
         }
 
         const sortedContractors = [...contractors].sort(sortByArticle);
+        if (typeof renderWorkspaceCards === 'function') renderWorkspaceCards('contractors', sortedContractors.map(c => `
+          <article class="workspace-entity">
+            <div class="entity-heading"><span class="entity-symbol">◈</span><div><h4>${escapeHtml(c.name)}</h4><small>${c.status === 'active' ? 'Активный' : c.status === 'inactive' ? 'Неактивный' : 'Заблокирован'}</small></div></div>
+            <div class="entity-meta"><span>Контакт</span><b>${escapeHtml(c.contact_person || '—')}</b></div>
+            <div class="entity-meta"><span>Телефон</span><b>${escapeHtml(c.phone || '—')}</b></div>
+            <div class="entity-meta"><span>Email</span><b>${escapeHtml(c.email || '—')}</b></div>
+            ${getCurrentUser()?.role === 'admin' ? `<div class="entity-actions"><button class="action" onclick="editContractor('${escapeHtml(c.id)}')">Редактировать</button>
+            <button class="action danger" onclick="deleteContractor('${escapeHtml(c.id)}')">Удалить</button></div>` : ''}
+          </article>`), 'В категории пока нет контрагентов');
         tableEl.innerHTML = sortedContractors.map(contractor => {
             const category = contractor.contractor_categories;
             const statusClass = contractor.status === 'active' ? 'badge-done' :
@@ -243,6 +253,7 @@ async function renderContractors(categoryId = null) {
         }).join('');
 
     } catch (error) {
+        if (typeof renderWorkspaceCards === 'function') renderWorkspaceCards('contractors', [], 'Не удалось загрузить контрагентов');
         console.error('Ошибка загрузки контрагентов:', error);
         tableEl.innerHTML = `
             <tr>

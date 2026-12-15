@@ -13,6 +13,7 @@
     'src/domain/wb-ledger.js',
     'src/features/core.js',
     'src/features/workspace-cards.js',
+    'src/features/workspace-sections.js',
     'src/features/calendar.js',
     'src/features/chats.js',
     'src/features/boards.js',

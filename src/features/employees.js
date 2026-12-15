@@ -240,6 +240,14 @@ function renderEmployees() {
   const tbody = document.getElementById("employees_table");
   if (!tbody) return;
   const list = data.employees || [];
+  if (typeof renderWorkspaceCards === 'function') renderWorkspaceCards('employees', list.map(e => `
+    <article class="workspace-entity">
+      <div class="entity-heading">${getAvatarHtml(e, 40)}<div><h4>${escapeHtml(e.name)}</h4><small>${e.role === 'admin' ? 'Руководитель' : 'Сотрудник'}</small></div></div>
+      <div class="entity-meta"><span>Телефон</span><b>${escapeHtml(e.phone || '—')}</b></div>
+      ${e.note ? `<p class="hint">${escapeHtml(e.note)}</p>` : ''}
+      <div class="entity-actions"><button class="action" onclick="openEmployeeModal('${escapeHtml(e.id)}')">Редактировать</button>
+      <button class="action danger" onclick="delEmployee('${escapeHtml(e.id)}')">Удалить</button></div>
+    </article>`), 'Сотрудников пока нет');
   if (list.length === 0) {
     tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:#888;padding:20px;">Пока нет сотрудников. Добавьте первого.</td></tr>`;
     return;

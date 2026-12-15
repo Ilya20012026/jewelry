@@ -22,7 +22,8 @@
           <button class="action" onclick="backToCategories()" style="width:auto;">← Назад к категориям</button>
         </div>
 
-        <div class="master-hidden">
+        <details class="master-hidden workspace-form-details">
+          <summary>Добавить контрагента</summary>
           <p class="hint">Заполните информацию о контрагенте</p>
           <div class="row">
             <input id="contractor_name" placeholder="Название" style="flex:1;">
@@ -51,7 +52,7 @@
           <div class="row" style="margin-top:16px">
             <button class="action ok" onclick="addContractor()" style="width:auto;">+ Добавить контрагента</button>
           </div>
-        </div>
+        </details>
 
         <div style="margin-top:24px;">
           <h4 style="color:#fff; margin-bottom:12px; font-family:var(--font-head); letter-spacing:1px; font-size:12px; text-transform:uppercase;">Список контрагентов</h4>

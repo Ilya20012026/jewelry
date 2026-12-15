@@ -65,6 +65,7 @@ const server = http.createServer((req, res) => {
         await page.evaluate(id => showWbTab(id, document.getElementById('wb_tab_' + id)), tab);
       }
       await page.evaluate(() => { showMain('service'); showTab('sku'); window.open = () => null; });
+      await page.locator('#sku .workspace-form-details > summary').click();
       await page.locator('#m_name').fill('Тестовый металл');
       await page.locator('#m_price').fill('50');
       await page.locator('#m_stock').fill('10');

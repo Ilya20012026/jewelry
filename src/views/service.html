@@ -161,13 +161,16 @@
         <h3>Резервная копия</h3>
         <p class="hint">Локальная копия хранится в браузере, рабочие данные синхронизируются с облаком. Перед восстановлением скачайте копию.</p>
         <button class="action" onclick="exportData()" style="width:auto;">Скачать копию</button>
-        <div style="margin-top:16px">
+        <details class="workspace-form-details" style="margin-top:16px">
+          <summary>Восстановить из копии</summary>
           <input type="file" id="import_file" accept=".json">
           <button class="action" onclick="importData()" style="width:auto;">Загрузить из копии</button>
-        </div>
-        <div style="margin-top:16px">
+        </details>
+        <details class="workspace-form-details" style="margin-top:16px">
+          <summary>Очистка локальных данных</summary>
+          <p class="hint">Удаляет копию на этом устройстве. Облачные данные сохраняются.</p>
           <button class="action danger" onclick="clearAll()" style="width:auto;">Очистить локальную копию</button>
-        </div>
+        </details>
       </div>
       <div class="card">
         <h3>Синхронизация с облаком</h3>

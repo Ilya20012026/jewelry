@@ -36,6 +36,8 @@ function initWorkspaceCollections() {
     ['products', 'p_table', 'Поиск по названию или артикулу'],
     ['materials', 'm_table', 'Поиск материала'],
     ['stock', 'stock_table', 'Поиск готового изделия'],
+    ['employees', 'employees_table', 'Поиск сотрудника'],
+    ['contractors', 'contractors_table', 'Поиск контрагента'],
   ]) {
     const table = document.getElementById(tableId)?.closest('table')?.parentElement;
     if (!table || document.getElementById(key + '_cards')) continue;

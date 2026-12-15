@@ -1,4 +1,4 @@
-const CACHE_NAME = 'jewelry-v29';
+const CACHE_NAME = 'jewelry-v30';
 const FILES_TO_CACHE = [
   './',
   './index.html',
@@ -6,6 +6,7 @@ const FILES_TO_CACHE = [
   './src/workspace.css',
   './src/workspace-navigation.js',
   './src/features/workspace-cards.js',
+  './src/features/workspace-sections.js',
   './src/bootstrap.js',
   './src/pwa.js',
   './src/views/production.html',
