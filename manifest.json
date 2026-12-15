@@ -1,6 +1,6 @@
 {
-  "name": "Ювелирный учёт",
-  "short_name": "Ювелирка",
+  "name": "РУСИЧЪ v.2",
+  "short_name": "РУСИЧЪ v.2",
   "description": "Учёт ювелирного производства",
   "start_url": "./index.html",
   "display": "standalone",
