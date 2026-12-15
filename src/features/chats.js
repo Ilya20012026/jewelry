@@ -100,9 +100,12 @@ function formatChatListTime(value) {
     : date.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
 }
 
+let _chatListScrollTop = 0;
+
 function renderChats() {
   const listEl = document.getElementById("chats_list");
   if (!listEl) return;
+  if (listEl.getClientRects().length) _chatListScrollTop = listEl.scrollTop;
   const user = getCurrentUser();
   if (!user) return;
   const isAdmin = user.role === "admin";
@@ -170,6 +173,7 @@ function renderChats() {
         <span class="chat-item-trailing">${unread ? `<span class="chat-unread-badge" aria-label="${unread} непрочитанных">${unread > 99 ? '99+' : unread}</span>` : ''}${c.pinned ? '<span class="chat-item-badge" title="Закреплён">◆</span>' : ''}${isAdmin && c.type !== 'announcements' && c.type !== 'general' ? `<span class="chat-item-actions"><button class="chat-list-action" title="${c.pinned ? 'Открепить' : 'Закрепить'}" aria-label="${c.pinned ? 'Открепить чат' : 'Закрепить чат'}" onclick="event.stopPropagation();toggleChatPin('${chatId}')">${c.pinned ? '★' : '☆'}</button><button class="chat-list-action" title="В архив" aria-label="Архивировать чат" onclick="event.stopPropagation();archiveChat('${chatId}')">⌄</button></span>` : ''}</span>
       </div>`;
   }).join("");
+  if (listEl.getClientRects().length) listEl.scrollTop = _chatListScrollTop;
 }
 
 function toggleChatPin(chatId) {
@@ -241,6 +245,8 @@ function openChat(chatId) {
   const user = getCurrentUser(); if (!user) return;
   const chat = (data.chats || []).find(c => String(c.id) === String(chatId));
   if (!chat) return alert("Чат не найден");
+  const list = document.getElementById('chats_list');
+  if (list?.getClientRects().length) _chatListScrollTop = list.scrollTop;
   if (_pendingChatFile?.chatId && String(_pendingChatFile.chatId) !== String(chatId)) {
     _pendingChatFile = null;
     const fileStatus = document.getElementById('chat_file_status');
@@ -250,11 +256,11 @@ function openChat(chatId) {
 
   // 1. Переключаем главный раздел на "Компания"
   const companyBtn = document.querySelector(".main-tabs button[onclick*='company']");
-  if (companyBtn) showMain("company", companyBtn);
+  if (companyBtn && !document.getElementById('main-company')?.classList.contains('active')) showMain("company", companyBtn);
 
   const companyTabs = document.getElementById('company-tabs');
   const chatBtn = companyTabs && Array.from(companyTabs.querySelectorAll('button')).find(b => b.textContent.includes('Сообщения'));
-  if (typeof showCompanyTab === 'function') showCompanyTab('chat', chatBtn);
+  if (typeof showCompanyTab === 'function' && !document.getElementById('company-chat')?.classList.contains('active')) showCompanyTab('chat', chatBtn);
   // Main navigation hides the conversation pane. Restore it here as well so
   // opening a chat always works even if the Messages tab was already selected.
   const chatWindow = document.getElementById('chat_window');
@@ -281,7 +287,9 @@ function openChat(chatId) {
     });
     input.dataset.enterSendBound = 'true';
   }
-  setTimeout(() => { const inp = document.getElementById("chat_input"); if (inp) inp.focus(); }, 100);
+  // Avoid scrolling the page or the sidebar when selecting a conversation.
+  // On touch devices leave focus on the list until the user taps the composer.
+  if (input && !window.matchMedia('(pointer: coarse)').matches) input.focus({ preventScroll: true });
 }
 
 function closeChatWindow() {
@@ -296,6 +304,8 @@ function closeChatWindow() {
   const archivedChatsTab = document.getElementById("service-archive_chats");
   if (!archivedChatsTab || !archivedChatsTab.classList.contains("active")) {
     renderChats();
+    const list = document.getElementById('chats_list');
+    if (list) list.scrollTop = _chatListScrollTop;
   }
 }
 

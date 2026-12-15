@@ -275,18 +275,9 @@ async function updateSupplyContractorSelect() {
 function renderSupplyStockSelect() {
   const selects = document.querySelectorAll(".supply-stock-select");
 
-  // Сначала группируем склад по названию
-  const grouped = {};
-  (data.stock || []).forEach(s => {
-    if (s.remaining <= 0) return;
-    if (!grouped[s.productName]) {
-      grouped[s.productName] = { id: s.id, productName: s.productName, remaining: 0 };
-    }
-    grouped[s.productName].remaining += s.remaining;
-  });
-
-  const options = Object.values(grouped).map(s =>
-    `<option value="${s.id}">${escapeHtml(s.productName)} (осталось ${s.remaining} шт)</option>`
+  // Each option refers to a specific stock row and its own available quantity.
+  const options = (data.stock || []).filter(s => Number(s.remaining) > 0).map(s =>
+    `<option value="${escapeHtml(s.id)}">${escapeHtml(s.productName)} · партия ${escapeHtml(s.batchId || '—')} · ${escapeHtml(s.remaining)} шт</option>`
   ).join("");
 
   selects.forEach(sel => {
@@ -401,7 +392,7 @@ function renderSupplies() {
 
 function openSupplyChat(supplyId, title) {
   const user = getCurrentUser(); if (!user) return;
-  let chat = (data.chats || []).find(c => String(c.linked_id) === String(supplyId));
+  let chat = (data.chats || []).find(c => c.linked_type === 'supply' && String(c.linked_id) === String(supplyId));
 
   if (!chat) {
     chat = { id: "c_" + Date.now() + "_" + Math.floor(Math.random()*1000), type: "task", title: "📦 Поставка: " + title, linked_id: String(supplyId), linked_type: "supply", pinned: false, created_by: String(user.id), updatedAt: new Date().toISOString() };
@@ -410,26 +401,7 @@ function openSupplyChat(supplyId, title) {
     save(); renderChats();
   }
 
-  // 1. Переключаем главный раздел на "Компания"
-  const companyBtn = document.querySelector(".main-tabs button[onclick*='company']");
-  if (companyBtn) showMain("company", companyBtn);
-
-  // 2. Находим кнопку "Сообщения" в верхней панели и нажимаем её
-  const companyTabs = document.getElementById('company-tabs');
-  if (companyTabs) {
-    const chatBtn = Array.from(companyTabs.querySelectorAll('button')).find(b => b.textContent.includes('Сообщения'));
-    if (chatBtn) {
-      showCompanyTab('chat', chatBtn);
-    }
-  }
-
-  // 3. Открываем сам чат
-  _currentChatId = chat.id;
-  document.getElementById("chat_title").textContent = chat.title || "Без названия";
-  document.querySelector("#company-chat > .card").style.display = "none";
-  document.getElementById("chat_window").style.display = "block";
-  renderChatParticipants(chat.id);
-  renderChatMessages(chat.id);
+  openChat(chat.id);
 }
 
 async function markSupplyBox(id) {
@@ -602,6 +574,7 @@ function finishSupply(id) {
   const s = (data.supplies || []).find(x => String(x.id) === String(id));
   if (!s) return;
   if (s.status === 'done') return alert("Эта поставка уже завершена.");
+  if (!Array.isArray(s.items) || !s.items.length) return alert('Добавьте в поставку хотя бы одно изделие.');
 
   const requestedByStock = new Map();
   const archiveItems = [];

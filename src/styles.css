@@ -475,8 +475,8 @@
 .wb-table-scroll { max-height:420px;overflow:auto; }
 
 /* Team messenger */
-.messenger-shell { display:grid;grid-template-columns:minmax(260px,330px) minmax(0,1fr);min-height:640px;height:min(76vh,860px);border:1px solid var(--border-light);border-radius:var(--r-lg);overflow:hidden;background:#101014; }
-.messenger-sidebar { min-width:0;display:flex;flex-direction:column;border-right:1px solid var(--border-light);background:#151519; }
+.messenger-shell { display:grid;grid-template-columns:minmax(260px,330px) minmax(0,1fr);grid-template-rows:minmax(0,1fr);height:clamp(360px,calc(100dvh - 200px),860px);border:1px solid var(--border-light);border-radius:var(--r-lg);overflow:hidden;background:#101014; }
+.messenger-sidebar { min-width:0;min-height:0;display:flex;flex-direction:column;border-right:1px solid var(--border-light);background:#151519; }
 .messenger-sidebar-heading { display:flex;align-items:center;justify-content:space-between;gap:12px;padding:20px 18px 12px; }
 .messenger-sidebar-heading h3 { margin:0;padding:0;border:0;font-size:19px; }
 .messenger-sidebar-heading .hint { margin:4px 0 0;font-size:11px; }
@@ -487,6 +487,7 @@
 .messenger-search { display:flex;align-items:center;gap:8px;margin:0 14px 12px;padding:0 11px;border:1px solid rgba(255,255,255,.09);border-radius:10px;background:rgba(255,255,255,.035);color:rgba(255,255,255,.48); }
 .messenger-search span { font-size:21px;line-height:1; }
 .messenger-search input { width:100%;min-width:0;margin:0;padding:10px 0;border:0;outline:0;background:transparent;color:#fff;font-size:12px;box-shadow:none; }
+.messenger-search input::placeholder,.messenger-composer textarea::placeholder { color:rgba(255,255,255,.52); }
 .messenger-filters { display:flex;gap:5px;padding:0 12px 10px;overflow-x:auto; }
 .messenger-filters button { flex:0 0 auto;margin:0;padding:7px 10px;border:1px solid transparent;border-radius:999px;background:transparent;color:rgba(255,255,255,.56);font-size:11px;cursor:pointer; }
 .messenger-filters button:hover { background:rgba(255,255,255,.05);color:#fff; }
@@ -547,7 +548,7 @@
 .messenger-composer .action:disabled { opacity:.5;cursor:wait; }
 .messenger-file-status { min-height:22px;padding:4px 20px 7px;color:rgba(255,255,255,.5);font-size:10px; }
 @media (max-width:900px) {
-  .messenger-shell { height:calc(100dvh - 190px);min-height:520px;grid-template-columns:minmax(0,1fr); }
+  .messenger-shell { height:clamp(320px,calc(100dvh - 190px),860px);grid-template-columns:minmax(0,1fr); }
   .messenger-sidebar { border-right:0; }
   .messenger-conversation { display:none; }
   #company-chat.has-active-chat .messenger-sidebar { display:none; }
@@ -556,7 +557,7 @@
   .messenger-messages .chat-message { max-width:88%; }
 }
 @media (max-width:520px) {
-  .messenger-shell { height:calc(100dvh - 160px);min-height:480px;margin:-4px; }
+  .messenger-shell { height:clamp(300px,calc(100dvh - 160px),860px);margin:-4px; }
   .messenger-sidebar-heading { padding:15px 14px 10px; }
   .messenger-conversation-header { min-height:62px;padding:9px 10px; }
   .messenger-messages { padding:12px 9px; }

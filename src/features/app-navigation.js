@@ -37,6 +37,7 @@ function applyRoleRestrictions(user) {
 }
 
 function showMain(mainId, btn) {
+  if (typeof window !== 'undefined' && window.scrollTo) window.scrollTo({ top: 0, behavior: 'instant' });
   const mainButtons = Array.from(document.querySelectorAll(".main-tabs button"));
   if (!btn) btn = mainButtons.find(button => button.getAttribute("onclick")?.includes(`'${mainId}'`));
   // 1. Убираем активность со всех главных разделов

@@ -8,7 +8,7 @@ test('opening a chat restores its conversation pane after main navigation hides 
   const chatWindow = { style: { display: 'none' } };
   const activeView = { style: { display: 'none' } };
   const emptyState = { style: { display: 'flex' } };
-  const companyChat = { classList: { add() {} } };
+  const companyChat = { classList: { add() {}, contains() { return false; } } };
   const title = { textContent: '' };
   const elements = new Map([
     ['chat_window', chatWindow],

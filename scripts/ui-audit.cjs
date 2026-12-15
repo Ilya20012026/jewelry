@@ -1,0 +1,113 @@
+// Isolated browser smoke audit. Install playwright-core and set PLAYWRIGHT_CORE_PATH if needed.
+const { chromium } = require(process.env.PLAYWRIGHT_CORE_PATH || 'playwright-core');
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const root = path.resolve(__dirname, '..');
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png' };
+const server = http.createServer((req, res) => {
+  const pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+  const file = path.resolve(root, '.' + (pathname === '/' ? '/index.html' : pathname));
+  if (!file.startsWith(root + path.sep)) { res.writeHead(403).end(); return; }
+  fs.readFile(file, (err, body) => {
+    if (err) { res.writeHead(404).end(); return; }
+    res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream' }).end(body);
+  });
+});
+(async () => {
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${server.address().port}/`;
+  const browser = await chromium.launch({ executablePath: process.env.EDGE_PATH, headless: true });
+  let failures = 0;
+  try {
+    for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+      const context = await browser.newContext({ viewport, serviceWorkers: 'block' });
+      await context.route('**/*', route => route.request().url().startsWith(url) ? route.continue() : route.abort());
+      const page = await context.newPage();
+      const errors = [];
+      page.on('pageerror', e => errors.push(e.message));
+      page.on('dialog', d => d.accept());
+      await page.goto(url);
+      await page.waitForFunction(() => typeof saveData === 'function' && typeof EMPTY_DATA !== 'undefined' && document.getElementById('login_screen').style.display !== 'none');
+      await page.evaluate(async () => {
+        const fixture = structuredClone(EMPTY_DATA);
+        fixture.employees = [{ id: 'audit-user', name: 'Тестовый руководитель', role: 'admin', pin: '1234', shift_settings: { enabled: false } }];
+        fixture.chats = Array.from({ length: 35 }, (_, i) => ({ id: `audit-chat-${i}`, title: `Тестовый чат ${i}`, type: 'custom' }));
+        fixture.messages = [{ id: 'audit-msg', chat_id: 'audit-chat-20', sender_id: 'audit-user', sender_name: 'Тест', text: 'Проверка', created_at: new Date().toISOString() }];
+        fixture.stock = [{ id: 'audit-stock', productId: 'p1', productName: 'Кольцо', batchId: 'b1', remaining: 5, remainingValue: 500, costPerUnit: 100 }];
+        fixture.contractors = [{ id: 'audit-contractor', name: 'Тестовый контрагент' }];
+        fixture.supplies = [{ id: 'audit-supply', title: 'Тестовая поставка', status: 'new', items: [{ stockId: 'audit-stock', qty: 2, productName: 'Кольцо' }] }];
+        await saveData(fixture);
+        localStorage.setItem('jewelry_auth', JSON.stringify(fixture.employees[0]));
+      });
+      await page.reload();
+      await page.waitForFunction(() => document.getElementById('app_main').style.display !== 'none');
+      const checks = [];
+      for (const selector of ['.main-tabs button', '#production-tabs button', '#company-tabs button', '#service-tabs button']) {
+        const buttons = page.locator(selector);
+        for (let i = 0; i < await buttons.count(); i++) {
+          const button = buttons.nth(i);
+          if (selector !== '.main-tabs button') {
+            const main = selector.includes('production') ? 'production' : selector.includes('company') ? 'company' : 'service';
+            await page.evaluate(id => showMain(id), main);
+          }
+          try {
+            await button.click({ timeout: 2500 });
+            checks.push(`OK ${await button.innerText()}`);
+          } catch (e) { checks.push(`FAIL ${selector} ${i}: ${e.message.split('\n')[0]}`); failures++; }
+        }
+      }
+      await page.evaluate(() => { showMain('company'); showCompanyTab('analytics'); });
+      for (const tab of ['overview', 'stocks', 'seo', 'prices', 'reports']) {
+        await page.evaluate(id => showWbTab(id, document.getElementById('wb_tab_' + id)), tab);
+      }
+      await page.evaluate(() => { showMain('production'); showTab('supplies'); });
+      await page.locator('#supplies details summary').click();
+      await page.locator('#sup_title').fill('Поставка проверки');
+      await page.evaluate(() => {
+        const select = document.getElementById('sup_counterparty');
+        select.replaceChildren(new Option('Тестовый контрагент', 'audit-contractor', true, true));
+      });
+      await page.locator('.supply-qty').first().fill('2');
+      await page.locator('#supplies button[onclick="addSupply()"]').click();
+      const createdSupply = await page.evaluate(() => {
+        const supply = data.supplies.find(s => s.title === 'Поставка проверки');
+        return { id: supply?.id, calendar: (data.tasks || []).some(t => t.supplyId === supply?.id) };
+      });
+      if (!createdSupply.id || !createdSupply.calendar) failures++;
+      const chatResult = await page.evaluate(() => {
+        showMain('company'); showCompanyTab('chat');
+        const list = document.getElementById('chats_list');
+        list.scrollTop = 500;
+        const before = list.scrollTop;
+        openChat('audit-chat-20');
+        return { before, after: list.scrollTop, title: document.getElementById('chat_title').textContent, messages: document.getElementById('chat_messages').textContent.includes('Проверка') };
+      });
+      const supply = await page.evaluate(id => {
+        finishSupply(id);
+        return { remaining: data.stock[0]?.remaining, archived: data.archive.filter(x => x.stockItemId === 'audit-stock').length, status: data.supplies.find(s => s.id === id)?.status };
+      }, createdSupply.id);
+      if (viewport.width > 900 && chatResult.before !== chatResult.after) failures++;
+      if (!chatResult.messages || supply.remaining !== 3 || supply.archived !== 1 || supply.status !== 'done') failures++;
+      const restoredScroll = await page.evaluate(() => {
+        closeChatWindow();
+        const scroll = document.getElementById('chats_list').scrollTop;
+        openChat('audit-chat-20');
+        return scroll;
+      });
+      if (restoredScroll !== chatResult.before) failures++;
+      if (process.env.UI_AUDIT_SCREENSHOTS) {
+        fs.mkdirSync(process.env.UI_AUDIT_SCREENSHOTS, { recursive: true });
+        await page.screenshot({ path: path.join(process.env.UI_AUDIT_SCREENSHOTS, `chat-${viewport.width}.png`) });
+      }
+      await page.evaluate(() => { window.initCloud = async () => ({ from: () => ({ upsert: async () => ({ error: null }) }) }); });
+      await page.locator('#chat_input').fill('Проверка отправки в изолированной среде');
+      await page.locator('#chat_send_btn').click();
+      await page.waitForFunction(() => document.getElementById('chat_messages').textContent.includes('Проверка отправки в изолированной среде'));
+      if (errors.length) failures++;
+      console.log(JSON.stringify({ viewport, checks, createdSupply, chatResult, restoredScroll, supply, errors }, null, 2));
+      await context.close();
+    }
+  } finally { await browser.close(); server.close(); }
+  if (failures) process.exitCode = 1;
+})().catch(error => { console.error(error); server.close(); process.exitCode = 1; });

@@ -7,6 +7,8 @@ function showCompanyTab(id, btn) {
 
   const mainCompany = document.getElementById('main-company');
   if (!mainCompany) return;
+  const enteringChat = id === 'chat' && !document.getElementById('company-chat')?.classList.contains('active');
+  if (enteringChat && typeof window !== 'undefined' && window.scrollTo) window.scrollTo({ top: 0, behavior: 'instant' });
 
   // СБРОС инлайн-стилей display у всех вкладок (важно после openChat)
   mainCompany.querySelectorAll(":scope > .tab").forEach(t => {
