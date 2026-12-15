@@ -112,8 +112,19 @@
         <aside class="messenger-sidebar" aria-label="Список чатов">
           <div class="messenger-sidebar-heading">
             <div><h3>Сообщения</h3><p id="chat_list_summary" class="hint">Внутренний мессенджер команды</p></div>
-            <div style="display:flex;gap:6px;align-items:center"><button id="chat_notifications_button" class="action" onclick="toggleRusichPush()" title="Включить push на этом устройстве">🔔 Push</button><button class="action master-hidden" onclick="toggleChatComposer()" title="Создать чат" aria-label="Создать чат" aria-controls="chat_new_form" aria-expanded="false">＋</button></div>
+            <div style="display:flex;gap:6px;align-items:center"><button id="chat_notifications_button" type="button" class="action" onclick="if(typeof toggleRusichPush==='function'){toggleRusichPush()}else{document.getElementById('rusich_push_panel').hidden=false;document.getElementById('rusich_push_status').textContent='Обновите страницу для загрузки настроек уведомлений.';}" aria-controls="rusich_push_panel" aria-expanded="false" title="Настроить уведомления">🔔 Push</button><button class="action master-hidden" onclick="toggleChatComposer()" title="Создать чат" aria-label="Создать чат" aria-controls="chat_new_form" aria-expanded="false">＋</button></div>
           </div>
+          <section id="rusich_push_panel" class="rusich-push-panel" aria-label="Настройка push-уведомлений" hidden>
+            <strong>Уведомления на этом устройстве</strong>
+            <p>Получайте сообщения, упоминания и назначения задач, даже когда приложение закрыто.</p>
+            <p id="rusich_push_status" role="status" aria-live="polite"></p>
+            <label for="rusich_push_pin">Ваш действующий PIN сотрудника</label>
+            <input id="rusich_push_pin" type="password" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="PIN">
+            <div class="rusich-push-actions">
+              <button id="rusich_push_submit" type="button" class="action" onclick="saveRusichPush()">Включить уведомления</button>
+              <button type="button" class="action" onclick="closeRusichPushPanel()">Закрыть</button>
+            </div>
+          </section>
           <div id="chat_new_form" class="messenger-new-chat master-hidden" hidden>
             <input id="chat_new_title" type="text" maxlength="80" placeholder="Название нового чата" aria-label="Название нового чата">
             <button class="action" onclick="createCustomChat()">Создать</button>

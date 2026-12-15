@@ -117,6 +117,16 @@ const server = http.createServer((req, res) => {
         return { id: supply?.id, calendar: (data.tasks || []).some(t => t.supplyId === supply?.id) };
       });
       if (!createdSupply.id || !createdSupply.calendar) failures++;
+      await page.evaluate(() => { showMain('company'); showCompanyTab('chat'); });
+      await page.locator('#chat_notifications_button').click();
+      if (!(await page.locator('#rusich_push_panel').isVisible())) failures++;
+      if (!(await page.locator('#rusich_push_status').textContent()).trim()) failures++;
+      if (await page.locator('#rusich_push_submit').isEnabled()) {
+        await page.locator('#rusich_push_pin').fill('12');
+        await page.locator('#rusich_push_submit').click();
+        if (!(await page.locator('#rusich_push_status').textContent()).includes('PIN')) failures++;
+      }
+      await page.locator('#rusich_push_panel button[onclick="closeRusichPushPanel()"]').click();
       const chatResult = await page.evaluate(() => {
         showMain('company'); showCompanyTab('chat');
         const list = document.getElementById('chats_list');

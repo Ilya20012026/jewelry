@@ -221,3 +221,14 @@ table th { letter-spacing:.3px; }
 .material-color-options input[type=color] { width:32px; height:28px; padding:1px; cursor:pointer; }
 .material-appearance-dialog { color:inherit; background:#202124; border:1px solid #494b50; border-radius:18px; padding:22px; width:min(440px, calc(100vw - 32px)); max-height:85vh; overflow:auto; }
 .material-appearance-dialog::backdrop { background:#0009; }
+.rusich-push-panel[hidden] { display:none !important; }
+.rusich-push-panel {
+  display:grid; gap:9px; flex:0 0 auto; padding:14px; margin:4px 0 10px;
+  border:1px solid #526079; border-radius:14px; background:#252c39; color:#f1f3f7;
+}
+.rusich-push-panel p { margin:0; font-size:13px; line-height:1.45; }
+.rusich-push-panel label { font-size:13px; }
+.rusich-push-panel input { width:100%; min-width:0; }
+.rusich-push-actions { display:flex; flex-wrap:wrap; gap:8px; }
+#rusich_push_status[data-state=error] { color:#ffb4ad; }
+#rusich_push_status[data-state=success] { color:#86efac; }

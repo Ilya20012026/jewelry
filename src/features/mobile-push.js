@@ -25,21 +25,62 @@ async function detachRusichPushOnLogout() {
     if (subscription) await subscription.unsubscribe();
   } catch (error) { console.warn('Не удалось отключить push при выходе:', error); }
 }
-async function toggleRusichPush() {
-  const user = getCurrentUser();
-  if (!user) return;
-  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
-    return showToast('На iPhone добавьте РУСИЧЪ на экран «Домой» и откройте его оттуда. Нужен браузер с поддержкой push.', 'warn');
+function rusichPushStatus(message, state = '') {
+  const status = document.getElementById('rusich_push_status');
+  if (status) { status.textContent = message; status.dataset.state = state; }
+}
+function rusichPushSupported() {
+  return window.isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+}
+function toggleRusichPush() {
+  const panel = document.getElementById('rusich_push_panel');
+  if (!panel) return;
+  if (!panel.hidden) return closeRusichPushPanel();
+  panel.hidden = false;
+  document.getElementById('chat_notifications_button')?.setAttribute('aria-expanded', 'true');
+  const submit = document.getElementById('rusich_push_submit');
+  const enabled = isRusichPushEnabled();
+  submit.textContent = enabled ? 'Отключить уведомления' : 'Включить уведомления';
+  submit.disabled = false;
+  if (!getCurrentUser()) {
+    rusichPushStatus('Войдите под своей учётной записью.', 'error'); submit.disabled = true;
+  } else if (!rusichPushSupported()) {
+    rusichPushStatus('Push недоступен в этом браузере. На iPhone добавьте РУСИЧЪ на экран «Домой» и откройте оттуда.', 'error');
+    submit.disabled = true;
+  } else if (!enabled && Notification.permission === 'denied') {
+    rusichPushStatus('Уведомления заблокированы. Разрешите их в настройках сайта или устройства, затем откройте панель снова.', 'error');
+    submit.disabled = true;
+  } else {
+    rusichPushStatus(enabled ? 'Уведомления подключены.' : 'Введите PIN и нажмите «Включить уведомления».', '');
   }
+}
+function closeRusichPushPanel() {
+  const panel = document.getElementById('rusich_push_panel');
+  if (panel) panel.hidden = true;
+  const pin = document.getElementById('rusich_push_pin');
+  if (pin) pin.value = '';
+  document.getElementById('chat_notifications_button')?.setAttribute('aria-expanded', 'false');
+  document.getElementById('chat_notifications_button')?.focus();
+}
+async function saveRusichPush() {
+  const user = getCurrentUser();
+  const pinInput = document.getElementById('rusich_push_pin');
+  const submit = document.getElementById('rusich_push_submit');
+  const pin = (pinInput?.value || '').trim();
+  if (!user || !rusichPushSupported()) return rusichPushStatus('Войдите в приложение в поддерживаемом браузере.', 'error');
+  if (!/^\d{4,12}$/.test(pin)) { rusichPushStatus('Введите действующий PIN сотрудника.', 'error'); pinInput?.focus(); return; }
+  const enabled = isRusichPushEnabled();
+  submit.disabled = true;
+  rusichPushStatus('Подключаем уведомления…', 'busy');
   try {
-    const enabled = isRusichPushEnabled();
     if (!enabled) {
       const permission = Notification.permission === 'default' ? await Notification.requestPermission() : Notification.permission;
-      if (permission !== 'granted') return showToast('Разрешите уведомления в настройках устройства.', 'warn');
+      if (permission !== 'granted') throw new Error('Разрешите уведомления в настройках сайта или устройства.');
     }
-    const pin = prompt('Введите свой действующий PIN сотрудника для подключения или отключения push');
-    if (!pin) return;
-    const registration = await navigator.serviceWorker.ready;
+    const registration = await Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Сервис приложения не запустился. Обновите страницу и повторите.')), 10000))
+    ]);
     let subscription = await registration.pushManager.getSubscription();
     if (enabled) {
       if (subscription) {
@@ -47,16 +88,20 @@ async function toggleRusichPush() {
         await subscription.unsubscribe();
       }
       localStorage.removeItem(RUSICH_PUSH_LOCAL);
-      showToast('Push на этом устройстве отключены', 'info');
+      rusichPushStatus('Уведомления отключены.', 'success');
     } else {
       const { publicKey } = await rusichPushRequest({ action: 'key' });
       if (!subscription) subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: pushKeyBytes(publicKey) });
       await rusichPushRequest({ action: 'subscribe', employeeId: user.id, pin, subscription: subscription.toJSON() });
       localStorage.setItem(RUSICH_PUSH_LOCAL, String(user.id));
-      showToast('Push включены на этом устройстве', 'success');
+      rusichPushStatus('Уведомления включены на этом устройстве.', 'success');
     }
+    pinInput.value = '';
+    submit.textContent = isRusichPushEnabled() ? 'Отключить уведомления' : 'Включить уведомления';
     refreshRusichPushButton();
-  } catch (error) { showToast(error.message || 'Не удалось настроить push', 'error'); }
+  } catch (error) {
+    rusichPushStatus(error.message || 'Не удалось настроить уведомления. Повторите попытку.', 'error');
+  } finally { submit.disabled = false; }
 }
 function refreshRusichPushButton() {
   const button = document.getElementById('chat_notifications_button');
