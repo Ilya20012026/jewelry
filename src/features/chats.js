@@ -196,6 +196,15 @@ function archiveChat(chatId) {
   showToast('Чат перенесён в архив', 'success');
 }
 
+function toggleChatComposer(force) {
+  const form = document.getElementById('chat_new_form');
+  if (!form) return;
+  const open = typeof force === 'boolean' ? force : form.hidden;
+  form.hidden = !open;
+  document.querySelector('[aria-controls="chat_new_form"]')?.setAttribute('aria-expanded', String(open));
+  if (open) document.getElementById('chat_new_title')?.focus();
+}
+
 function createCustomChat() {
   const user = getCurrentUser();
   if (!user || user.role !== "admin") return alert("Только руководитель может создавать чаты");
@@ -205,6 +214,7 @@ function createCustomChat() {
   const newChat = { id: "c_" + Date.now() + "_" + Math.floor(Math.random()*1000), type: "custom", title: title.trim(), linked_id: null, linked_type: null, pinned: false, created_by: String(user.id), updatedAt: new Date().toISOString() };
   data.chats = data.chats || []; data.chats.push(newChat);
   if (titleInput) titleInput.value = '';
+  toggleChatComposer(false);
   data.chat_participants = data.chat_participants || [];
   data.chat_participants.push({ chat_id: newChat.id, employee_id: String(user.id) });
   save(true); renderChats(); openChat(newChat.id); showToast("Чат создан: " + title, "success");

@@ -24,6 +24,21 @@ function renderStock() {
 
   const table = document.getElementById("stock_table");
   if (!table) return;
+  if (typeof renderWorkspaceCards === 'function') renderWorkspaceCards('stock', groupedItems.map(item => {
+    const product = (data.products || []).find(p => String(p.id) === String(item.productId));
+    const low = lowItems.includes(item);
+    return `<article class="workspace-entity ${low ? 'is-low' : ''}">
+      <div class="entity-heading">
+        ${product?.photo ? `<img class="entity-thumbnail" src="${escapeHtml(product.photo)}" alt="" loading="lazy">` : '<span class="entity-symbol">◇</span>'}
+        <div><h4>${escapeHtml(item.productName)}</h4><small>${escapeHtml(product?.article || 'Готовая продукция')}</small></div>
+      </div>
+      <div class="entity-value">${fmt(item.remaining, 0)} <small>шт.</small></div>
+      <div class="entity-meta"><span>Стоимость остатка</span><b>${fmt(item.totalCost)} ₽</b></div>
+      <div class="entity-meta"><span>Себестоимость / шт.</span><b>${fmt(item.remaining ? item.totalCost / item.remaining : 0)} ₽</b></div>
+      ${low ? '<span class="entity-alert">Низкий остаток</span>' : ''}
+      <div class="entity-actions">${item.stockRows.map(row => `<button class="action" onclick="openWriteOff('${escapeHtml(row.id)}')">Списать ${item.stockRows.length > 1 ? '· ' + escapeHtml(row.batchId) : ''}</button>`).join('')}</div>
+    </article>`;
+  }), 'На складе пока нет готовых изделий');
   table.innerHTML = groupedItems.length ? groupedItems.map(s => {
     const avgCost = s.remaining > 0 ? (s.totalCost / s.remaining) : 0;
     const product = s.productId == null ? null : data.products.find(p => String(p.id) === String(s.productId));
@@ -95,13 +110,24 @@ function writeOff() {
 }
 
 function resetFilters() {
+  const search = document.getElementById('f_search'); if (search) search.value = '';
   document.getElementById("f_channel").value = ""; document.getElementById("f_from").value = ""; document.getElementById("f_to").value = ""; renderArchive();
 }
 function getFilteredArchive() {
   const ch = document.getElementById("f_channel").value; const from = document.getElementById("f_from").value; const to = document.getElementById("f_to").value;
-  return data.archive.filter(a => { if (ch && a.channel !== ch) return false; if (from && a.dateIso && a.dateIso < from) return false; if (to && a.dateIso && a.dateIso > to) return false; return true; });
+  const query = (document.getElementById('f_search')?.value || '').trim().toLocaleLowerCase('ru-RU');
+  return data.archive.filter(a => { if (ch && a.channel !== ch) return false; if (from && a.dateIso && a.dateIso < from) return false; if (to && a.dateIso && a.dateIso > to) return false;
+    return !query || [a.productName, a.batchId, a.article, a.note, a.channel].join(' ').toLocaleLowerCase('ru-RU').includes(query);
+  });
 }
 function renderArchive() {
+  const channelSelect = document.getElementById('f_channel');
+  if (channelSelect) {
+    const selected = channelSelect.value;
+    const channels = [...new Set((data.archive || []).map(row => row.channel).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ru'));
+    channelSelect.innerHTML = '<option value="">Все каналы</option>' + channels.map(channel => `<option value="${escapeHtml(channel)}">${escapeHtml(channel)}</option>`).join('');
+    if (channels.includes(selected)) channelSelect.value = selected;
+  }
   const list = getFilteredArchive();
   const sortedArchive = [...list].sort((a, b) => {
     const da = a.dateIso || "";

@@ -138,6 +138,17 @@ function renderMaterials() {
       <td><button class="action danger master-hidden" onclick="delMaterial(${m.id})">×</button></td>
     </tr>`;
   }).join("");
+  if (typeof renderWorkspaceCards === 'function') renderWorkspaceCards('materials', sortedMaterials.map(m => {
+    const low = !m.infinite && RusichAccounting.isAtOrBelowMinimumStock(m.stock, m.minStock);
+    return `<article class="workspace-entity ${low ? 'is-low' : ''}">
+      <div class="entity-heading"><span class="entity-symbol">◈</span><div><h4>${escapeHtml(m.name)}</h4><small>${escapeHtml(m.brand || m.type || 'Материал')}</small></div></div>
+      <div class="entity-value">${m.infinite ? '∞' : fmt(m.stock, 3)} <small>${escapeHtml(m.unit)}</small></div>
+      <div class="entity-meta"><span>Цена за единицу</span><b>${fmt(m.price)} ₽</b></div>
+      <div class="entity-meta"><span>Минимальный остаток</span><input aria-label="Минимальный остаток" type="number" min="0" step="0.001" value="${Number(m.minStock) || 0}" onchange="setMaterialMinStock('${escapeHtml(m.id)}', this.value)"></div>
+      ${low ? '<span class="entity-alert">Низкий остаток</span>' : ''}
+      ${m.infinite ? '' : `<div class="entity-actions"><button class="action" onclick="topUp('${escapeHtml(m.id)}')">Пополнить</button></div>`}
+    </article>`;
+  }), 'Материалов пока нет');
 }
 
 function setMaterialMinStock(id, rawValue) {
@@ -320,6 +331,13 @@ function renderProducts() {
         <button class="action danger master-hidden" onclick="delProduct(${p.id})" style="padding:5px 10px; font-size:12px;">×</button>
       </td>
     </tr>`).join("");
+  if (typeof renderWorkspaceCards === 'function') renderWorkspaceCards('products', sortedProducts.map(p => `
+    <article class="workspace-entity product-entity">
+      <div class="entity-photo">${p.photo ? `<img src="${escapeHtml(p.photo)}" alt="Фото ${escapeHtml(p.name)}" loading="lazy">` : '<span>Нет фото</span>'}</div>
+      <div class="entity-heading"><div><small>${escapeHtml(p.article || 'Без артикула')}</small><h4>${escapeHtml(p.name)}</h4></div></div>
+      <div class="entity-meta"><span>Категория</span><b>${escapeHtml(p.category || '—')}</b></div>
+      <div class="entity-actions"><button class="action" onclick="editProduct(${p.id})">Редактировать</button></div>
+    </article>`), 'Изделий пока нет');
 }
 
 /* Справочники */

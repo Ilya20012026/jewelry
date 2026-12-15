@@ -116,8 +116,9 @@
 
     <div id="archive" class="tab">
       <div class="card">
-        <h3>Архив списаний</h3>
+        <h3>Архив операций</h3>
         <div class="row">
+          <input id="f_search" type="search" placeholder="Изделие, партия или комментарий" aria-label="Поиск по архиву" oninput="renderArchive()" style="flex:2;">
           <select id="f_channel" onchange="renderArchive()" style="flex:1;">
             <option value="">Все каналы</option>
             <option>ВБ</option><option>Озон</option><option>Авито</option>
@@ -136,16 +137,16 @@
           </table>
         </div>
       </div>
-      <div class="card">
-        <h3>Сводка по каналам</h3>
+      <details class="card">
+        <summary>Сводка по каналам</summary>
         <div style="overflow-x:auto;">
           <table>
             <thead><tr><th>Канал</th><th>Кол-во операций, шт</th><th>Сумма операций</th><th>Себестоимость</th><th>Результат до прочих расходов</th><th>Маржа по сумме операций, %</th></tr></thead>
             <tbody id="channel_summary"></tbody>
           </table>
         </div>
-      </div>
-      <div class="card"><h3>Отдельный журнал списаний по БО‑10</h3><div id="individual_order_archive_list"></div></div>
+      </details>
+      <details class="card"><summary>Журнал списаний по БО‑10</summary><div id="individual_order_archive_list"></div></details>
     </div>
 
     <div id="service-archive_chats" class="tab">

@@ -70,7 +70,15 @@ const server = http.createServer((req, res) => {
       await page.locator('#m_stock').fill('10');
       await page.locator('#m_min_stock').fill('3');
       await page.locator('#sku button[onclick="addMaterial()"]').click();
+      const materialTools = page.locator('[data-collection-tools="materials"]');
+      await materialTools.locator('input').fill('Тестовый металл');
+      if (!(await page.locator('#materials_cards .workspace-entity').first().isVisible())) failures++;
+      await materialTools.locator('[data-mode="table"]').click();
+      if (!(await page.locator('#m_table').isVisible())) failures++;
+      await materialTools.locator('[data-mode="cards"]').click();
+      await materialTools.locator('input').fill('');
       await page.evaluate(() => { showMain('production'); showTab('individual-orders'); });
+      await page.locator('#individual-orders details > summary').click();
       await page.locator('#io_customer').fill('Тестовый заказчик');
       await page.locator('#io_item').fill('Тестовое кольцо');
       await page.locator('#io_total').fill('500');

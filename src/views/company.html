@@ -112,9 +112,9 @@
         <aside class="messenger-sidebar" aria-label="Список чатов">
           <div class="messenger-sidebar-heading">
             <div><h3>Сообщения</h3><p id="chat_list_summary" class="hint">Внутренний мессенджер команды</p></div>
-            <div style="display:flex;gap:6px;align-items:center"><button id="chat_notifications_button" class="action" onclick="enableBrowserChatNotifications()" title="Включить уведомления о новых сообщениях">🔔</button><button class="action master-hidden" onclick="createCustomChat()" title="Создать чат" aria-label="Создать чат">＋</button></div>
+            <div style="display:flex;gap:6px;align-items:center"><button id="chat_notifications_button" class="action" onclick="enableBrowserChatNotifications()" title="Включить уведомления о новых сообщениях">🔔</button><button class="action master-hidden" onclick="toggleChatComposer()" title="Создать чат" aria-label="Создать чат" aria-controls="chat_new_form" aria-expanded="false">＋</button></div>
           </div>
-          <div class="messenger-new-chat master-hidden">
+          <div id="chat_new_form" class="messenger-new-chat master-hidden" hidden>
             <input id="chat_new_title" type="text" maxlength="80" placeholder="Название нового чата" aria-label="Название нового чата">
             <button class="action" onclick="createCustomChat()">Создать</button>
           </div>

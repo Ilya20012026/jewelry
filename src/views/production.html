@@ -45,7 +45,6 @@
       </details>
       <div class="card">
         <h3>Список изделий</h3>
-        <input type="text" id="p_search" placeholder="Поиск по названию или артикулу..." oninput="renderProducts()" style="width: 100%; margin-bottom: 16px;">
         <div style="overflow-x:auto;">
           <table>
             <thead><tr><th>Фото</th><th>Артикул</th><th>Название</th><th>Категория</th><th></th></tr></thead>
@@ -56,8 +55,9 @@
     </div>
 
     <div id="individual-orders" class="tab">
-      <div class="card">
-        <h3>Индивидуальные заказы · квитанция БО‑10</h3>
+      <details class="card workspace-form-details">
+        <summary>Создать индивидуальный заказ</summary>
+        <h3>Квитанция БО‑10</h3>
         <p class="hint">Создайте заказ, распечатайте квитанцию и завершите его после выполнения — материал спишется один раз в отдельный журнал.</p>
         <div class="row"><input id="io_customer" placeholder="ФИО заказчика" style="flex:2"><input id="io_phone" placeholder="Телефон" style="flex:1"><input id="io_due" type="date" title="Срок готовности"></div>
         <div class="row"><input id="io_item" placeholder="Изделие / описание заказа" style="flex:2"><input id="io_metal" placeholder="Металл, проба" style="flex:1"><input id="io_weight" type="number" min="0" step="0.001" placeholder="Вес, г" style="width:130px"></div>
@@ -65,6 +65,9 @@
         <div class="row"><select id="io_material" style="flex:2"></select><input id="io_material_qty" type="number" min="0" step="0.001" placeholder="Материал, кол-во" style="width:160px"><button class="action" onclick="addIndividualOrderMaterial()">Добавить расход</button></div>
         <div id="io_material_rows" class="hint"></div>
         <div class="row"><input id="io_note" placeholder="Примечание производства" style="flex:2"><button class="action ok" onclick="createIndividualOrder()">Создать БО‑10</button></div>
+      </details>
+      <div class="card">
+        <h3>Индивидуальные заказы</h3>
         <div id="individual_orders_list"></div>
       </div>
     </div>
