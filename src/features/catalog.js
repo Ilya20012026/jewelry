@@ -336,7 +336,7 @@ function renderProducts() {
     </tr>`).join("");
   if (typeof renderWorkspaceCards === 'function') renderWorkspaceCards('products', sortedProducts.map(p => `
     <article class="workspace-entity product-entity">
-      <div class="entity-photo">${p.photo ? `<img src="${escapeHtml(p.photo)}" alt="Фото ${escapeHtml(p.name)}" loading="lazy">` : '<span>Нет фото</span>'}</div>
+      <div class="entity-photo">${p.photo ? `<a class="entity-photo-original" href="${escapeHtml(p.photo)}" target="_blank" rel="noopener noreferrer" aria-label="Открыть оригинал фото ${escapeHtml(p.name)}"><img src="${escapeHtml(p.photo)}" alt="Фото ${escapeHtml(p.name)}" loading="lazy"></a>` : '<span>Нет фото</span>'}</div>
       <div class="entity-heading"><div><small>${escapeHtml(p.article || 'Без артикула')}</small><h4>${escapeHtml(p.name)}</h4></div></div>
       <div class="entity-meta"><span>Категория</span><b>${escapeHtml(p.category || '—')}</b></div>
       <div class="entity-actions"><button class="action" onclick="editProduct(${p.id})">Редактировать</button></div>
