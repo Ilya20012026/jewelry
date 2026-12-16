@@ -94,13 +94,15 @@ async function readSource(a: Record<string,unknown>) {
   return {source, rows:rows.map((r:Record<string,unknown>)=>project(r,sources[source])), next_offset:rows.length===limit?offset+limit:null};
 }
 async function materialThresholdSummary() {
-  const query=new URLSearchParams({select:'id,name,stock,unit,"minStock",infinite',order:"name.asc",limit:"1000"});
-  const rows=await db("materials?"+query) as Record<string,unknown>[];
+  const query=new URLSearchParams({select:'id,name,stock,unit,"minStock",infinite',order:"name.asc"});
+  const result=await allRows("materials",query);
+  if(result.truncated) throw new Error("materials_result_truncated");
+  const rows=result.rows as Record<string,unknown>[];
   const finite=rows.filter(row=>row.infinite!==true);
   const configured=finite.filter(row=>Number.isFinite(Number(row.minStock)) && Number(row.minStock)>0);
-  const low=configured.filter(row=>Number.isFinite(Number(row.stock)) && Number(row.stock)<=Number(row.minStock))
+  const low=configured.filter(row=>row.stock!==null && row.stock!=="" && Number.isFinite(Number(row.stock)) && Number(row.stock)<=Number(row.minStock))
     .map(row=>({name:cleanText(row.name,120)||"Материал",stock:Number(row.stock),minimum:Number(row.minStock),unit:cleanText(row.unit,32)}));
-  return {checked:finite.length,threshold_configured:configured.length,below_or_at_threshold:low.length,materials:low};
+  return {checked:finite.length,threshold_configured:configured.length,threshold_missing:finite.length-configured.length,below_or_at_threshold:low.length,materials:low};
 }
 async function allRows(source:string, query:URLSearchParams, max=50000) {
   const rows:any[]=[];
@@ -316,6 +318,21 @@ async function authenticate(req:Request) {
   return grant[0]?.active && ["owner","manager"].includes(grant[0]?.access_role)?String(user.id):null;
 }
 async function runChat(owner:string,input:Record<string,any>) {
+  const question=cleanText(input.question,4000);
+  if(!question) return {error:"empty_question"};
+  if(!await db("rpc/rusich_ai_allow_call","POST",{p_user:owner})) return {error:"rate_limit"};
+  if(/(?:материал|сырь|запас|остаток)/i.test(question) && /(?:миним|порог|заканч|низк|дефицит|ниже|мало)/i.test(question)) {
+    const result=await materialThresholdSummary();
+    const lines=[
+      `Проверено материалов с конечным остатком: ${result.checked}.`,
+      `Индивидуальный минимум задан у: ${result.threshold_configured}.`,
+      result.threshold_missing?`Без заданного минимума: ${result.threshold_missing}.`:`У всех материалов задан минимум.`,
+      result.materials.length?"На минимуме или ниже:\n"+result.materials.map((m:any)=>`• ${m.name}: ${m.stock}${m.unit?" "+m.unit:""} при минимуме ${m.minimum}${m.unit?" "+m.unit:""}`).join("\n"):"Материалов на минимуме или ниже сейчас нет.",
+    ];
+    return {answer:lines.join("\n\n"),proposals:[],sources:["materials / заданные минимальные остатки"]};
+  }
+  const profile=await db("rusich_ai_profiles?select=preferences&user_id=eq."+owner);
+  const pref=profile[0]?.preferences||{};
   const configuredProvider=(Deno.env.get("AI_PROVIDER")||"auto").trim().toLowerCase();
   const cloudflareToken=Deno.env.get("CLOUDFLARE_API_TOKEN");
   const cloudflareAccount=(Deno.env.get("CLOUDFLARE_ACCOUNT_ID")||"").trim();
@@ -331,11 +348,6 @@ async function runChat(owner:string,input:Record<string,any>) {
     :provider==="groq"?"https://api.groq.com/openai/v1/responses":"https://api.openai.com/v1/responses";
   const defaultModel=provider==="cloudflare"?"@cf/openai/gpt-oss-20b":provider==="groq"?"openai/gpt-oss-20b":"gpt-4.1-mini";
   const model=Deno.env.get("AI_MODEL")||defaultModel;
-  if(!await db("rpc/rusich_ai_allow_call","POST",{p_user:owner})) return {error:"rate_limit"};
-  const profile=await db("rusich_ai_profiles?select=preferences&user_id=eq."+owner);
-  const pref=profile[0]?.preferences||{};
-  const question=cleanText(input.question,4000);
-  if(!question) return {error:"empty_question"};
   const history=Array.isArray(input.history)?input.history.slice(-10).filter((m:any)=>["user","assistant"].includes(m?.role)&&typeof m?.content==="string")
     .map((m:any)=>({role:m.role,content:m.content.slice(0,4000)})):[];
   const today=new Date(Date.now()+3*3600000).toISOString().slice(0,19)+"+03:00";
