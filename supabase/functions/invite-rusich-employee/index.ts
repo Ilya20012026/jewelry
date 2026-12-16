@@ -26,6 +26,16 @@ function response(body: Record<string, unknown>, status: number, origin: string)
 function validEmail(email: string) {
   return email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
+async function sendCredentialSetupLink(email: string, url: string, apiKey: string): Promise<boolean> {
+  try {
+    const result = await fetch(`${url}/auth/v1/recover?redirect_to=${encodeURIComponent(APP_URL)}`, {
+      method: "POST",
+      headers: { apikey: apiKey, "Content-Type": "application/json" },
+      body: JSON.stringify({ email }),
+    });
+    return result.ok;
+  } catch { return false; }
+}
 
 Deno.serve(async (req: Request) => {
   const origin = req.headers.get("origin") || "";
@@ -74,12 +84,17 @@ Deno.serve(async (req: Request) => {
   if (elevated && inviter.access_role !== "owner") return response({ code: "OWNER_REQUIRED_FOR_MANAGER" }, 403, origin);
 
   const { data: employeeAccess, error: employeeAccessError } = await admin.from("rusich_app_access")
-    .select("user_id,email,active").eq("employee_id", employeeId).maybeSingle();
+    .select("user_id,email,active,username").eq("employee_id", employeeId).maybeSingle();
   if (employeeAccessError) return response({ code: "ACCESS_LOOKUP_FAILED" }, 503, origin);
   if (employeeAccess?.active) {
-    return employeeAccess.email === email
-      ? response({ status: "already_linked", email, employee: employee.name }, 200, origin)
-      : response({ code: "EMPLOYEE_ALREADY_LINKED" }, 409, origin);
+    if (employeeAccess.email !== email) return response({ code: "EMPLOYEE_ALREADY_LINKED" }, 409, origin);
+    if (!employeeAccess.username) {
+      const sent = await sendCredentialSetupLink(email, url, emailKey);
+      return sent
+        ? response({ status: "setup_sent", email, employee: employee.name }, 200, origin)
+        : response({ code: "INVITE_FAILED" }, 502, origin);
+    }
+    return response({ status: "already_linked", email, employee: employee.name }, 200, origin);
   }
   const { data: emailAccess, error: emailAccessError } = await admin.from("rusich_app_access")
     .select("user_id,employee_id,active").eq("email", email).maybeSingle();
@@ -119,5 +134,9 @@ Deno.serve(async (req: Request) => {
     updated_at: new Date().toISOString(),
   }, { onConflict: "user_id" });
   if (saveError) return response({ code: "INVITE_SENT_ACCESS_PENDING" }, 502, origin);
-  return response({ status: invited ? "invited" : "linked_existing", email, employee: employee.name }, 200, origin);
+  if (!invited) {
+    const sent = await sendCredentialSetupLink(email, url, emailKey);
+    if (!sent) return response({ code: "INVITE_FAILED" }, 502, origin);
+  }
+  return response({ status: invited ? "invited" : "setup_sent", email, employee: employee.name }, 200, origin);
 });

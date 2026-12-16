@@ -1,6 +1,5 @@
-// Shared, allowlist-only email-link authentication for the whole application.
-const RUSICH_APP_AUTH_VERSION = '20261216';
-const RUSICH_APP_URL = 'https://ilya20012026.github.io/jewelry/';
+// Shared, invite-only username/password authentication for the whole application.
+const RUSICH_APP_AUTH_VERSION = '20261216-credentials';
 
 function setRusichLoginStatus(message, isError = false) {
   const status = document.getElementById('login_error');
@@ -11,32 +10,48 @@ function setRusichLoginStatus(message, isError = false) {
 
 async function requestRusichLogin(event) {
   event?.preventDefault?.();
-  const input = document.getElementById('login_email');
+  const setup = document.getElementById('login_setup');
   const button = document.getElementById('login_submit');
-  const email = String(input?.value || '').trim().toLowerCase();
-  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    setRusichLoginStatus('Введите рабочий адрес электронной почты.', true);
-    return;
-  }
   if (button) button.disabled = true;
-  setRusichLoginStatus('Отправляем одноразовую ссылку для входа…');
   try {
     const sb = await initCloud();
     if (!sb) throw new Error('Не удалось подключиться к службе входа. Повторите попытку позже.');
-    const { error } = await sb.auth.signInWithOtp({
-      email,
-      options: { shouldCreateUser: false, emailRedirectTo: RUSICH_APP_URL },
-    });
-    if (error) throw error;
-    if (input) input.value = '';
-    setRusichLoginStatus('Письмо отправлено. Откройте ссылку из письма на этом устройстве и вернитесь в приложение. Ссылка действует один раз.');
+    if (setup && !setup.hidden) {
+      const username = String(document.getElementById('setup_username')?.value || '').trim().normalize('NFC').toLowerCase();
+      const password = String(document.getElementById('setup_password')?.value || '');
+      const confirmation = String(document.getElementById('setup_password_confirm')?.value || '');
+      if (!/^[\p{L}\p{N}._-]{3,32}$/u.test(username)) throw new Error('Логин должен содержать 3–32 буквы или цифры. Можно использовать точку, дефис и _.');
+      if (password.length < 10 || password.length > 128) throw new Error('Пароль должен содержать не менее 10 символов.');
+      if (password !== confirmation) throw new Error('Пароли не совпадают.');
+      setRusichLoginStatus('Сохраняем логин и пароль…');
+      const { error: passwordError } = await sb.auth.updateUser({ password });
+      if (passwordError) throw passwordError;
+      const { data: result, error } = await sb.rpc('rusich_app_set_username', { p_username: username });
+      if (error || !result?.ok) throw error || new Error('Не удалось сохранить логин.');
+      for (const id of ['setup_password', 'setup_password_confirm']) { const el = document.getElementById(id); if (el) el.value = ''; }
+      location.reload();
+      return;
+    }
+    const username = String(document.getElementById('login_username')?.value || '').trim().normalize('NFC').toLowerCase();
+    const password = String(document.getElementById('login_password')?.value || '');
+    if (!username || !password) throw new Error('Введите логин и пароль.');
+    setRusichLoginStatus('Проверяем данные…');
+    const { data, error } = await sb.functions.invoke('rusich-app-login', { body: { username, password } });
+    if (error || !data?.access_token || !data?.refresh_token) throw new Error('LOGIN_FAILED');
+    const { error: sessionError } = await sb.auth.setSession({ access_token: data.access_token, refresh_token: data.refresh_token });
+    if (sessionError) throw sessionError;
+    location.reload();
   } catch (error) {
     const text = String(error?.message || '');
-    const message = /rate.?limit|too many|429/i.test(text)
-      ? 'Почтовый сервис временно ограничил отправку. Подождите и попробуйте позже.'
-      : /user not found|no user|signup is disabled/i.test(text)
-        ? 'Этот email ещё не приглашён руководителем.'
-        : 'Не удалось отправить письмо. Проверьте адрес и настройки почты приложения.';
+    const message = /LOGIN_FAILED|invalid login credentials/i.test(text)
+      ? 'Логин или пароль неверны. Если вы ещё не создавали их, откройте приглашение из почты.'
+      : /rate.?limit|too many|429/i.test(text)
+        ? 'Слишком много попыток. Подождите 15 минут и попробуйте снова.'
+        : /USERNAME_TAKEN/i.test(text)
+          ? 'Этот логин уже занят. Придумайте другой.'
+          : /INVALID_USERNAME/i.test(text)
+            ? 'Логин должен содержать 3–32 буквы или цифры.'
+            : 'Не удалось завершить вход. Проверьте данные и попробуйте ещё раз.';
     setRusichLoginStatus(message, true);
   } finally {
     if (button) button.disabled = false;
@@ -53,14 +68,14 @@ async function restoreRusichAppSession() {
   }
   const { data: sessionData, error: sessionError } = await sb.auth.getSession();
   if (sessionError) {
-    setRusichLoginStatus('Не удалось проверить сессию. Войдите по ссылке из письма.', true);
+    setRusichLoginStatus('Не удалось проверить сессию. Войдите с помощью логина и пароля.', true);
     return false;
   }
   const authUser = sessionData?.session?.user;
   if (!authUser?.id) return false;
 
   const { data: access, error: accessError } = await sb.from('rusich_app_access')
-    .select('user_id,email,employee_id,access_role,active')
+    .select('user_id,email,employee_id,access_role,active,username')
     .eq('user_id', authUser.id).maybeSingle();
   if (accessError) {
     setRusichLoginStatus('Не удалось проверить разрешение на вход. Обновление доступа ещё не завершено.', true);
@@ -68,7 +83,12 @@ async function restoreRusichAppSession() {
   }
   if (!access?.active || !['owner', 'manager', 'employee'].includes(access.access_role)) {
     await sb.auth.signOut();
-    setRusichLoginStatus('Для этого email нет активного приглашения. Попросите руководителя выдать доступ.', true);
+    setRusichLoginStatus('Для этого аккаунта нет активного доступа. Попросите руководителя проверить приглашение.', true);
+    return false;
+  }
+
+  if (!access.username) {
+    showRusichCredentialSetup();
     return false;
   }
 
@@ -118,6 +138,55 @@ async function restoreRusichAppSession() {
   window.__rusichAppAuthReady = true;
   setRusichLoginStatus('');
   return true;
+}
+
+function showRusichCredentialSetup() {
+  const setup = document.getElementById('login_setup');
+  if (!setup) return;
+  setup.hidden = false;
+  for (const id of ['owner_first_login_toggle', 'owner_first_login']) {
+    const node = document.getElementById(id); if (node) node.hidden = true;
+  }
+  for (const id of ['login_credentials', 'login_password_wrap', 'login_help']) {
+    const node = document.getElementById(id);
+    if (node) node.hidden = true;
+  }
+  const username = document.getElementById('login_username'); if (username) username.required = false;
+  const password = document.getElementById('login_password'); if (password) password.required = false;
+  const help = document.getElementById('login_help');
+  if (help) help.textContent = 'Приглашение подтверждено. Придумайте логин и пароль для обычного входа.';
+  const button = document.getElementById('login_submit');
+  if (button) button.textContent = 'СОЗДАТЬ ДАННЫЕ ДЛЯ ВХОДА';
+  setRusichLoginStatus('Ссылка подтверждена. Создайте личные данные для входа.');
+}
+
+function toggleRusichOwnerFirstLogin() {
+  const panel = document.getElementById('owner_first_login');
+  if (panel) panel.hidden = !panel.hidden;
+}
+
+async function requestRusichOwnerFirstLogin() {
+  const input = document.getElementById('owner_first_login_email');
+  const button = document.getElementById('owner_first_login_submit');
+  const email = String(input?.value || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    setRusichLoginStatus('Введите рабочую почту владельца приложения.', true);
+    return;
+  }
+  if (button) button.disabled = true;
+  setRusichLoginStatus('Проверяем запрос…');
+  try {
+    const sb = await initCloud();
+    if (!sb) throw new Error('service');
+    const { error } = await sb.functions.invoke('rusich-owner-bootstrap', { body: { email } });
+    if (error) throw new Error('service');
+    if (input) input.value = '';
+    setRusichLoginStatus('Если это почта владельца без настроенного логина, ссылка для первой настройки отправлена. Проверьте также папку «Спам».');
+  } catch {
+    setRusichLoginStatus('Не удалось отправить ссылку. Проверьте подключение и попробуйте позже.', true);
+  } finally {
+    if (button) button.disabled = false;
+  }
 }
 
 function showRusichOwnerProfileLinker(sb) {
@@ -201,7 +270,9 @@ async function inviteRusichEmployee(employeeId, email, statusNode) {
     throw new Error(messages[code] || 'Не удалось пригласить сотрудника. Проверьте подключение и настройки почты.');
   }
   const message = data?.status === 'invited'
-    ? `Приглашение отправлено на ${cleanEmail}. Сотрудник войдёт по ссылке из письма.`
+    ? `Приглашение отправлено на ${cleanEmail}. По ссылке сотрудник один раз задаст логин и пароль, дальше будет входить по ним.`
+    : data?.status === 'setup_sent'
+      ? `Ссылка для первичной настройки повторно отправлена на ${cleanEmail}. После создания логина и пароля сотрудник будет входить по ним.`
     : `Аккаунт ${cleanEmail} связан с карточкой сотрудника; повторное письмо не отправлялось.`;
   if (statusNode) statusNode.textContent = message;
   return data;

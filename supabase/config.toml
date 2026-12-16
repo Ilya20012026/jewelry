@@ -3,11 +3,24 @@ project_id = "kjiybjmisztrwymkwwsg"
 [auth]
 enable_signup = false
 
+[auth.email]
+enable_signup = false
+magic_link_enabled = false
+
 [functions.invite-wb-analytics-user]
 verify_jwt = true
 
 [functions.invite-rusich-employee]
 verify_jwt = true
+
+# Public credential exchange endpoint. It validates username/password itself,
+# rate-limits attempts, and returns a session only for an active allowlist user.
+[functions.rusich-app-login]
+verify_jwt = false
+
+# Sends a rate-limited recovery link only for the uninitialized owner account.
+[functions.rusich-owner-bootstrap]
+verify_jwt = false
 
 # The assistant validates the user via Supabase Auth and checks the owner allowlist.
 [functions.rusich-assistant]

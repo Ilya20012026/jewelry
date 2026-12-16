@@ -126,7 +126,8 @@ async function addEmployee() {
 }
 
 async function delEmployee(id) {
-  if (!confirm("Удалить сотрудника навсегда? (Он исчезнет из базы)")) return;
+  const employee = (data.employees || []).find(item => String(item.id) === String(id));
+  if (!confirm(`Уволить / удалить ${employee?.name || 'сотрудника'}? Карточка исчезнет из приложения, а вход в систему по его логину будет отозван.`)) return;
 
   // Сначала сохраняем локальный tombstone: если облачная операция прервётся,
   // синхронизация не должна вернуть сотрудника из старой копии базы.
@@ -283,7 +284,7 @@ function renderEmployees() {
       <div class="entity-meta"><span>Телефон</span><b>${escapeHtml(e.phone || '—')}</b></div>
       ${e.note ? `<p class="hint">${escapeHtml(e.note)}</p>` : ''}
       <div class="entity-actions"><button class="action" onclick="openEmployeeModal('${escapeHtml(e.id)}')">Редактировать</button>
-      <button class="action danger" onclick="delEmployee('${escapeHtml(e.id)}')">Удалить</button></div>
+      <button class="action danger" onclick="delEmployee('${escapeHtml(e.id)}')" title="Уволить сотрудника и отозвать вход">Уволить / удалить</button></div>
     </article>`), 'Сотрудников пока нет');
   if (list.length === 0) {
     tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:#888;padding:20px;">Пока нет сотрудников. Добавьте первого.</td></tr>`;
@@ -303,7 +304,7 @@ function renderEmployees() {
       <td>${escapeHtml(e.note) || "—"}</td>
       <td style="display:flex; gap:4px;">
         <button class="action" onclick="openEmployeeModal('${e.id}')" style="padding:5px 10px; font-size:12px;">✏️</button>
-        <button class="action danger" onclick="delEmployee('${e.id}')" style="padding:5px 10px; font-size:12px;">×</button>
+        <button class="action danger" onclick="delEmployee('${escapeHtml(e.id)}')" title="Уволить сотрудника и отозвать вход" aria-label="Уволить или удалить ${escapeHtml(e.name)}" style="padding:5px 10px; font-size:12px;">×</button>
       </td>
     </tr>`;
   }).join("");
@@ -396,7 +397,9 @@ async function doLogout() {
   window.__rusichAppAuthReady = false;
   window.__rusichAppUser = null;
   clearAuthSession();
-  const email = document.getElementById("login_email"); if (email) email.value = "";
+  for (const id of ["login_username", "login_password", "setup_username", "setup_password", "setup_password_confirm"]) {
+    const input = document.getElementById(id); if (input) input.value = "";
+  }
   const status = document.getElementById("login_error"); if (status) status.textContent = "";
   hideApp();
 }
