@@ -37,9 +37,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          client_file="$(mktemp)"
+          trap 'rm -f "$client_file"' EXIT
           for attempt in {1..60}; do
-            if curl --fail --silent https://ilya20012026.github.io/jewelry/src/features/app-auth.js \
-              | grep -q "RUSICH_APP_AUTH_VERSION = '20261217-auth-session'"; then
+            if curl --fail --silent --show-error --max-time 15 \
+              https://ilya20012026.github.io/jewelry/src/features/app-auth.js -o "$client_file" \
+              && grep -q "RUSICH_APP_AUTH_VERSION = '20261217-auth-session'" "$client_file"; then
               echo "The matching app-auth client is published." >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
