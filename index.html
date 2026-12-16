@@ -49,13 +49,6 @@
         <input id="login_password" type="password" placeholder="Пароль" autocomplete="current-password" aria-label="Пароль" required minlength="8" style="width: 100%; padding: 14px 16px; background: #fff; color: #09090b; border: none; border-radius: var(--r-md); font-size: 14px; font-family: var(--font-body); outline: none;">
       </div>
       <p id="login_help" class="hint" style="margin:0; text-align:center;">Доступ выдаёт руководитель. Самостоятельная регистрация закрыта.</p>
-      <button id="owner_first_login_toggle" type="button" class="action secondary" onclick="toggleRusichOwnerFirstLogin()" style="width:100%;padding:10px;font-size:11px;">ПЕРВЫЙ ВХОД РУКОВОДИТЕЛЯ</button>
-      <div id="owner_first_login" hidden style="display:grid;gap:10px;text-align:left;">
-        <label for="owner_first_login_email" style="font-size:10px;color:rgba(255,255,255,.6);text-transform:uppercase;letter-spacing:1px;">Почта владельца приложения</label>
-        <input id="owner_first_login_email" type="email" autocomplete="email" placeholder="Укажите почту, на которую уже приглашали владельца" style="width:100%;padding:14px 16px;background:#fff;color:#09090b;border:0;border-radius:var(--r-md);font-size:14px;">
-        <button id="owner_first_login_submit" type="button" class="action" onclick="requestRusichOwnerFirstLogin()" style="width:100%;padding:12px;font-size:11px;">ОТПРАВИТЬ ССЫЛКУ ДЛЯ ПЕРВОЙ НАСТРОЙКИ</button>
-        <p class="hint" style="margin:0;text-align:center;">Нужно только один раз. После настройки вход будет по логину и паролю.</p>
-      </div>
       <div id="login_setup" hidden style="display:grid; gap:12px;">
         <label for="setup_username" style="font-size:10px;color:rgba(255,255,255,.6);text-transform:uppercase;letter-spacing:1px;">Придумайте логин</label>
         <input id="setup_username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="32" placeholder="Например, ilya или мастер-1" style="width:100%;padding:14px 16px;background:#fff;color:#09090b;border:0;border-radius:var(--r-md);font-size:14px;">

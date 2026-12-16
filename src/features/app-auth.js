@@ -144,9 +144,6 @@ function showRusichCredentialSetup() {
   const setup = document.getElementById('login_setup');
   if (!setup) return;
   setup.hidden = false;
-  for (const id of ['owner_first_login_toggle', 'owner_first_login']) {
-    const node = document.getElementById(id); if (node) node.hidden = true;
-  }
   for (const id of ['login_credentials', 'login_password_wrap', 'login_help']) {
     const node = document.getElementById(id);
     if (node) node.hidden = true;
@@ -158,44 +155,6 @@ function showRusichCredentialSetup() {
   const button = document.getElementById('login_submit');
   if (button) button.textContent = 'СОЗДАТЬ ДАННЫЕ ДЛЯ ВХОДА';
   setRusichLoginStatus('Ссылка подтверждена. Создайте личные данные для входа.');
-}
-
-function toggleRusichOwnerFirstLogin() {
-  const panel = document.getElementById('owner_first_login');
-  if (!panel) return;
-  const opening = panel.hidden;
-  panel.hidden = !opening;
-  for (const id of ['login_credentials', 'login_password_wrap', 'login_help', 'login_submit']) {
-    const node = document.getElementById(id);
-    if (node) node.hidden = opening;
-  }
-  const toggle = document.getElementById('owner_first_login_toggle');
-  if (toggle) toggle.textContent = opening ? 'НАЗАД КО ВХОДУ' : 'ПЕРВЫЙ ВХОД РУКОВОДИТЕЛЯ';
-  if (opening) document.getElementById('owner_first_login_email')?.focus();
-}
-
-async function requestRusichOwnerFirstLogin() {
-  const input = document.getElementById('owner_first_login_email');
-  const button = document.getElementById('owner_first_login_submit');
-  const email = String(input?.value || '').trim().toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    setRusichLoginStatus('Введите рабочую почту владельца приложения.', true);
-    return;
-  }
-  if (button) button.disabled = true;
-  setRusichLoginStatus('Проверяем запрос…');
-  try {
-    const sb = await initCloud();
-    if (!sb) throw new Error('service');
-    const { error } = await sb.functions.invoke('rusich-owner-bootstrap', { body: { email } });
-    if (error) throw new Error('service');
-    if (input) input.value = '';
-    setRusichLoginStatus('Если это почта владельца без настроенного логина, ссылка для первой настройки отправлена. Проверьте также папку «Спам».');
-  } catch {
-    setRusichLoginStatus('Не удалось отправить ссылку. Проверьте подключение и попробуйте позже.', true);
-  } finally {
-    if (button) button.disabled = false;
-  }
 }
 
 function showRusichOwnerProfileLinker(sb) {
