@@ -2,12 +2,6 @@ name: Deploy РУСИЧЪ AI assistant
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - 'supabase/functions/rusich-assistant/**'
-      - 'supabase/migrations/20261216_ai_assistant.sql'
-      - '.github/workflows/deploy-ai-assistant.yml'
 
 permissions:
   contents: read
@@ -47,23 +41,20 @@ jobs:
         if: steps.readiness.outputs.ready == 'true'
         with:
           version: 2.81.3
-      - name: Apply only the assistant migration to РУСИЧЪ
+      - name: Confirm the matching email-login client is already published
         if: steps.readiness.outputs.ready == 'true'
         shell: bash
         run: |
-          python3 - <<'PY'
-          import json, os, pathlib, urllib.request
-          ref = os.environ["PROJECT_REF"]
-          assert ref == "kjiybjmisztrwymkwwsg"
-          sql = pathlib.Path("supabase/migrations/20261216_ai_assistant.sql").read_text()
-          request = urllib.request.Request(
-              f"https://api.supabase.com/v1/projects/{ref}/database/query",
-              data=json.dumps({"query": sql}).encode(),
-              headers={"Authorization": "Bearer " + os.environ["SUPABASE_ACCESS_TOKEN"], "Content-Type": "application/json"},
-              method="POST")
-          with urllib.request.urlopen(request, timeout=120) as response:
-              assert response.status == 201
-          PY
+          for attempt in {1..60}; do
+            if curl --fail --silent --show-error https://ilya20012026.github.io/jewelry/src/features/app-auth.js \
+              | grep -q "RUSICH_APP_AUTH_VERSION = '20261216'"; then
+              echo "Matching email-auth client is live." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Matching email-auth client has not reached GitHub Pages; database changes were not applied." >&2
+          exit 1
       - name: Set server secrets
         if: steps.readiness.outputs.ready == 'true'
         shell: bash
@@ -75,9 +66,32 @@ jobs:
           if [[ -n "$WB_TOKEN" ]]; then printf 'WB_TOKEN=%s\n' "$WB_TOKEN" >> "$secret_file"; fi
           if [[ -n "$RUSICH_GITHUB_TOKEN" ]]; then printf 'RUSICH_GITHUB_TOKEN=%s\n' "$RUSICH_GITHUB_TOKEN" >> "$secret_file"; fi
           supabase secrets set --project-ref "$PROJECT_REF" --env-file "$secret_file"
+      - name: Deploy employee invitation function
+        if: steps.readiness.outputs.ready == 'true'
+        run: supabase functions deploy invite-rusich-employee --project-ref "$PROJECT_REF"
+      - name: Retire WB-only invitation endpoint
+        if: steps.readiness.outputs.ready == 'true'
+        run: supabase functions deploy invite-wb-analytics-user --project-ref "$PROJECT_REF"
       - name: Deploy assistant function
         if: steps.readiness.outputs.ready == 'true'
         run: supabase functions deploy rusich-assistant --project-ref "$PROJECT_REF"
+      - name: Apply unified app auth migration to РУСИЧЪ
+        if: steps.readiness.outputs.ready == 'true'
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, urllib.request
+          ref = os.environ["PROJECT_REF"]
+          assert ref == "kjiybjmisztrwymkwwsg"
+          sql = pathlib.Path("supabase/migrations/20261216000001_unified_app_auth.sql").read_text()
+          request = urllib.request.Request(
+              f"https://api.supabase.com/v1/projects/{ref}/database/query",
+              data=json.dumps({"query": sql}).encode(),
+              headers={"Authorization": "Bearer " + os.environ["SUPABASE_ACCESS_TOKEN"], "Content-Type": "application/json"},
+              method="POST")
+          with urllib.request.urlopen(request, timeout=120) as response:
+              assert response.status == 201
+          PY
       - name: Record deployment
         if: steps.readiness.outputs.ready == 'true'
-        run: echo "Assistant deployed to РУСИЧЪ." >> "$GITHUB_STEP_SUMMARY"
+        run: echo "Unified email Auth and invitation flow deployed to РУСИЧЪ." >> "$GITHUB_STEP_SUMMARY"

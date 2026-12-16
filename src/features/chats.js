@@ -430,10 +430,7 @@ function cancelChatReply() {
 async function sendMessage() {
   if (!_currentChatId || _chatSendInFlight) return;
   let user = getCurrentUser();
-  if (!user) {
-    try { const sb = await initCloud(); if (sb) { const { data: remote } = await sb.from("employees").select("*"); if (remote && remote.length > 0) { data.employees = remote; await saveData(data); user = getCurrentUser(); } } } catch (e) { console.error("Ошибка pull employees:", e); }
-  }
-  if (!user) { const raw = localStorage.getItem("jewelry_auth"); if (raw) { try { user = JSON.parse(raw); } catch(e) {} } if (!user) return alert("Войдите заново"); }
+  if (!user) return alert("Сессия завершена. Войдите по ссылке из письма.");
   const input = document.getElementById("chat_input"); const text = (input.value || "").trim();
   if (!text && !_pendingChatFile) return;
   _chatSendInFlight = true;

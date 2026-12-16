@@ -86,6 +86,7 @@
             <option value="admin">Руководитель</option>
           </select>
           <input id="emp_pin" placeholder="PIN" maxlength="6" style="width:100px;">
+          <input id="emp_email" type="email" placeholder="Почта для входа" autocomplete="email" required style="flex:1;">
           <input id="emp_phone" placeholder="Телефон (опц.)" style="flex:1;">
           <input id="emp_note" placeholder="Комментарий" style="flex:1;">
           <button class="action" onclick="addEmployee()" style="width:auto;">Добавить</button>
@@ -100,7 +101,7 @@
         <h3>Список сотрудников</h3>
         <div style="overflow-x:auto;">
           <table>
-            <thead><tr><th>Фото</th><th>ФИО</th><th>Роль</th><th>PIN</th><th>Телефон</th><th>Комментарий</th><th></th></tr></thead>
+            <thead><tr><th>Фото</th><th>ФИО</th><th>Роль</th><th>PIN</th><th>Email входа</th><th>Телефон</th><th>Комментарий</th><th></th></tr></thead>
             <tbody id="employees_table"></tbody>
           </table>
         </div>

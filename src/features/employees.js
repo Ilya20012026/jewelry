@@ -74,6 +74,8 @@ function getAvatarHtml(employee, size) {
 async function addEmployee() {
   const name = document.getElementById("emp_name").value.trim();
   if (!name) return alert("Введите ФИО сотрудника");
+  const email = (document.getElementById("emp_email")?.value || "").trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return alert("Введите email сотрудника для приглашения.");
   const role = document.getElementById("emp_role").value;
   const pin = document.getElementById("emp_pin").value.trim();
   if (!pin) return alert("Введите PIN");
@@ -96,6 +98,7 @@ async function addEmployee() {
     id: uid(),
     name,
     role,
+    email,
     pin,
     phone: document.getElementById("emp_phone").value.trim(),
     note: document.getElementById("emp_note").value.trim(),
@@ -103,15 +106,23 @@ async function addEmployee() {
     updatedAt: new Date().toISOString()
   });
 
-  ["emp_name","emp_phone","emp_note","emp_pin","emp_avatar"].forEach(id => {
+  ["emp_name","emp_email","emp_phone","emp_note","emp_pin","emp_avatar"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.value = "";
   });
   document.getElementById("emp_avatar_preview").innerHTML = "";
   _pendingEmployeeAvatar = null;
   document.getElementById("emp_role").value = "master";
-  save(true);
+  await saveData(data);
+  const sync = await pushAll(data);
   renderEmployees();
+  try {
+    if (!sync.ok) throw new Error("Профиль пока не синхронизирован с облаком. Повторите приглашение после синхронизации.");
+    await inviteRusichEmployee(data.employees[data.employees.length - 1].id, email);
+    showToast("Сотрудник добавлен, ссылка для входа отправлена на почту.", "success");
+  } catch (error) {
+    showToast("Профиль создан, но приглашение не отправлено: " + (error.message || "ошибка почты"), "warn");
+  }
 }
 
 async function delEmployee(id) {
@@ -143,13 +154,12 @@ async function delEmployee(id) {
     const tombstones = await pushDeleted(data.deleted || {});
     if (!tombstones.ok) throw new Error("Не удалось сохранить запрет на восстановление: " + tombstones.error);
 
-    const { error: deleteError } = await sb.from("employees").delete().eq("id", id).select("id");
-    if (deleteError) throw new Error(deleteError.message);
+    const { data: deleteResult, error: deleteError } = await sb.rpc("rusich_app_delete_employee", { p_employee_id: String(id) });
+    if (deleteError || !deleteResult?.ok) throw new Error(deleteError?.message || "Удаление не подтверждено сервером");
 
-    const { data: remainingEmployee, error: verifyError } = await sb.from("employees")
-      .select("id").eq("id", id).maybeSingle();
+    const { data: remainingRows, error: verifyError } = await sb.from("employees_app").select("employee");
     if (verifyError) throw new Error("Не удалось проверить результат удаления: " + verifyError.message);
-    if (remainingEmployee) throw new Error("Сотрудник всё ещё присутствует в облачной базе");
+    if ((remainingRows || []).some(row => String(row.employee?.id) === String(id))) throw new Error("Сотрудник всё ещё присутствует в облачной базе");
 
     showToast("Сотрудник удалён из приложения и облака", "success");
   } catch (error) {
@@ -169,6 +179,8 @@ function openEmployeeModal(id) {
 
   document.getElementById("edit_emp_name").value = emp.name || "";
   document.getElementById("edit_emp_role").value = emp.role || "master";
+  document.getElementById("edit_emp_email").value = emp.email || "";
+  document.getElementById("edit_emp_invite_status").textContent = "";
   document.getElementById("edit_emp_pin").value = "";
   document.getElementById("edit_emp_pin").placeholder = emp.pin ? "Оставьте пустым, чтобы не менять" : "Новый PIN";
   document.getElementById("edit_emp_phone").value = emp.phone || "";
@@ -199,13 +211,17 @@ function closeEmployeeModal() {
 
 async function saveEmployeeFromModal() {
   if (!_currentEditEmployeeId) return;
-  const emp = (data.employees || []).find(e => String(e.id) === String(_currentEditEmployeeId));
-  if (!emp) return;
+  const employeeIndex = (data.employees || []).findIndex(e => String(e.id) === String(_currentEditEmployeeId));
+  if (employeeIndex < 0) return;
+  const emp = data.employees[employeeIndex];
+  const previous = { ...emp };
 
   const name = document.getElementById("edit_emp_name").value.trim();
+  const email = (document.getElementById("edit_emp_email")?.value || "").trim().toLowerCase();
   const pin = document.getElementById("edit_emp_pin").value.trim();
 
   if (!name) return alert("Введите ФИО");
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return alert("Проверьте email сотрудника.");
   if (pin && pin.length < 4) return alert("PIN должен быть не короче 4 символов");
 
   // Проверка на дубликат PIN у других сотрудников
@@ -224,16 +240,36 @@ async function saveEmployeeFromModal() {
 
   emp.name = name;
   emp.role = document.getElementById("edit_emp_role").value;
+  emp.email = email;
   if (pin) emp.pin = pin;
   emp.phone = document.getElementById("edit_emp_phone").value.trim();
   emp.note = document.getElementById("edit_emp_note").value.trim();
   emp.updatedAt = new Date().toISOString();
 
-  save(true);
+  await saveData(data);
+  const sync = await pushAll(data);
+  if (!sync.ok) {
+    data.employees[employeeIndex] = previous;
+    await saveData(data);
+    return showToast('Не удалось сохранить сотрудника в облаке: ' + sync.error, 'error');
+  }
   renderEmployees();
   closeEmployeeModal();
   showToast("✅ Данные сотрудника обновлены", "success");
   _pendingEmployeeAvatar = null;
+}
+
+async function inviteCurrentEmployee() {
+  if (!_currentEditEmployeeId) return;
+  await sendRusichEmployeeInvite(_currentEditEmployeeId);
+}
+
+async function revokeCurrentEmployeeAccess() {
+  if (!_currentEditEmployeeId) return;
+  if (!confirm('Отозвать email-доступ к приложению у этого сотрудника?')) return;
+  const status = document.getElementById('edit_emp_invite_status');
+  try { await revokeRusichEmployeeAccess(_currentEditEmployeeId, status); }
+  catch (error) { if (status) status.textContent = error.message || 'Не удалось отозвать доступ.'; }
 }
 
 function renderEmployees() {
@@ -243,13 +279,14 @@ function renderEmployees() {
   if (typeof renderWorkspaceCards === 'function') renderWorkspaceCards('employees', list.map(e => `
     <article class="workspace-entity">
       <div class="entity-heading">${getAvatarHtml(e, 40)}<div><h4>${escapeHtml(e.name)}</h4><small>${e.role === 'admin' ? 'Руководитель' : 'Сотрудник'}</small></div></div>
+      <div class="entity-meta"><span>Email для входа</span><b>${escapeHtml(e.email || 'Не привязан')}</b></div>
       <div class="entity-meta"><span>Телефон</span><b>${escapeHtml(e.phone || '—')}</b></div>
       ${e.note ? `<p class="hint">${escapeHtml(e.note)}</p>` : ''}
       <div class="entity-actions"><button class="action" onclick="openEmployeeModal('${escapeHtml(e.id)}')">Редактировать</button>
       <button class="action danger" onclick="delEmployee('${escapeHtml(e.id)}')">Удалить</button></div>
     </article>`), 'Сотрудников пока нет');
   if (list.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:#888;padding:20px;">Пока нет сотрудников. Добавьте первого.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:#888;padding:20px;">Пока нет сотрудников. Добавьте первого.</td></tr>`;
     return;
   }
   tbody.innerHTML = list.map(e => {
@@ -261,6 +298,7 @@ function renderEmployees() {
       <td>${escapeHtml(e.name)}</td>
       <td><span class="badge ${roleClass}">${roleLabel}</span></td>
       <td>${e.pin ? "Настроен" : "—"}</td>
+      <td>${escapeHtml(e.email) || "—"}</td>
       <td>${escapeHtml(e.phone) || "—"}</td>
       <td>${escapeHtml(e.note) || "—"}</td>
       <td style="display:flex; gap:4px;">
@@ -276,43 +314,20 @@ function getAuthSession() { try { const raw = localStorage.getItem(AUTH_KEY); if
 function setAuthSession(emp) { localStorage.setItem(AUTH_KEY, JSON.stringify({ id: emp.id, name: emp.name, role: emp.role, loggedAt: new Date().toISOString() })); }
 function clearAuthSession() { localStorage.removeItem(AUTH_KEY); }
 function getCurrentUser() {
-  const session = getAuthSession(); if (!session) return null;
-
-  // Проверка на удаленного сотрудника
-  const isDeleted = (data.deleted?.employees || []).includes(String(session.id));
-  if (isDeleted) {
-    clearAuthSession();
+  if (window.__rusichAppAuthReady !== true) return null;
+  const user = window.__rusichAppUser || null;
+  if (!user) return null;
+  if ((data.deleted?.employees || []).includes(String(user.id))) {
+    window.__rusichAppAuthReady = false;
+    window.__rusichAppUser = null;
     return null;
   }
-
-  if (!data.employees || !Array.isArray(data.employees) || data.employees.length === 0) return session;
-  const emp = data.employees.find(e => String(e.id) === String(session.id));
-  return emp || session;
+  return user;
 }
 function isAdmin() { const user = getCurrentUser(); return user && user.role === "admin"; }
 
-async function doLogin() {
-  const name = (document.getElementById("login_name").value || "").trim();
-  const pin = (document.getElementById("login_pin").value || "").trim();
-  const errEl = document.getElementById("login_error");
-  errEl.textContent = "";
-  if (!name || !pin) { errEl.textContent = "Введите ФИО и PIN"; return; }
-  let emp = (data.employees || []).find(e => e.name && e.name.toLowerCase() === name.toLowerCase() && e.pin === pin);
-  if (!emp) {
-    errEl.textContent = "Проверка через облако..."; errEl.style.color = "#b7791f";
-    try { const sb = await initCloud(); if (sb) { const { data: remote, error } = await sb.from("employees").select("*"); if (!error && remote && remote.length > 0) { data.employees = remote; await saveData(data); emp = remote.find(e => e.name && e.name.toLowerCase() === name.toLowerCase() && e.pin === pin); } } } catch (e) { console.error("Ошибка запроса к облаку:", e); }
-  }
-  errEl.textContent = ""; errEl.style.color = "";
-  if (!emp) { errEl.textContent = "Неверные ФИО или PIN"; return; }
-
-  // Проверка на удаленного сотрудника
-  const isDeleted = (data.deleted?.employees || []).includes(String(emp.id));
-  if (isDeleted) {
-    errEl.textContent = "Этот сотрудник был удалён. Вход запрещён.";
-    return;
-  }
-
-  setAuthSession(emp); showApp();
+async function doLogin(event) {
+  return requestRusichLogin(event);
 }
 
 function showApp() {
@@ -370,35 +385,25 @@ function hideApp() {
   document.body.classList.remove("is-master", "is-admin");
 }
 
-function doLogout() {
+async function doLogout() {
   if (!confirm("Выйти из приложения?")) return;
   if (typeof detachRusichPushOnLogout === 'function') detachRusichPushOnLogout();
   if (window._realtimeChannel) {
     window._realtimeChannel.unsubscribe();
     window._realtimeChannel = null;
   }
+  try { const sb = await initCloud(); if (sb?.auth) await sb.auth.signOut(); } catch (error) { console.warn("Не удалось завершить Auth-сессию:", error); }
+  window.__rusichAppAuthReady = false;
+  window.__rusichAppUser = null;
   clearAuthSession();
-  document.getElementById("login_name").value = "";
-  document.getElementById("login_pin").value = "";
-  document.getElementById("login_error").textContent = "";
+  const email = document.getElementById("login_email"); if (email) email.value = "";
+  const status = document.getElementById("login_error"); if (status) status.textContent = "";
   hideApp();
 }
 
 function checkSession() {
-  const session = getAuthSession();
-  if (session && session.id) {
-    const empExists = (data.employees || []).some(e => String(e.id) === String(session.id));
-    if (!empExists && data.employees.length > 0) {
-      clearAuthSession();
-      console.warn("Сессия удалённого сотрудника сброшена.");
-    }
-  }
-
-  let user = getCurrentUser();
-  if (!user) {
-    const session = getAuthSession();
-    if (session && session.id) { user = session; }
-  }
+  const user = getCurrentUser();
+  if (!user) clearAuthSession();
 
   // Прячем экран загрузки
   const splash = document.getElementById("splash_screen");

@@ -1,6 +1,12 @@
 project_id = "kjiybjmisztrwymkwwsg"
 
+[auth]
+enable_signup = false
+
 [functions.invite-wb-analytics-user]
+verify_jwt = true
+
+[functions.invite-rusich-employee]
 verify_jwt = true
 
 # The assistant validates the user via Supabase Auth and checks the owner allowlist.

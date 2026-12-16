@@ -9,7 +9,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Ювелирка">
+<meta name="apple-mobile-web-app-title" content="РУСИЧЪ v.2">
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <link rel="stylesheet" href="src/styles.css">
 <link rel="stylesheet" href="src/workspace.css">
@@ -39,18 +39,16 @@
   <div style="background: rgba(255,255,255,0.02); border: 1px solid var(--border-light); padding: 48px; border-radius: var(--r-xl); width: 100%; max-width: 400px; text-align: center; box-shadow: var(--float-2);">
 <h1 style="font-family: var(--font-head); font-size: 28px; letter-spacing: 4px; text-transform: uppercase; color: #fff; margin-bottom: 8px;">РУСИЧЪ v.2</h1>
     <h2 style="font-size: 11px; color: rgba(255,255,255,0.4); letter-spacing: 3px; text-transform: uppercase; margin-bottom: 32px;">Вход в систему</h2>
-    <div style="display: flex; flex-direction: column; gap: 16px; text-align: left;">
+    <form id="app_auth_form" onsubmit="doLogin(event)" style="display: flex; flex-direction: column; gap: 16px; text-align: left;">
       <div>
-        <label style="font-size: 10px; color: rgba(255,255,255,0.5); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 6px; display: block;">ФИО</label>
-        <input id="login_name" type="text" placeholder="Иван Петров" autocomplete="username" aria-label="ФИО сотрудника" onkeydown="if(event.key==='Enter')document.getElementById('login_pin').focus()" style="width: 100%; padding: 14px 16px; background: #fff; color: #09090b; border: none; border-radius: var(--r-md); font-size: 14px; font-family: var(--font-body); outline: none;">
+        <label for="login_email" style="font-size: 10px; color: rgba(255,255,255,0.5); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 6px; display: block;">Рабочая почта</label>
+        <input id="login_email" type="email" placeholder="name@example.com" autocomplete="email" aria-label="Рабочая почта" required style="width: 100%; padding: 14px 16px; background: #fff; color: #09090b; border: none; border-radius: var(--r-md); font-size: 14px; font-family: var(--font-body); outline: none;">
       </div>
-      <div>
-        <label style="font-size: 10px; color: rgba(255,255,255,0.5); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 6px; display: block;">PIN-код</label>
-        <input id="login_pin" type="password" placeholder="••••" inputmode="numeric" maxlength="6" autocomplete="current-password" aria-label="PIN-код" onkeydown="if(event.key==='Enter')doLogin()" style="width: 100%; padding: 14px 16px; background: #fff; color: #09090b; border: none; border-radius: var(--r-md); font-size: 14px; font-family: var(--font-body); outline: none;">
-      </div>
-      <div id="login_error" style="color: #ef4444; font-size: 12px; min-height: 18px; text-align: center;"></div>
-      <button class="action" onclick="doLogin()" style="width: 100%; padding: 16px; font-size: 12px; margin-top: 8px;">ВОЙТИ</button>
-    </div>
+      <p class="hint" style="margin:0; text-align:center;">Вход по одноразовой ссылке из письма. Самостоятельная регистрация закрыта: доступ выдаёт руководитель.</p>
+      <div id="login_error" aria-live="polite" style="color: rgba(255,255,255,0.72); font-size: 12px; min-height: 36px; text-align: center;"></div>
+      <button id="login_submit" class="action" type="submit" style="width: 100%; padding: 16px; font-size: 12px; margin-top: 8px;">ОТПРАВИТЬ ССЫЛКУ ДЛЯ ВХОДА</button>
+    </form>
+    <div id="login_profile_link" hidden style="display:grid; gap:12px; margin-top:16px; text-align:left;"></div>
   </div>
 </div>
 <link rel="stylesheet" href="src/ai-assistant.css">

@@ -155,13 +155,10 @@ async function deleteTombstonedEmployees(ids) {
   if (!employeeIds.length) return { ok: true, count: 0 };
   const sb = await initCloud();
   if (!sb) return { ok: false, error: 'Нет клиента Supabase' };
-  for (let offset = 0; offset < employeeIds.length; offset += 500) {
-    const batch = employeeIds.slice(offset, offset + 500);
-    const { error } = await sb.from('employees').delete().in('id', batch);
-    if (error) return { ok: false, error: error.message };
-    const { data: remaining, error: verifyError } = await sb.from('employees').select('id').in('id', batch);
-    if (verifyError) return { ok: false, error: 'Не удалось проверить удаление сотрудников: ' + verifyError.message };
-    if (remaining?.length) return { ok: false, error: `Удаление сотрудников не подтверждено: ${remaining.map(row => row.id).join(', ')}` };
+  if (getCurrentUser()?.role !== 'admin') return { ok: true, count: 0 };
+  for (const employeeId of employeeIds) {
+    const { data, error } = await sb.rpc('rusich_app_delete_employee', { p_employee_id: employeeId });
+    if (error || !data?.ok) return { ok: false, error: error?.message || `Не удалось удалить сотрудника ${employeeId}` };
   }
   return { ok: true, count: employeeIds.length };
 }
@@ -241,6 +238,15 @@ async function runAutosync(dataGetter, dataSetter) {
 
     // 8) Применяем tombstones — удаляем всё, что помечено.
     merged = applyTombstones(merged, latestDeletes.data);
+
+    // A legacy local cache can contain every employee PIN. For employee
+    // accounts, the filtered employees_app result is authoritative; do not
+    // merge unfiltered local employee rows back into the browser.
+    if (getCurrentUser()?.accessRole === 'employee') {
+      merged.employees = (pullRes.data.employees || []).filter(employee =>
+        !(latestDeletes.data.employees || []).includes(String(employee.id))
+      );
+    }
 
     // 9) Обновляем updatedAt у локальных данных.
     merged = stampUpdatedAt(merged);

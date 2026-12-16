@@ -8,6 +8,9 @@ async function initApp() {
     data = loaded || JSON.parse(JSON.stringify(EMPTY_DATA));
     ensureDeletedStruct(data);
     stampUpdatedAt(data);
+    const appAuthorized = await restoreRusichAppSession();
+    checkSession();
+    if (!appAuthorized) return;
     renderAll();
     if (typeof renderIndividualOrderMaterialSelect === 'function') renderIndividualOrderMaterialSelect();
     if (typeof renderIndividualOrders === 'function') renderIndividualOrders();

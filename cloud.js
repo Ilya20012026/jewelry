@@ -43,11 +43,6 @@ async function initCloud() {
     try {
       const mod = await import('https://esm.sh/@supabase/supabase-js@2');
       _sb = mod.createClient(SUPABASE_URL, SUPABASE_KEY);
-      _sb.auth.onAuthStateChange(event => {
-        if (event === 'PASSWORD_RECOVERY') {
-          window.dispatchEvent(new Event('rusich-password-recovery'));
-        }
-      });
       _sbReady = true;
       console.log('☁️ Supabase подключён');
       return _sb;
@@ -194,6 +189,27 @@ async function pushAll(localData) {
   const summary = {};
   const failures = [];
   for (const table of TABLES) {
+    const currentUser = getCurrentUser();
+    if (table === 'employees') {
+      if (currentUser?.role !== 'admin') {
+        summary[table] = 'пропущено (только руководитель может менять)';
+        continue;
+      }
+      const employeeRows = (localData.employees || []).map(cleanRow);
+      if (!employeeRows.length) { summary[table] = 0; continue; }
+      const { data: result, error } = await sb.rpc('rusich_app_save_employees', { p_rows: employeeRows });
+      if (error || !result?.ok) {
+        const message = error?.message || 'Не удалось сохранить карточки сотрудников';
+        summary[table] = `ОШИБКА: ${message}`;
+        failures.push(`${table}: ${message}`);
+      } else summary[table] = result.count;
+      continue;
+    }
+    // Employee sessions may read company settings but only managers may write them.
+    if (table === 'settings' && currentUser?.role !== 'admin') {
+      summary[table] = 'пропущено (только руководитель может менять)';
+      continue;
+    }
     // Пропускаем таблицы Wildberries (начинающиеся с "wb_")
     if (table.startsWith('wb_')) {
       console.log(`⏭️ Пропуск таблицы ${table} (Wildberries)`);
@@ -242,10 +258,12 @@ async function pullAll() {
     const rows = [];
     let tableError = null;
     for (let offset = 0; ; offset += 1000) {
-      let query = sb.from(table).select('*');
+      let query = table === 'employees'
+        ? sb.from('employees_app').select('employee')
+        : sb.from(table).select('*');
       if (table === 'chat_participants') {
         query = query.order('chat_id', { ascending: true }).order('employee_id', { ascending: true });
-      } else {
+      } else if (table !== 'employees') {
         query = query.order('id', { ascending: true });
       }
       const { data, error } = await query.range(offset, offset + 999)
@@ -254,7 +272,9 @@ async function pullAll() {
         tableError = error.message;
         break;
       }
-      const page = data || [];
+      const page = table === 'employees'
+        ? (data || []).map(item => item.employee).filter(Boolean)
+        : (data || []);
       rows.push(...page);
       if (page.length < 1000) break;
     }
@@ -322,7 +342,7 @@ async function initRealtime(onDataChanged) {
   const tablesToWatch = [
     'materials', 'products', 'cycles', 'opokas',
     'batches', 'stock', 'archive', 'tasks',
-    'employees', 'groups', 'chats', 'messages', 'chat_participants', 'chat_reads', 'notifications', 'board_tasks', 'supplies'
+    'groups', 'chats', 'messages', 'chat_participants', 'chat_reads', 'notifications', 'board_tasks', 'supplies'
   ];
 
   const channel = sb.channel('realtime-sync');

@@ -32,16 +32,16 @@
     const sb = await client();
     const { data: session } = await sb.auth.getSession();
     const token = session?.session?.access_token;
-    if (!token) throw new Error('Войдите в учётную запись руководителя Supabase.');
+    if (!token) throw new Error('Сессия приложения завершилась. Войдите в РУСИЧЪ по ссылке из письма.');
     const response = await fetch(SUPABASE_URL + '/functions/v1/rusich-assistant', {
       method: 'POST', headers: { Authorization: 'Bearer ' + token, apikey: SUPABASE_KEY, 'Content-Type': 'application/json' },
       body: JSON.stringify({ action, ...payload })
     });
     let result;
     try { result = await response.json(); } catch (_) { throw new Error('Сервер помощника недоступен.'); }
-    if (!response.ok || result.error) {
-      const errors = { owner_required: 'Доступ только владельцу защищённой аналитики.', openai_not_configured: 'На сервере ещё не настроен ключ OpenAI API.',
-        rate_limit: 'Достигнут часовой лимит запросов.', admin_pin_required: 'Нужен действующий PIN руководителя.' };
+      if (!response.ok || result.error) {
+      const errors = { owner_required: 'Помощник доступен только руководителям приложения.', openai_not_configured: 'На сервере ещё не настроен ключ OpenAI API.',
+        rate_limit: 'Достигнут часовой лимит запросов.' };
       throw new Error(errors[result.error] || 'Не удалось выполнить запрос. Проверьте подключение сервера.');
     }
     return result;
@@ -58,22 +58,8 @@
   }
   function loginForm() {
     body.replaceChildren();
-    notice('Войдите в защищённую учётную запись руководителя. PIN приложения останется прежним.');
-    const form = el('form', undefined, 'ai-form');
-    const email = el('input'); email.type = 'email'; email.placeholder = 'Email руководителя'; email.required = true; email.autocomplete = 'username';
-    const password = el('input'); password.type = 'password'; password.placeholder = 'Пароль Supabase'; password.required = true; password.autocomplete = 'current-password';
-    const submit = el('button', 'Войти'); submit.type = 'submit';
-    form.append(email, password, submit); body.append(form);
-    form.onsubmit = async e => {
-      e.preventDefault(); submit.disabled = true;
-      try {
-        const sb = await client();
-        const { error } = await sb.auth.signInWithPassword({ email: email.value.trim(), password: password.value });
-        password.value = '';
-        if (error) throw new Error('Не удалось войти.');
-        await ensureOwner(); renderTab(currentTab);
-      } catch (err) { notice(err.message); } finally { submit.disabled = false; }
-    };
+    notice('Сессия завершена. Войдите в РУСИЧЪ по ссылке из письма, затем откройте помощника снова.');
+    body.append(button('Обновить вход', () => location.reload()));
   }
   function renderChat() {
     body.replaceChildren();
@@ -104,18 +90,19 @@
         for (const p of result.proposals || []) {
           const card = el('div', undefined, 'ai-proposal');
           const requestId = crypto.randomUUID();
-          card.append(el('strong', ({ task: 'Задача', reminder: 'Напоминание', code: 'Предложение по коду' })[p.kind] + ' · ' + p.title),
+          card.append(el('strong', ({ task: 'Задача', reminder: 'Напоминание', code: 'Предложение по коду', invite: 'Приглашение сотруднику' })[p.kind] + ' · ' + p.title),
             el('p', p.details || ''), el('small', [p.due_at, p.responsible].filter(Boolean).join(' · ')));
           if (p.path && p.content) {
             const preview = el('details');
             preview.append(el('summary', 'Проверить файл · ' + p.path), el('pre', p.content));
             card.append(preview);
           }
-          const confirm = button('Подтвердить', async () => {
+          const confirm = button(p.kind === 'invite' ? 'Отправить приглашение' : 'Подтвердить', async () => {
             confirm.disabled = true;
             try {
               const r = await request('confirm', { proposal: p, request_id: requestId });
               card.append(el('p', r.note || 'Сохранено.'));
+              if (r.ok === false) { confirm.disabled = false; return; }
               if (r.note?.includes('PR не создан')) confirm.disabled = false;
             }
             catch (err) { card.append(el('p', err.message)); confirm.disabled = false; }
@@ -173,8 +160,8 @@
       };
       body.append(button('Подключить push к моему профилю', async () => {
         const user = getCurrentUser();
-        if (!user?.pin || user.role !== 'admin') return notice('Войдите как руководитель.');
-        try { await request('link_push', { employee: String(user.id), pin: String(user.pin) }); notice('Профиль уведомлений подключён. Проверьте push в настройках устройства.'); }
+        if (!user || user.role !== 'admin') return notice('Войдите как руководитель.');
+        try { await request('link_push'); notice('Профиль уведомлений подключён. Проверьте push в настройках устройства.'); }
         catch (err) { notice(err.message); }
       }));
     } catch (err) { body.replaceChildren(); notice(err.message); }
