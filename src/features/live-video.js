@@ -113,7 +113,9 @@
       const { data, error } = await sb.functions.invoke('rusich-video-token', {
         body: { display_name: String(user.name || user.username || '').slice(0, 80) },
       });
-      if (error || !data?.server_url || !data?.token) throw new Error(error?.message || data?.error || 'VIDEO_UNAVAILABLE');
+      // Supabase's invoke() error message is generic for non-2xx responses;
+      // prefer the function's explicit code so the UI can explain missing setup.
+      if (error || !data?.server_url || !data?.token) throw new Error(data?.error || error?.message || 'VIDEO_UNAVAILABLE');
 
       room = new client.Room({ adaptiveStream: true, dynacast: true });
       room.on(client.RoomEvent.TrackSubscribed, (track, _publication, participant) => attachTrack(track, participant));
