@@ -43,6 +43,11 @@ async function initCloud() {
     try {
       const mod = await import('https://esm.sh/@supabase/supabase-js@2');
       _sb = mod.createClient(SUPABASE_URL, SUPABASE_KEY);
+      _sb.auth.onAuthStateChange(event => {
+        if (event === 'PASSWORD_RECOVERY') {
+          window.dispatchEvent(new Event('rusich-password-recovery'));
+        }
+      });
       _sbReady = true;
       console.log('☁️ Supabase подключён');
       return _sb;
