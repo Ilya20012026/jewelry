@@ -57,7 +57,10 @@
         };
         throw new Error(errors[statusErrors[result.status]] || `OpenAI вернул ошибку ${Number(result.status) || 'неизвестную'}. Проверьте ключ и настройки API в Supabase.`);
       }
-      throw new Error(errors[result.error] || 'Не удалось выполнить запрос. Проверьте подключение сервера.');
+      const code = typeof result.error === 'string' ? result.error.replace(/[^a-z0-9_-]/gi, '').slice(0, 60) : '';
+      throw new Error(errors[result.error] || (code
+        ? `Сервер помощника вернул ошибку «${code}»${result.status ? ` (${Number(result.status)})` : ''}.`
+        : 'Не удалось выполнить запрос. Проверьте подключение сервера.'));
     }
     return result;
   }
