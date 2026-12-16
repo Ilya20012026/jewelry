@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'supabase/functions/rusich-assistant/**'
+      - 'supabase/config.toml'
       - '.github/workflows/deploy-rusich-assistant.yml'
   workflow_dispatch:
 

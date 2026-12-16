@@ -5,7 +5,6 @@ enable_signup = false
 
 [auth.email]
 enable_signup = false
-magic_link_enabled = false
 
 [functions.invite-wb-analytics-user]
 verify_jwt = true
