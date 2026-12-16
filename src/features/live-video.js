@@ -115,7 +115,11 @@
       });
       // Supabase's invoke() error message is generic for non-2xx responses;
       // prefer the function's explicit code so the UI can explain missing setup.
-      if (error || !data?.server_url || !data?.token) throw new Error(data?.error || error?.message || 'VIDEO_UNAVAILABLE');
+      let failureCode = data?.error;
+      if (error && !failureCode && error.context && typeof error.context.json === 'function') {
+        try { failureCode = (await error.context.json())?.error; } catch (_) { /* use the SDK error below */ }
+      }
+      if (error || !data?.server_url || !data?.token) throw new Error(failureCode || error?.message || 'VIDEO_UNAVAILABLE');
 
       room = new client.Room({ adaptiveStream: true, dynacast: true });
       room.on(client.RoomEvent.TrackSubscribed, (track, _publication, participant) => attachTrack(track, participant));
