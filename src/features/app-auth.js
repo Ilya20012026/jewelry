@@ -162,7 +162,16 @@ function showRusichCredentialSetup() {
 
 function toggleRusichOwnerFirstLogin() {
   const panel = document.getElementById('owner_first_login');
-  if (panel) panel.hidden = !panel.hidden;
+  if (!panel) return;
+  const opening = panel.hidden;
+  panel.hidden = !opening;
+  for (const id of ['login_credentials', 'login_password_wrap', 'login_help', 'login_submit']) {
+    const node = document.getElementById(id);
+    if (node) node.hidden = opening;
+  }
+  const toggle = document.getElementById('owner_first_login_toggle');
+  if (toggle) toggle.textContent = opening ? 'НАЗАД КО ВХОДУ' : 'ПЕРВЫЙ ВХОД РУКОВОДИТЕЛЯ';
+  if (opening) document.getElementById('owner_first_login_email')?.focus();
 }
 
 async function requestRusichOwnerFirstLogin() {
