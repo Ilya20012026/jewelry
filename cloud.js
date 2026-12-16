@@ -80,6 +80,16 @@ function cleanRow(row) {
   return out;
 }
 
+function normalizeCloudRow(table, row) {
+  const out = cleanRow(row);
+  // Older local shift records predate the end-of-shift checklist column and
+  // may contain an explicit null. Supabase requires a JSON array here.
+  if (table === 'shifts' && (out.end_checklist === null || out.end_checklist === undefined)) {
+    out.end_checklist = [];
+  }
+  return out;
+}
+
 // НОВАЯ ФУНКЦИЯ: Умная отправка (если колонки нет в базе - вырезаем и пробуем снова)
 async function safeUpsert(sb, table, rows) {
   let attempts = 0;
@@ -219,7 +229,7 @@ async function pushAll(localData) {
 
     const rows = (localData[table] || [])
       .filter(row => table !== 'archive' || !isServerWbArchiveRow(row))
-      .map(cleanRow);
+      .map(row => normalizeCloudRow(table, row));
     if (rows.length === 0) { summary[table] = 0; continue; }
 
     let tableFailed = null;
