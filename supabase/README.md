@@ -20,7 +20,7 @@ Supabase Auth сейчас настроен без custom SMTP. Штатный �
 
 ## Безопасность и публикация
 
-- Не храните `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_SECRET_KEYS`, SMTP credentials, `OPENAI_API_KEY` или WB-токены в клиентском коде.
+- Не храните `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_SECRET_KEYS`, SMTP credentials, AI-provider secrets (`OPENAI_API_KEY`, `GROQ_API_KEY`, `CLOUDFLARE_API_TOKEN`) или WB-токены в клиентском коде.
 - Публикуемый Supabase key допускается только в браузере; RLS и Auth allowlist обязательны.
 - Перед применением миграции сверяйте `project_id` и список текущих миграций; не применяйте её в Yvelirika.
 - После обновления схемы публикуйте GitHub Pages и разворачивайте Edge Functions в том же релизе.
@@ -28,4 +28,4 @@ Supabase Auth сейчас настроен без custom SMTP. Штатный �
 
 ## Исторические изменения
 
-Предыдущие миграции WB, чатов, смен и производственных таблиц остаются в `migrations/` для истории проекта. Не запускайте их повторно, если Supabase уже зарегистрировал соответствующие версии. GitHub Actions для релиза использует `SUPABASE_ACCESS_TOKEN` и `OPENAI_API_KEY`; `WB_TOKEN` и `RUSICH_GITHUB_TOKEN` добавляются только при настроенных функциях. Значения секретов не добавляйте в исходники или чат.
+Предыдущие миграции WB, чатов, смен и производственных таблиц остаются в `migrations/` для истории проекта. Не запускайте их повторно, если Supabase уже зарегистрировал соответствующие версии. GitHub Actions для AI-помощника использует `SUPABASE_ACCESS_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` и `CLOUDFLARE_API_TOKEN`; `WB_TOKEN` и `RUSICH_GITHUB_TOKEN` добавляются только при настроенных функциях. Значения секретов не добавляйте в исходники или чат.

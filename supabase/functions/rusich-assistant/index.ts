@@ -307,14 +307,20 @@ async function authenticate(req:Request) {
 }
 async function runChat(owner:string,input:Record<string,any>) {
   const configuredProvider=(Deno.env.get("AI_PROVIDER")||"auto").trim().toLowerCase();
+  const cloudflareToken=Deno.env.get("CLOUDFLARE_API_TOKEN");
+  const cloudflareAccount=(Deno.env.get("CLOUDFLARE_ACCOUNT_ID")||"").trim();
   const groqKey=Deno.env.get("GROQ_API_KEY");
   const openaiKey=Deno.env.get("OPENAI_API_KEY");
-  const provider=configuredProvider==="auto"?(groqKey?"groq":"openai"):configuredProvider;
-  if(!["groq","openai"].includes(provider)) return {error:"ai_provider_invalid"};
-  const key=provider==="groq"?groqKey:openaiKey;
-  if(!key) return {error:"ai_provider_not_configured",provider};
-  const endpoint=provider==="groq"?"https://api.groq.com/openai/v1/responses":"https://api.openai.com/v1/responses";
-  const model=Deno.env.get("AI_MODEL")||(provider==="groq"?"openai/gpt-oss-20b":"gpt-4.1-mini");
+  const cloudflareReady=!!cloudflareToken&&/^[a-f0-9]{32}$/i.test(cloudflareAccount);
+  const provider=configuredProvider==="auto"?(cloudflareReady?"cloudflare":groqKey?"groq":"openai"):configuredProvider;
+  if(!["cloudflare","groq","openai"].includes(provider)) return {error:"ai_provider_invalid"};
+  const key=provider==="cloudflare"?cloudflareToken:provider==="groq"?groqKey:openaiKey;
+  if(!key || (provider==="cloudflare"&&!cloudflareReady)) return {error:"ai_provider_not_configured",provider};
+  const endpoint=provider==="cloudflare"
+    ?`https://api.cloudflare.com/client/v4/accounts/${cloudflareAccount}/ai/v1/responses`
+    :provider==="groq"?"https://api.groq.com/openai/v1/responses":"https://api.openai.com/v1/responses";
+  const defaultModel=provider==="cloudflare"?"@cf/openai/gpt-oss-20b":provider==="groq"?"openai/gpt-oss-20b":"gpt-4.1-mini";
+  const model=Deno.env.get("AI_MODEL")||defaultModel;
   if(!await db("rpc/rusich_ai_allow_call","POST",{p_user:owner})) return {error:"rate_limit"};
   const profile=await db("rusich_ai_profiles?select=preferences&user_id=eq."+owner);
   const pref=profile[0]?.preferences||{};
@@ -426,9 +432,14 @@ Deno.serve(async req=>{
     if(input.action==="status") {
       const profiles=await db("rusich_ai_profiles?select=preferences&user_id=eq."+owner);
       const configuredProvider=(Deno.env.get("AI_PROVIDER")||"auto").trim().toLowerCase();
-      const provider=configuredProvider==="auto"?(Deno.env.get("GROQ_API_KEY")?"groq":"openai"):configuredProvider;
-      const configured=provider==="groq"?!!Deno.env.get("GROQ_API_KEY"):provider==="openai"?!!Deno.env.get("OPENAI_API_KEY"):false;
-      return reply({configured,provider,model:Deno.env.get("AI_MODEL")||(provider==="groq"?"openai/gpt-oss-20b":"gpt-4.1-mini"),name:profiles[0]?.preferences?.name||""});
+      const cfToken=Deno.env.get("CLOUDFLARE_API_TOKEN");
+      const cfAccount=(Deno.env.get("CLOUDFLARE_ACCOUNT_ID")||"").trim();
+      const cfReady=!!cfToken&&/^[a-f0-9]{32}$/i.test(cfAccount);
+      const groqReady=!!Deno.env.get("GROQ_API_KEY");
+      const provider=configuredProvider==="auto"?(cfReady?"cloudflare":groqReady?"groq":"openai"):configuredProvider;
+      const configured=provider==="cloudflare"?cfReady:provider==="groq"?groqReady:provider==="openai"?!!Deno.env.get("OPENAI_API_KEY"):false;
+      const model=Deno.env.get("AI_MODEL")||(provider==="cloudflare"?"@cf/openai/gpt-oss-20b":provider==="groq"?"openai/gpt-oss-20b":"gpt-4.1-mini");
+      return reply({configured,provider,model,name:profiles[0]?.preferences?.name||""});
     }
     if(input.action==="chat") return reply(await runChat(owner,input));
     if(input.action==="confirm") return reply(await confirmAction(owner,input,req.headers.get("Authorization")||""));

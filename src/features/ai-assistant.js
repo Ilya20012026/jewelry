@@ -42,14 +42,13 @@
     if (!response.ok || result.error) {
       const errors = {
         owner_required: 'Помощник доступен только руководителям приложения.',
-        openai_not_configured: 'На сервере ещё не настроен ключ OpenAI API.',
         ai_provider_not_configured: 'На сервере не задан ключ выбранного ИИ-сервиса.',
         ai_provider_invalid: 'В настройках сервера указан неизвестный ИИ-сервис.',
         rate_limit: 'Достигнут часовой лимит запросов.',
         openai_auth_failed: 'ИИ-сервис отклонил сохранённый ключ (401). Проверьте соответствующий секрет в Supabase → Edge Functions → Secrets.',
         openai_access_denied: 'OpenAI отказал в доступе (403). Проверьте права ключа, проект и оплату API.',
         openai_model_unavailable: 'Модель помощника недоступна для этого API-проекта (404).',
-        openai_quota_exceeded: 'У API OpenAI закончился лимит или баланс (429).',
+        openai_quota_exceeded: 'ИИ-сервис ограничил запросы или исчерпал бесплатную квоту (429).',
         openai_bad_request: 'OpenAI отклонил параметры запроса (400). Обновите страницу и попробуйте ещё раз.'
       };
       if (result.error === 'openai_request_failed' || result.error === 'ai_provider_request_failed') {
@@ -57,8 +56,8 @@
           400: 'openai_bad_request', 401: 'openai_auth_failed', 403: 'openai_access_denied',
           404: 'openai_model_unavailable', 429: 'openai_quota_exceeded'
         };
-        const providerName = result.provider === 'groq' ? 'Groq' : 'OpenAI';
-        if (Number(result.status) === 429) throw new Error(`${providerName} достиг лимита API-запросов. Попробуйте позже или проверьте лимит бесплатного тарифа.`);
+        const providerName = result.provider === 'cloudflare' ? 'Cloudflare Workers AI' : result.provider === 'groq' ? 'Groq' : 'OpenAI';
+        if (Number(result.status) === 429) throw new Error(`${providerName} ограничил запросы или исчерпал квоту. Попробуйте позже.`);
         const known = errors[statusErrors[result.status]];
         throw new Error(known
           ? known.replace('OpenAI', providerName)
@@ -79,9 +78,11 @@
     }
     const status = await request('status');
     dialog.querySelector('.ai-header strong').textContent = status.name || 'ИИ-помощник';
-    if (!status.configured) throw new Error(status.provider === 'groq'
-      ? 'Ключ Groq ещё не настроен в секретах сервера.'
-      : 'Ключ OpenAI ещё не настроен на сервере.');
+    if (!status.configured) throw new Error(status.provider === 'cloudflare'
+      ? 'Cloudflare Workers AI ещё не подключён: задайте Account ID и API token в секретах сервера.'
+      : status.provider === 'groq'
+        ? 'Ключ Groq ещё не настроен в секретах сервера.'
+        : 'Ключ OpenAI ещё не настроен на сервере.');
   }
   function loginForm() {
     body.replaceChildren();

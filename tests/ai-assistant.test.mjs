@@ -4,8 +4,9 @@ import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
 
 let handler;
+const testEnv = { SUPABASE_URL: 'https://example.test', SUPABASE_SERVICE_ROLE_KEY: 'service', OPENAI_API_KEY: 'test-key', RUSICH_GITHUB_TOKEN: 'github-test' };
 globalThis.Deno = {
-  env: { get: name => ({ SUPABASE_URL: 'https://example.test', SUPABASE_SERVICE_ROLE_KEY: 'service', OPENAI_API_KEY: 'test-key', RUSICH_GITHUB_TOKEN: 'github-test' })[name] },
+  env: { get: name => testEnv[name] },
   serve: fn => { handler = fn; }
 };
 const source = await readFile(new URL('../supabase/functions/rusich-assistant/index.ts', import.meta.url), 'utf8');
@@ -19,7 +20,7 @@ function mockServer(grant = 'owner', extra = () => undefined) {
     const result = extra(String(url), options);
     if (result) return result;
     if (String(url).includes('/auth/v1/user')) return json({ id: 'owner-id' });
-    if (String(url).includes('wb_analytics_access')) return json(grant ? [{ access_role: grant }] : []);
+    if (String(url).includes('rusich_app_access')) return json(grant ? [{ active: true, access_role: grant }] : []);
     return json([]);
   };
   return calls;
@@ -43,9 +44,9 @@ test('owner status is verified server-side', async () => {
   try {
     const calls = mockServer();
     const response = await invoke({ action: 'status' });
-    assert.deepEqual(await response.json(), { configured: true, name: '' });
+    assert.deepEqual(await response.json(), { configured: true, provider: 'openai', model: 'gpt-4.1-mini', name: '' });
     assert.ok(calls[0].url.includes('/auth/v1/user'));
-    assert.ok(calls[1].url.includes('wb_analytics_access'));
+    assert.ok(calls[1].url.includes('rusich_app_access'));
   } finally { globalThis.fetch = originalFetch; }
 });
 test('invalid reminder cannot be written and code requests never execute', async () => {
@@ -79,6 +80,39 @@ test('chat only sends projected source fields to OpenAI', async () => {
     assert.equal(requests.length, 2);
     assert.ok(!JSON.stringify(requests).includes('secret-pin'));
   } finally { globalThis.fetch = originalFetch; }
+});
+test('Cloudflare Workers AI uses its account endpoint and keeps app data server-side', async () => {
+  const saved = { ...testEnv };
+  try {
+    delete testEnv.OPENAI_API_KEY;
+    testEnv.AI_PROVIDER = 'cloudflare';
+    testEnv.CLOUDFLARE_API_TOKEN = 'cloudflare-test-token';
+    testEnv.CLOUDFLARE_ACCOUNT_ID = '1234567890abcdef1234567890abcdef';
+    let round = 0;
+    const calls = mockServer('owner', (url, options) => {
+      if (url.includes('rusich_ai_allow_call')) return json(true);
+      if (url.includes('/accounts/1234567890abcdef1234567890abcdef/ai/v1/responses')) {
+        round++;
+        assert.equal(new Headers(options.headers).get('authorization'), 'Bearer cloudflare-test-token');
+        const request = JSON.parse(options.body);
+        assert.equal(request.model, '@cf/openai/gpt-oss-20b');
+        assert.equal(request.store, false);
+        return json(round === 1 ? { output: [{ type: 'function_call', call_id: 'cf1', name: 'read_data',
+          arguments: JSON.stringify({ source: 'products', from: '', to: '', offset: 0, limit: 10 }) }] }
+          : { output: [{ type: 'message', content: [{ type: 'output_text', text: 'Товаров два' }] }] });
+      }
+      if (url.includes('/rest/v1/products?')) return json([{ id: '1', name: 'Крест', pin: 'secret-pin' }]);
+    });
+    const response = await invoke({ action: 'chat', question: 'Сколько изделий?' });
+    assert.equal((await response.json()).answer, 'Товаров два');
+    const requests = calls.filter(c => c.url.includes('/ai/v1/responses'));
+    assert.equal(requests.length, 2);
+    assert.ok(!JSON.stringify(requests).includes('secret-pin'));
+  } finally {
+    for (const key of Object.keys(testEnv)) delete testEnv[key];
+    Object.assign(testEnv, saved);
+    globalThis.fetch = originalFetch;
+  }
 });
 test('confirmed code changes create a draft PR in the designated repository only', async () => {
   try {
