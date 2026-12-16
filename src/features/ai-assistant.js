@@ -39,9 +39,24 @@
     });
     let result;
     try { result = await response.json(); } catch (_) { throw new Error('Сервер помощника недоступен.'); }
-      if (!response.ok || result.error) {
-      const errors = { owner_required: 'Помощник доступен только руководителям приложения.', openai_not_configured: 'На сервере ещё не настроен ключ OpenAI API.',
-        rate_limit: 'Достигнут часовой лимит запросов.' };
+    if (!response.ok || result.error) {
+      const errors = {
+        owner_required: 'Помощник доступен только руководителям приложения.',
+        openai_not_configured: 'На сервере ещё не настроен ключ OpenAI API.',
+        rate_limit: 'Достигнут часовой лимит запросов.',
+        openai_auth_failed: 'OpenAI отклонил сохранённый ключ (401). Руководителю нужно проверить OPENAI_API_KEY в Supabase → Edge Functions → Secrets.',
+        openai_access_denied: 'OpenAI отказал в доступе (403). Проверьте права ключа, проект и оплату API.',
+        openai_model_unavailable: 'Модель помощника недоступна для этого API-проекта (404).',
+        openai_quota_exceeded: 'У API OpenAI закончился лимит или баланс (429).',
+        openai_bad_request: 'OpenAI отклонил параметры запроса (400). Обновите страницу и попробуйте ещё раз.'
+      };
+      if (result.error === 'openai_request_failed') {
+        const statusErrors = {
+          400: 'openai_bad_request', 401: 'openai_auth_failed', 403: 'openai_access_denied',
+          404: 'openai_model_unavailable', 429: 'openai_quota_exceeded'
+        };
+        throw new Error(errors[statusErrors[result.status]] || `OpenAI вернул ошибку ${Number(result.status) || 'неизвестную'}. Проверьте ключ и настройки API в Supabase.`);
+      }
       throw new Error(errors[result.error] || 'Не удалось выполнить запрос. Проверьте подключение сервера.');
     }
     return result;
