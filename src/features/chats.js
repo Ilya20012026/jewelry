@@ -547,9 +547,9 @@ async function addChatParticipant() {
     const user = getCurrentUser();
     try {
       const sb = await initCloud();
-      if (!sb || !user?.pin || user.role !== 'admin') throw new Error('Нет доступа к серверу');
+      if (!sb || user.role !== 'admin') throw new Error('Нет доступа к серверу');
       const { data: result, error } = await sb.rpc('rusich_invite_task_chat_member', {
-        p_admin: String(user.id), p_pin: user.pin, p_chat: String(chatId), p_employee: String(empId)
+        p_chat: String(chatId), p_employee: String(empId)
       });
       if (error || !result?.ok) throw new Error('Не удалось подтвердить приглашение');
     } catch (error) { showToast(error.message, 'error'); return; }

@@ -205,7 +205,11 @@ async function pushAll(localData) {
         summary[table] = 'пропущено (только руководитель может менять)';
         continue;
       }
-      const employeeRows = (localData.employees || []).map(cleanRow);
+      const employeeRows = (localData.employees || []).map(employee => {
+        const row = cleanRow(employee);
+        delete row.pin; // Retired credential; never send stale offline PIN fields.
+        return row;
+      });
       if (!employeeRows.length) { summary[table] = 0; continue; }
       const { data: result, error } = await sb.rpc('rusich_app_save_employees', { p_rows: employeeRows });
       if (error || !result?.ok) {

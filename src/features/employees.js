@@ -77,11 +77,6 @@ async function addEmployee() {
   const email = (document.getElementById("emp_email")?.value || "").trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return alert("Введите email сотрудника для приглашения.");
   const role = document.getElementById("emp_role").value;
-  const pin = document.getElementById("emp_pin").value.trim();
-  if (!pin) return alert("Введите PIN");
-  if (pin.length < 4) return alert("PIN должен быть не короче 4 символов");
-  const existing = (data.employees || []).find(e => e.pin && e.pin === pin);
-  if (existing) return alert("Такой PIN уже используется сотрудником: " + existing.name);
 
   let avatar_url = null;
   if (_pendingEmployeeAvatar) {
@@ -99,14 +94,13 @@ async function addEmployee() {
     name,
     role,
     email,
-    pin,
     phone: document.getElementById("emp_phone").value.trim(),
     note: document.getElementById("emp_note").value.trim(),
     avatar_url,
     updatedAt: new Date().toISOString()
   });
 
-  ["emp_name","emp_email","emp_phone","emp_note","emp_pin","emp_avatar"].forEach(id => {
+  ["emp_name","emp_email","emp_phone","emp_note","emp_avatar"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.value = "";
   });
@@ -182,8 +176,6 @@ function openEmployeeModal(id) {
   document.getElementById("edit_emp_role").value = emp.role || "master";
   document.getElementById("edit_emp_email").value = emp.email || "";
   document.getElementById("edit_emp_invite_status").textContent = "";
-  document.getElementById("edit_emp_pin").value = "";
-  document.getElementById("edit_emp_pin").placeholder = emp.pin ? "Оставьте пустым, чтобы не менять" : "Новый PIN";
   document.getElementById("edit_emp_phone").value = emp.phone || "";
   document.getElementById("edit_emp_note").value = emp.note || "";
 
@@ -219,15 +211,11 @@ async function saveEmployeeFromModal() {
 
   const name = document.getElementById("edit_emp_name").value.trim();
   const email = (document.getElementById("edit_emp_email")?.value || "").trim().toLowerCase();
-  const pin = document.getElementById("edit_emp_pin").value.trim();
+  const emailChanged = String(previous.email || '').trim().toLowerCase() !== email;
 
   if (!name) return alert("Введите ФИО");
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return alert("Проверьте email сотрудника.");
-  if (pin && pin.length < 4) return alert("PIN должен быть не короче 4 символов");
-
-  // Проверка на дубликат PIN у других сотрудников
-  const existing = pin && (data.employees || []).find(e => e.pin && e.pin === pin && String(e.id) !== String(emp.id));
-  if (existing) return alert("Такой PIN уже используется сотрудником: " + existing.name);
+  if (previous.email && emailChanged && !email) return alert("Чтобы сменить почту входа, укажите новый email сотрудника.");
 
   // Загрузка нового аватара, если есть
   if (_pendingEmployeeAvatar) {
@@ -239,10 +227,21 @@ async function saveEmployeeFromModal() {
     }
   }
 
+  if (previous.email && emailChanged) {
+    try {
+      const sb = await initCloud();
+      if (!sb) throw new Error('Нет соединения с Supabase.');
+      const { data: available, error } = await sb.rpc('rusich_app_employee_email_available', {
+        p_employee_id: String(emp.id), p_email: email
+      });
+      if (error || available !== true) throw new Error('Эта почта уже связана с другим сотрудником или доступна только владельцу.');
+    } catch (error) { return showToast(error.message || 'Не удалось проверить новую почту.', 'error'); }
+  }
+
   emp.name = name;
   emp.role = document.getElementById("edit_emp_role").value;
   emp.email = email;
-  if (pin) emp.pin = pin;
+  delete emp.pin;
   emp.phone = document.getElementById("edit_emp_phone").value.trim();
   emp.note = document.getElementById("edit_emp_note").value.trim();
   emp.updatedAt = new Date().toISOString();
@@ -254,9 +253,24 @@ async function saveEmployeeFromModal() {
     await saveData(data);
     return showToast('Не удалось сохранить сотрудника в облаке: ' + sync.error, 'error');
   }
+  if (emailChanged && previous.email) {
+    try {
+      const sb = await initCloud();
+      if (!sb) throw new Error('Нет соединения с Supabase.');
+      const { error } = await sb.rpc('rusich_app_revoke_employee', { p_employee_id: String(emp.id) });
+      if (error) throw new Error('Не удалось отозвать старый доступ. Измените почту только после проверки прав руководителя.');
+    } catch (error) {
+      data.employees[employeeIndex] = previous;
+      await saveData(data);
+      await pushAll(data);
+      return showToast(error.message || 'Не удалось безопасно изменить почту.', 'error');
+    }
+  }
   renderEmployees();
   closeEmployeeModal();
-  showToast("✅ Данные сотрудника обновлены", "success");
+  showToast(emailChanged && previous.email
+    ? "Почта изменена, старый вход отозван. Откройте редактирование и отправьте сотруднику новое приглашение."
+    : "✅ Данные сотрудника обновлены", emailChanged && previous.email ? "warn" : "success");
   _pendingEmployeeAvatar = null;
 }
 
@@ -287,7 +301,7 @@ function renderEmployees() {
       <button class="action danger" onclick="delEmployee('${escapeHtml(e.id)}')" title="Уволить сотрудника и отозвать вход">Уволить / удалить</button></div>
     </article>`), 'Сотрудников пока нет');
   if (list.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:#888;padding:20px;">Пока нет сотрудников. Добавьте первого.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:#888;padding:20px;">Пока нет сотрудников. Добавьте первого.</td></tr>`;
     return;
   }
   tbody.innerHTML = list.map(e => {
@@ -298,7 +312,6 @@ function renderEmployees() {
       <td>${avatarHtml}</td>
       <td>${escapeHtml(e.name)}</td>
       <td><span class="badge ${roleClass}">${roleLabel}</span></td>
-      <td>${e.pin ? "Настроен" : "—"}</td>
       <td>${escapeHtml(e.email) || "—"}</td>
       <td>${escapeHtml(e.phone) || "—"}</td>
       <td>${escapeHtml(e.note) || "—"}</td>

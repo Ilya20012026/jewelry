@@ -62,25 +62,23 @@ function chatWorkspaceEnsure() {
       pins: (data.chats || []).filter(c => c.pinned).map(c => c.id), folders: []
     });
   }
-  if (chatWorkspaceCloudStarted || !user.pin || typeof initCloud !== 'function') return chatWorkspacePrefs;
+  if (chatWorkspaceCloudStarted || typeof initCloud !== 'function') return chatWorkspacePrefs;
   chatWorkspaceCloudStarted = true;
   const revision = chatWorkspaceRevision;
-  if (user.pin) {
-    (async () => {
-      try {
-        const sb = await initCloud(); if (!sb) return;
-        if (localStorage.getItem('rusich_chat_pending_' + owner)) {
-          if (chatWorkspaceOwner === owner) chatWorkspaceSave();
-          return;
-        }
-        const { data: result, error } = await sb.rpc('rusich_chat_preferences_get', { p_employee: owner, p_pin: user.pin });
-        if (error || !result?.ok || !result.preferences || chatWorkspaceOwner !== owner || chatWorkspaceRevision !== revision) return;
-        chatWorkspacePrefs = chatWorkspaceNormalize(result.preferences);
-        localStorage.setItem('rusich_chat_workspace_' + owner, JSON.stringify(chatWorkspacePrefs));
-        renderChats();
-      } catch (_) { /* Local organization remains available offline. */ }
-    })();
-  }
+  (async () => {
+    try {
+      const sb = await initCloud(); if (!sb) return;
+      if (localStorage.getItem('rusich_chat_pending_' + owner)) {
+        if (chatWorkspaceOwner === owner) chatWorkspaceSave();
+        return;
+      }
+      const { data: result, error } = await sb.rpc('rusich_chat_preferences_get');
+      if (error || !result?.ok || !result.preferences || chatWorkspaceOwner !== owner || chatWorkspaceRevision !== revision) return;
+      chatWorkspacePrefs = chatWorkspaceNormalize(result.preferences);
+      localStorage.setItem('rusich_chat_workspace_' + owner, JSON.stringify(chatWorkspacePrefs));
+      renderChats();
+    } catch (_) { /* Local organization remains available offline. */ }
+  })();
   return chatWorkspacePrefs;
 }
 function chatWorkspaceSave() {
@@ -94,12 +92,10 @@ function chatWorkspaceSave() {
     localStorage.setItem('rusich_chat_workspace_' + owner, JSON.stringify(snapshot));
     localStorage.setItem('rusich_chat_pending_' + owner, String(revision));
   } catch (_) {}
-  if (!user.pin || typeof initCloud !== 'function') return;
+  if (typeof initCloud !== 'function') return;
   chatWorkspaceSaveChain = chatWorkspaceSaveChain.then(async () => {
     const sb = await initCloud(); if (!sb) throw new Error('offline');
-    const { data: result, error } = await sb.rpc('rusich_chat_preferences_save', {
-      p_employee: owner, p_pin: user.pin, p_preferences: snapshot
-    });
+    const { data: result, error } = await sb.rpc('rusich_chat_preferences_save', { p_preferences: snapshot });
     if (error || !result?.ok) throw new Error('sync');
     if (localStorage.getItem('rusich_chat_pending_' + owner) === String(revision)) localStorage.removeItem('rusich_chat_pending_' + owner);
   }).catch(() => { showToast('Папки и закрепления сохранены на устройстве. Синхронизация не удалась.', 'warn'); });
@@ -213,30 +209,26 @@ function requestChatDestruction(mode) {
   document.getElementById('chat_confirm_description').textContent = mode === 'clear'
     ? 'Все сообщения будут удалены для участников. Чат и участники останутся.'
     : 'Чат и его сообщения будут удалены для всех участников.';
-  document.getElementById('chat_confirm_pin').value = '';
   document.getElementById('chat_confirm_error').textContent = '';
   dialog.showModal();
 }
 function closeChatDestruction() {
   document.getElementById('chat_confirm_dialog').close();
-  document.getElementById('chat_confirm_pin').value = '';
   chatDestructiveAction = null;
 }
 async function confirmChatDestruction() {
   const action = chatDestructiveAction, user = getCurrentUser();
-  const pin = document.getElementById('chat_confirm_pin').value.trim();
   const errorEl = document.getElementById('chat_confirm_error');
   const button = document.getElementById('chat_confirm_submit');
   if (!action || user?.role !== 'admin') return;
-  if (!/^\d{4,12}$/.test(pin)) { errorEl.textContent = 'Введите действующий PIN руководителя.'; return; }
-  button.disabled = true; errorEl.textContent = 'Проверяем PIN…';
+  button.disabled = true; errorEl.textContent = 'Проверяем права руководителя…';
   try {
     const sb = await initCloud(); if (!sb) throw new Error('Нет соединения с сервером.');
     const { data: result, error } = await sb.rpc(action.mode === 'clear' ? 'rusich_clear_chat' : 'rusich_delete_chat',
-      { p_employee: String(user.id), p_pin: pin, p_chat: action.id });
+      { p_chat: action.id });
     if (error) throw new Error('Не удалось выполнить действие на сервере.');
-    if (!result?.ok) throw new Error(result?.error === 'invalid_pin_or_limit'
-      ? 'Неверный PIN или превышено число попыток. Повторите позже.' : 'Чат недоступен для этого действия.');
+    if (!result?.ok) throw new Error(result?.error === 'protected_or_missing' || result?.error === 'missing_chat'
+      ? 'Чат не найден или это системный чат, который нельзя удалить.' : 'Чат недоступен для этого действия.');
     data.messages = (data.messages || []).filter(m => String(m.chat_id) !== action.id);
     data.chat_reads = (data.chat_reads || []).filter(r => String(r.chat_id) !== action.id);
     if (action.mode === 'delete') {

@@ -55,7 +55,7 @@ jobs:
         run: |
           for attempt in {1..60}; do
             if curl --fail --silent --show-error https://ilya20012026.github.io/jewelry/src/features/app-auth.js \
-              | grep -q "RUSICH_APP_AUTH_VERSION = '20261216'"; then
+              | grep -q "RUSICH_APP_AUTH_VERSION = '20261217-auth-session'"; then
               echo "Matching email-auth client is live." >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi

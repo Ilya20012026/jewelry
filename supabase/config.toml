@@ -29,3 +29,7 @@ verify_jwt = false
 # then returns a short-lived token scoped to the single shared video room.
 [functions.rusich-video-token]
 verify_jwt = false
+
+# The function validates the user's Supabase session and employee allowlist itself.
+[functions.rusich-push]
+verify_jwt = false

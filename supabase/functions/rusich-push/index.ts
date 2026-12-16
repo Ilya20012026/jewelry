@@ -1,4 +1,5 @@
 import webpush from "npm:web-push@3.6.7";
+import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const base = Deno.env.get("SUPABASE_URL")!;
 const service = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -18,6 +19,26 @@ async function db(path: string, method = "GET", body?: unknown, extra: Record<st
   if (!res.ok) throw new Error("Database request failed: " + res.status);
   const text = await res.text();
   return text ? JSON.parse(text) : null;
+}
+function publishableKey(): string | null {
+  const legacy = Deno.env.get("SUPABASE_ANON_KEY");
+  if (legacy) return legacy;
+  try {
+    const keys = JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS") || "{}");
+    return typeof keys.default === "string" ? keys.default : null;
+  } catch { return null; }
+}
+async function authorizedEmployee(req: Request, requestedId: string): Promise<boolean> {
+  const match = (req.headers.get("authorization") || "").match(/^Bearer\s+(.+)$/i);
+  const key = publishableKey();
+  if (!match || !key) return false;
+  const client = createClient(base, key, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  });
+  const { data, error } = await client.auth.getUser(match[1]);
+  if (error || !data.user) return false;
+  const access = (await db("rusich_app_access?select=employee_id,active&user_id=eq." + encodeURIComponent(data.user.id)))[0];
+  return !!access?.active && String(access.employee_id || "") === requestedId;
 }
 function validEndpoint(value: unknown): value is string {
   try {
@@ -90,12 +111,9 @@ Deno.serve(async req => {
     }
     if (!["subscribe", "unsubscribe", "test"].includes(input.action)) return reply({ error: "Unknown action" }, 400);
     const employee = String(input.employeeId || "");
-    const pin = String(input.pin || "");
-    if (!employee || employee.length > 100 || !/^\d{4,12}$/.test(pin)) return reply({ error: "Invalid credentials" }, 400);
-    const rows = await db("employees?id=eq." + encodeURIComponent(employee) + "&select=pin");
-    if (!rows[0]) return reply({ error: "Invalid credentials" }, 403);
+    if (!employee || employee.length > 100) return reply({ error: "Invalid credentials" }, 400);
+    if (!await authorizedEmployee(req, employee)) return reply({ error: "auth_required" }, 401);
     if (!await db("rpc/rusich_push_allow_attempt", "POST", { p_employee: employee })) return reply({ error: "Too many attempts" }, 429);
-    if (String(rows[0].pin || "") !== pin) return reply({ error: "Invalid credentials" }, 403);
     const sub = input.subscription;
     if (!validEndpoint(sub?.endpoint)) {
       let host = "";

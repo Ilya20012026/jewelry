@@ -3,12 +3,16 @@ const RUSICH_PUSH_URL = 'https://kjiybjmisztrwymkwwsg.supabase.co/functions/v1/r
 const RUSICH_PUSH_LOCAL = 'rusich_push_employee_v1';
 let rusichPushPrepared = null;
 async function rusichPushRequest(payload) {
+  const sb = await initCloud();
+  const { data: sessionData } = await sb?.auth?.getSession?.() || {};
+  const accessToken = sessionData?.session?.access_token;
+  if (payload.action !== 'key' && !accessToken) throw new Error('Войдите в приложение, чтобы настроить push-уведомления.');
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15000);
   let response;
   try {
     response = await fetch(RUSICH_PUSH_URL, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: controller.signal
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}) }, body: JSON.stringify(payload), signal: controller.signal
     });
   } finally { clearTimeout(timeout); }
   const result = await response.json().catch(() => ({}));
@@ -17,9 +21,10 @@ async function rusichPushRequest(payload) {
       unsupported_push_service: 'Сервер не поддерживает службу push этого браузера' + (result.host ? ' (' + result.host + ')' : '') + '. Сообщите это имя службы для диагностики.',
       invalid_subscription: 'Браузер вернул некорректную подписку.',
       subscription_not_registered: 'Подписка отсутствует на сервере. Подключите уведомления заново.',
+      auth_required: 'Войдите в приложение заново и повторите настройку уведомлений.',
       push_delivery_failed: 'Служба push не приняла тест. Код: ' + (result.providerStatus || 'нет ответа') + '.'
     };
-    throw new Error(errors[result.error] || (response.status === 429 ? 'Слишком много попыток. Повторите позже.' : response.status === 403 ? 'Неверный PIN сотрудника.' : 'Сервис push недоступен.'));
+    throw new Error(errors[result.error] || (response.status === 429 ? 'Слишком много попыток. Повторите позже.' : response.status === 403 ? 'У учётной записи нет доступа к выбранному сотруднику.' : 'Сервис push недоступен.'));
   }
   return result;
 }
@@ -104,10 +109,10 @@ async function prepareRusichPushBrowser() {
       document.getElementById('rusich_push_submit').textContent = 'Включить уведомления';
       document.getElementById('rusich_push_test').disabled = true;
       refreshRusichPushButton();
-      rusichPushStatus('Подписка браузера потеряна. Введите PIN и подключите уведомления заново.', 'error');
+      rusichPushStatus('Подписка браузера потеряна. Подключите уведомления заново.', 'error');
     } else if (!registration) {
       rusichPushStatus('Сервис приложения не запущен. Обновите страницу по HTTPS и повторите.', 'error');
-    } else rusichPushStatus(isRusichPushEnabled() ? 'Уведомления подключены. Введите PIN и нажмите «Проверить push» для тестовой доставки.' : 'Введите PIN и нажмите «Включить уведомления». После подключения можно отправить тест.', '');
+    } else rusichPushStatus(isRusichPushEnabled() ? 'Уведомления подключены. Нажмите «Проверить push» для тестовой доставки.' : 'Нажмите «Включить уведомления». После подключения можно отправить тест.', '');
   } catch (error) {
     const panel = document.getElementById('rusich_push_panel');
     if (panel && !panel.hidden) {
@@ -127,18 +132,13 @@ function closeRusichPushPanel() {
     else panel.removeAttribute?.('open');
     panel.hidden = true;
   }
-  const pin = document.getElementById('rusich_push_pin');
-  if (pin) pin.value = '';
   document.getElementById('chat_notifications_button')?.setAttribute('aria-expanded', 'false');
   document.getElementById('chat_notifications_button')?.focus();
 }
 async function saveRusichPush() {
   const user = getCurrentUser();
-  const pinInput = document.getElementById('rusich_push_pin');
   const submit = document.getElementById('rusich_push_submit');
-  const pin = (pinInput?.value || '').trim();
   if (!user || !rusichPushSupported()) return rusichPushStatus('Войдите в приложение в поддерживаемом браузере.', 'error');
-  if (!/^\d{4,12}$/.test(pin)) { rusichPushStatus('Введите действующий PIN сотрудника.', 'error'); pinInput?.focus(); return; }
   if (!rusichPushPrepared) return rusichPushStatus('Подождите загрузки настроек push или откройте панель заново.', 'error');
   const enabled = isRusichPushEnabled();
   submit.disabled = true;
@@ -155,7 +155,7 @@ async function saveRusichPush() {
     let subscription = rusichPushPrepared.subscription;
     if (enabled) {
       if (subscription) {
-        await rusichPushRequest({ action: 'unsubscribe', employeeId: user.id, pin, subscription: subscription.toJSON() });
+        await rusichPushRequest({ action: 'unsubscribe', employeeId: user.id, subscription: subscription.toJSON() });
         await subscription.unsubscribe();
       }
       localStorage.removeItem(RUSICH_PUSH_LOCAL);
@@ -165,11 +165,10 @@ async function saveRusichPush() {
     } else {
       if (!subscription) subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: pushKeyBytes(key) });
       rusichPushPrepared.subscription = subscription;
-      await rusichPushRequest({ action: 'subscribe', employeeId: user.id, pin, subscription: subscription.toJSON() });
+      await rusichPushRequest({ action: 'subscribe', employeeId: user.id, subscription: subscription.toJSON() });
       localStorage.setItem(RUSICH_PUSH_LOCAL, String(user.id));
       rusichPushStatus('Уведомления включены на этом устройстве.', 'success');
     }
-    pinInput.value = '';
     submit.textContent = isRusichPushEnabled() ? 'Отключить уведомления' : 'Включить уведомления';
     const test = document.getElementById('rusich_push_test');
     if (test) test.disabled = !isRusichPushEnabled();
@@ -188,9 +187,7 @@ function rusichPushError(error) {
 }
 async function testRusichPush() {
   const user = getCurrentUser();
-  const pinInput = document.getElementById('rusich_push_pin');
-  const pin = (pinInput?.value || '').trim();
-  if (!user || !/^\d{4,12}$/.test(pin)) { rusichPushStatus('Введите действующий PIN сотрудника.', 'error'); pinInput?.focus(); return; }
+  if (!user) { rusichPushStatus('Войдите в приложение и повторите попытку.', 'error'); return; }
   const button = document.getElementById('rusich_push_test');
   button.disabled = true;
   rusichPushStatus('Отправляем тест на это устройство…', 'busy');
@@ -204,8 +201,7 @@ async function testRusichPush() {
       submit.textContent = 'Включить уведомления';
       throw new Error('В браузере нет подписки. Подключите уведомления заново.');
     }
-    await rusichPushRequest({ action: 'test', employeeId: user.id, pin, subscription: subscription.toJSON() });
-    pinInput.value = '';
+    await rusichPushRequest({ action: 'test', employeeId: user.id, subscription: subscription.toJSON() });
     rusichPushStatus('Служба push приняла тест. Проверьте шторку уведомлений Android.', 'success');
   } catch (error) {
     if (error?.message?.includes('Подписка отсутствует на сервере')) {

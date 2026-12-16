@@ -1,5 +1,5 @@
 // Shared, invite-only username/password authentication for the whole application.
-const RUSICH_APP_AUTH_VERSION = '20261216-credentials';
+const RUSICH_APP_AUTH_VERSION = '20261217-auth-session';
 
 function setRusichLoginStatus(message, isError = false) {
   const status = document.getElementById('login_error');
@@ -92,9 +92,8 @@ async function restoreRusichAppSession() {
     return false;
   }
 
-  // Pull employee records only through the PIN-filtering view. Old local
-  // caches may still contain every employee's PIN, so never trust them for
-  // an ordinary employee session.
+  // Read employee cards only through the authenticated view and scrub
+  // credential fields left in old offline caches.
   const { data: employeeRows, error: employeeRowsError } = await sb.from('employees_app').select('employee');
   if (employeeRowsError) {
     setRusichLoginStatus('Не удалось загрузить профиль сотрудников. Обновите приложение и войдите снова.', true);
@@ -112,6 +111,7 @@ async function restoreRusichAppSession() {
     }
     data.employees = [...mergedEmployees.values()];
   }
+  for (const employee of data.employees || []) delete employee.pin;
   if (typeof saveData === 'function') await saveData(data);
 
   if (access.access_role === 'owner' && !access.employee_id) {
@@ -228,7 +228,7 @@ async function inviteRusichEmployee(employeeId, email, statusNode) {
       MANAGER_REQUIRED: 'Приглашать сотрудников может только руководитель.',
       OWNER_REQUIRED_FOR_MANAGER: 'Назначить другого руководителя может только владелец приложения.',
       EMPLOYEE_NOT_FOUND: 'Карточка сотрудника не найдена в облаке. Сначала сохраните её и повторите приглашение.',
-      EMPLOYEE_ALREADY_LINKED: 'К этой карточке уже привязан другой email. Сначала отзовите старый доступ.',
+      EMPLOYEE_ALREADY_LINKED: 'Вход сотрудника ещё привязан к прежней почте. Сначала нажмите «Отозвать email-доступ», затем сохраните новую почту и отправьте приглашение повторно.',
       EMAIL_ALREADY_AUTHORIZED: 'Этот email уже привязан к другому сотруднику.',
       ALREADY_AUTHORIZED: 'Для этого сотрудника такой email уже авторизован.',
       EMAIL_DELIVERY_LIMIT: 'Почтовая отправка Supabase ограничена. Приглашение не отправлено; настройте SMTP и попробуйте позже.',

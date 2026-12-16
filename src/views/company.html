@@ -79,13 +79,13 @@
     <div id="company-employees" class="tab">
       <div class="card">
         <h3>Добавить сотрудника</h3>
+        <p class="hint">Добавлять сотрудников может авторизованный руководитель. Сотрудник получит письмо и сам создаст логин и пароль для входа.</p>
         <div class="row">
           <input id="emp_name" placeholder="ФИО" style="flex:1;">
           <select id="emp_role" style="flex:1;">
             <option value="master">Сотрудник</option>
             <option value="admin">Руководитель</option>
           </select>
-          <input id="emp_pin" placeholder="PIN" maxlength="6" style="width:100px;">
           <input id="emp_email" type="email" placeholder="Почта для входа" autocomplete="email" required style="flex:1;">
           <input id="emp_phone" placeholder="Телефон (опц.)" style="flex:1;">
           <input id="emp_note" placeholder="Комментарий" style="flex:1;">
@@ -101,7 +101,7 @@
         <h3>Список сотрудников</h3>
         <div style="overflow-x:auto;">
           <table>
-            <thead><tr><th>Фото</th><th>ФИО</th><th>Роль</th><th>PIN</th><th>Email входа</th><th>Телефон</th><th>Комментарий</th><th></th></tr></thead>
+            <thead><tr><th>Фото</th><th>ФИО</th><th>Роль</th><th>Email входа</th><th>Телефон</th><th>Комментарий</th><th></th></tr></thead>
             <tbody id="employees_table"></tbody>
           </table>
         </div>
@@ -119,8 +119,6 @@
             <strong>Уведомления на этом устройстве</strong>
             <p>Получайте сообщения, упоминания и назначения задач, даже когда приложение закрыто.</p>
             <p id="rusich_push_status" role="status" aria-live="polite"></p>
-            <label for="rusich_push_pin">Ваш действующий PIN сотрудника</label>
-            <input id="rusich_push_pin" type="password" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="PIN">
             <div class="rusich-push-actions">
               <button id="rusich_push_submit" type="button" class="action" onclick="saveRusichPush()">Включить уведомления</button>
               <button id="rusich_push_test" type="button" class="action" onclick="testRusichPush()" disabled>Проверить push</button>
@@ -187,8 +185,7 @@
       </dialog>
       <dialog id="chat_confirm_dialog" class="chat-workspace-dialog" aria-labelledby="chat_confirm_title">
         <h3 id="chat_confirm_title"></h3><p id="chat_confirm_description"></p>
-        <label for="chat_confirm_pin">PIN руководителя</label>
-        <input id="chat_confirm_pin" type="password" inputmode="numeric" autocomplete="off" maxlength="12">
+        <p class="hint">Действие будет проверено по вашей учётной записи руководителя.</p>
         <p id="chat_confirm_error" role="status" aria-live="polite"></p>
         <div class="chat-dialog-row"><button id="chat_confirm_submit" type="button" class="action danger" onclick="confirmChatDestruction()">Подтвердить</button><button type="button" class="action" onclick="closeChatDestruction()">Отмена</button></div>
       </dialog>
