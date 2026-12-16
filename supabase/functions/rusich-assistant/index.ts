@@ -306,8 +306,15 @@ async function authenticate(req:Request) {
   return grant[0]?.active && ["owner","manager"].includes(grant[0]?.access_role)?String(user.id):null;
 }
 async function runChat(owner:string,input:Record<string,any>) {
-  const key=Deno.env.get("OPENAI_API_KEY");
-  if(!key) return {error:"openai_not_configured"};
+  const configuredProvider=(Deno.env.get("AI_PROVIDER")||"auto").trim().toLowerCase();
+  const groqKey=Deno.env.get("GROQ_API_KEY");
+  const openaiKey=Deno.env.get("OPENAI_API_KEY");
+  const provider=configuredProvider==="auto"?(groqKey?"groq":"openai"):configuredProvider;
+  if(!["groq","openai"].includes(provider)) return {error:"ai_provider_invalid"};
+  const key=provider==="groq"?groqKey:openaiKey;
+  if(!key) return {error:"ai_provider_not_configured",provider};
+  const endpoint=provider==="groq"?"https://api.groq.com/openai/v1/responses":"https://api.openai.com/v1/responses";
+  const model=Deno.env.get("AI_MODEL")||(provider==="groq"?"openai/gpt-oss-20b":"gpt-4.1-mini");
   if(!await db("rpc/rusich_ai_allow_call","POST",{p_user:owner})) return {error:"rate_limit"};
   const profile=await db("rusich_ai_profiles?select=preferences&user_id=eq."+owner);
   const pref=profile[0]?.preferences||{};
@@ -326,11 +333,11 @@ async function runChat(owner:string,input:Record<string,any>) {
   let messages:any[]=[...history,{role:"user",content:question}];
   const proposals:unknown[]=[]; const used=new Set<string>();
   for(let round=0;round<5;round++) {
-    const response=await fetch("https://api.openai.com/v1/responses",{method:"POST",headers:{
+    const response=await fetch(endpoint,{method:"POST",headers:{
       Authorization:"Bearer "+key,"Content-Type":"application/json",
-    },body:JSON.stringify({model:Deno.env.get("OPENAI_MODEL")||"gpt-4.1-mini",instructions,input:messages,
+    },body:JSON.stringify({model,instructions,input:messages,
       tools,max_output_tokens:5000,store:false}),signal:AbortSignal.timeout(55000)});
-    if(!response.ok) return {error:"openai_request_failed",status:response.status};
+    if(!response.ok) return {error:"ai_provider_request_failed",provider,status:response.status};
     const result=await response.json();
     const output=Array.isArray(result.output)?result.output:[];
     const calls=output.filter((x:any)=>x.type==="function_call");
@@ -418,7 +425,10 @@ Deno.serve(async req=>{
     const input=await req.json();
     if(input.action==="status") {
       const profiles=await db("rusich_ai_profiles?select=preferences&user_id=eq."+owner);
-      return reply({configured:!!Deno.env.get("OPENAI_API_KEY"),name:profiles[0]?.preferences?.name||""});
+      const configuredProvider=(Deno.env.get("AI_PROVIDER")||"auto").trim().toLowerCase();
+      const provider=configuredProvider==="auto"?(Deno.env.get("GROQ_API_KEY")?"groq":"openai"):configuredProvider;
+      const configured=provider==="groq"?!!Deno.env.get("GROQ_API_KEY"):provider==="openai"?!!Deno.env.get("OPENAI_API_KEY"):false;
+      return reply({configured,provider,model:Deno.env.get("AI_MODEL")||(provider==="groq"?"openai/gpt-oss-20b":"gpt-4.1-mini"),name:profiles[0]?.preferences?.name||""});
     }
     if(input.action==="chat") return reply(await runChat(owner,input));
     if(input.action==="confirm") return reply(await confirmAction(owner,input,req.headers.get("Authorization")||""));
