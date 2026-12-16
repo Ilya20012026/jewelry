@@ -5,12 +5,13 @@
   function recoveryMarkerPresent() {
     const query = new URLSearchParams(window.location.search);
     const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''));
-    return query.get('type') === 'recovery' || hash.get('type') === 'recovery';
+    return query.get('type') === 'recovery' || hash.get('type') === 'recovery'
+      || query.get('auth_password_reset') === '1';
   }
 
   function clearRecoveryMarker() {
     const cleanUrl = new URL(window.location.href);
-    const authParams = ['type', 'code', 'access_token', 'refresh_token', 'expires_at', 'expires_in', 'token_type', 'error', 'error_code', 'error_description'];
+    const authParams = ['type', 'code', 'access_token', 'refresh_token', 'expires_at', 'expires_in', 'token_type', 'error', 'error_code', 'error_description', 'auth_password_reset'];
     authParams.forEach(key => cleanUrl.searchParams.delete(key));
     if (cleanUrl.hash) {
       const fragment = new URLSearchParams(cleanUrl.hash.slice(1));
@@ -32,7 +33,7 @@
       <form class="rusich-auth-recovery-card" id="rusich_recovery_form">
         <div class="rusich-auth-recovery-brand">РУСИЧЪ</div>
         <h1 id="rusich_recovery_title">Задайте новый пароль</h1>
-        <p>Ссылка подтверждена. Придумайте пароль для защищённого входа в приложение, аналитику WB и ИИ.</p>
+        <p>Придумайте пароль для защищённого входа в аналитику WB и ИИ.</p>
         <label for="rusich_recovery_password">Новый пароль</label>
         <input id="rusich_recovery_password" type="password" autocomplete="new-password" minlength="10" required>
         <label for="rusich_recovery_confirm">Повторите пароль</label>
