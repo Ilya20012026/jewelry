@@ -145,6 +145,19 @@
   <div id="app_views"></div>
 </div>
 <div id="app_modals"></div>
+<dialog id="video_conference_dialog" class="video-conference-dialog" aria-labelledby="video_conference_title">
+  <header class="video-conference-header">
+    <div><h2 id="video_conference_title">Общий видеозал</h2><p id="video_conference_status" role="status" aria-live="polite">Подключаемся…</p></div>
+    <button id="video_conference_close" type="button" class="video-conference-close" aria-label="Выйти из видеоконференции">×</button>
+  </header>
+  <div id="video_conference_grid" class="video-conference-grid" aria-label="Участники видеоконференции"></div>
+  <footer class="video-conference-controls">
+    <button id="video_mic_toggle" type="button" class="action" aria-pressed="true" disabled>Микрофон</button>
+    <button id="video_camera_toggle" type="button" class="action" aria-pressed="true" disabled>Камера</button>
+    <button id="video_screen_toggle" type="button" class="action" aria-pressed="false" disabled>Показать экран</button>
+    <button id="video_leave" type="button" class="action video-leave">Выйти из зала</button>
+  </footer>
+</dialog>
 <script src="db.js"></script>
 <script src="cloud.js"></script>
 <script src="autosync.js"></script>

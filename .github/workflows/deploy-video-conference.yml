@@ -1,0 +1,56 @@
+name: Deploy РУСИЧЪ video conference
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'supabase/functions/rusich-video-token/**'
+      - 'supabase/config.toml'
+      - '.github/workflows/deploy-video-conference.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rusich-video-conference
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      LIVEKIT_URL: ${{ secrets.LIVEKIT_URL }}
+      LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
+      LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
+      PROJECT_REF: kjiybjmisztrwymkwwsg
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.81.3
+      - name: Configure video server and deploy token function
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$SUPABASE_ACCESS_TOKEN" ]]; then
+            echo "::error::Missing repository Actions secret: SUPABASE_ACCESS_TOKEN"
+            exit 1
+          fi
+          if [[ -n "$LIVEKIT_URL$LIVEKIT_API_KEY$LIVEKIT_API_SECRET" ]]; then
+            if [[ -z "$LIVEKIT_URL" || -z "$LIVEKIT_API_KEY" || -z "$LIVEKIT_API_SECRET" ]]; then
+              echo "::error::Set all three secrets: LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET"
+              exit 1
+            fi
+            umask 077
+            secret_file="$(mktemp)"
+            trap 'rm -f "$secret_file"' EXIT
+            printf 'LIVEKIT_URL=%s\nLIVEKIT_API_KEY=%s\nLIVEKIT_API_SECRET=%s\n' \
+              "$LIVEKIT_URL" "$LIVEKIT_API_KEY" "$LIVEKIT_API_SECRET" > "$secret_file"
+            supabase secrets set --project-ref "$PROJECT_REF" --env-file "$secret_file"
+            echo "LiveKit credentials configured for the РУСИЧЪ video room." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Token function will deploy, but the video room stays unavailable until all three LIVEKIT_* repository Actions secrets are configured." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          supabase functions deploy rusich-video-token --project-ref "$PROJECT_REF"

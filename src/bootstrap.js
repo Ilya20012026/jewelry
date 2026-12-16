@@ -18,6 +18,7 @@
     'src/features/calendar.js',
     'src/features/mobile-push.js',
     'src/features/ai-assistant.js',
+    'src/features/live-video.js',
     'src/features/chat-workspace.js',
     'src/features/chats.js',
     'src/features/boards.js',

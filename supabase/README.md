@@ -18,6 +18,10 @@ Supabase Auth сейчас настроен без custom SMTP. Штатный �
 
 В Authentication → URL Configuration должен быть разрешён callback `https://ilya20012026.github.io/jewelry/`. После настройки SMTP проверяйте реальные письма, редирект на приложение и повторный вход через одну и ту же почту.
 
+## Видеоконференция
+
+`rusich-video-token` выдаёт сотруднику короткоживущий LiveKit JWT только после проверки Supabase-сессии и активной карточки в `rusich_app_access`. JWT ограничен комнатой `rusich-main-hall`; API secret остаётся только в Supabase, звонки и записи в приложении не сохраняются. Чтобы включить зал, добавьте в GitHub Actions secrets `LIVEKIT_URL`, `LIVEKIT_API_KEY` и `LIVEKIT_API_SECRET` из проекта LiveKit Build, затем запустите workflow `Deploy РУСИЧЪ video conference`. Без всех трёх значений функция остаётся закрытой, а видеозал не подключается.
+
 ## Безопасность и публикация
 
 - Не храните `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_SECRET_KEYS`, SMTP credentials, AI-provider secrets (`OPENAI_API_KEY`, `GROQ_API_KEY`, `CLOUDFLARE_API_TOKEN`) или WB-токены в клиентском коде.

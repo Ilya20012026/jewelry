@@ -5,6 +5,7 @@
       ['Календарь', 'company', 'calendar', 'calendar'],
       ['Доски задач', 'company', 'boards', 'board', true],
       ['Сообщения', 'company', 'chat', 'chat'],
+      ['Видеоконференция', 'video', '', 'video'],
       ['Архив чатов', 'service', 'archive_chats', 'archive', true],
     ] },
     { title: 'Производство', routes: [
@@ -33,6 +34,7 @@
     calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18"/>',
     board: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16m6-16v16"/>',
     chat: '<path d="M20 11a7 7 0 0 1-7 7H8l-5 3V11a8 8 0 0 1 17 0Z"/>',
+    video: '<rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3z"/>',
     box: '<path d="m12 3 9 5-9 5-9-5 9-5Zm-9 5v8l9 5 9-5V8m-9 5v8"/>',
     layers: '<path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/>',
     truck: '<path d="M3 6h12v11H3zM15 10h4l3 4v3h-7"/><circle cx="7" cy="18" r="2"/><circle cx="18" cy="18" r="2"/>',
@@ -61,6 +63,12 @@
       button.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[icon]}</svg><span></span>`;
       button.querySelector('span').textContent = label;
       button.addEventListener('click', () => {
+        if (main === 'video') {
+          setMenu(false);
+          if (typeof window.openRusichConference === 'function') window.openRusichConference();
+          else window.alert('Видеоконференция ещё загружается. Повторите попытку.');
+          return;
+        }
         showMain(main);
         if (main === 'company') showCompanyTab(tab);
         else if (main === 'service' && ['backup', 'archive_chats', 'shift_settings'].includes(tab)) showServiceTab(tab);

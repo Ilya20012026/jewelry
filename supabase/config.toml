@@ -24,3 +24,8 @@ verify_jwt = false
 # The assistant validates the user via Supabase Auth and checks the owner allowlist.
 [functions.rusich-assistant]
 verify_jwt = false
+
+# The function validates the Supabase session and employee allowlist itself,
+# then returns a short-lived token scoped to the single shared video room.
+[functions.rusich-video-token]
+verify_jwt = false
