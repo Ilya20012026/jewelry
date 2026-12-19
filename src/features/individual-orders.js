@@ -45,47 +45,11 @@ function createIndividualOrder() {
   data.individual_orders = data.individual_orders || []; data.individual_orders.unshift(order);
   _individualOrderMaterials = [];
   ['io_customer','io_phone','io_due','io_item','io_metal','io_weight','io_work','io_total','io_prepay','io_note'].forEach(id => document.getElementById(id).value = '');
-  renderIndividualOrderMaterialRows(); save(); syncIndividualOrderCloud(order); renderIndividualOrders(); printIndividualOrder(order.id);
+  renderIndividualOrderMaterialRows(); save(true); renderIndividualOrders(); printIndividualOrder(order.id);
   showToast(`Создан заказ ${order.receiptNo}`, 'success');
 }
 
-function syncIndividualOrderCloud(order) {
-  const { customer, phone, ...cloudOrder } = order;
-  initCloud().then(sb => sb && sb.from('individual_order_records').upsert({id: Number(order.id), payload: cloudOrder, updated_at: order.updatedAt}, {onConflict:'id'})).then(result => {
-    if (result?.error) console.warn('Заказ сохранён локально, облачная синхронизация ожидает миграцию:', result.error.message);
-  }).catch(error => console.warn('Облачная синхронизация БО-10:', error.message));
-}
-function syncIndividualOrderArchiveCloud(record) {
-  const { customer, ...cloudRecord } = record;
-  initCloud().then(sb => sb && sb.from('individual_order_writeoffs').upsert({id: Number(record.id), payload: cloudRecord, updated_at: new Date().toISOString()}, {onConflict:'id'})).then(result => {
-    if (result?.error) console.warn('Архив БО-10 сохранён локально, облако ожидает миграцию:', result.error.message);
-  }).catch(error => console.warn('Облачная синхронизация журнала БО-10:', error.message));
-}
-
-async function loadIndividualOrdersCloud() {
-  try {
-    const sb = await initCloud(); if (!sb) return;
-    const { data: rows, error } = await sb.from('individual_order_records').select('payload,updated_at').order('id', {ascending:false}).limit(1000);
-    if (error) throw error;
-    data.individual_orders = data.individual_orders || [];
-    for (const row of rows || []) {
-      const order = typeof row.payload === 'string' ? JSON.parse(row.payload) : row.payload;
-      if (!order?.id) continue;
-      const i = data.individual_orders.findIndex(x => String(x.id) === String(order.id));
-      if (i < 0) data.individual_orders.push(order);
-      else if (Date.parse(order.updatedAt || row.updated_at || '') > Date.parse(data.individual_orders[i].updatedAt || '')) data.individual_orders[i] = {...data.individual_orders[i], ...order, customer: data.individual_orders[i].customer || '', phone: data.individual_orders[i].phone || ''};
-    }
-    const { data: archiveRows, error: archiveError } = await sb.from('individual_order_writeoffs').select('payload').order('id', {ascending:false}).limit(2000);
-    if (archiveError) throw archiveError;
-    data.individual_order_archive = data.individual_order_archive || [];
-    for (const row of archiveRows || []) {
-      const entry = typeof row.payload === 'string' ? JSON.parse(row.payload) : row.payload;
-      if (entry?.id && !data.individual_order_archive.some(x => String(x.id) === String(entry.id))) data.individual_order_archive.push(entry);
-    }
-    save(); renderIndividualOrders();
-  } catch (error) { console.warn('БО-10 пока хранится локально; проверьте миграцию individual_order_records:', error.message); }
-}
-
+// Order, material movements and write-off share one durable sync request.
 function completeIndividualOrder(id) {
   if (_individualOrderCompletionInFlight) return;
   const order = (data.individual_orders || []).find(x => String(x.id) === String(id));
@@ -123,7 +87,7 @@ function completeIndividualOrder(id) {
   // write-off record for the same receipt instead of creating duplicates.
   const archiveEntry = {id: Number(order.id), orderId: order.id, receiptNo: order.receiptNo, customer: order.customer, item: order.item, date: order.completedAt, writeOffs, totalCost: RusichAccounting.sumMoney(writeOffs.map(w => w.cost)) || 0};
   if (!data.individual_order_archive.some(row => String(row.orderId) === String(order.id))) data.individual_order_archive.unshift(archiveEntry);
-  save(); syncIndividualOrderCloud(order); syncIndividualOrderArchiveCloud(archiveEntry); renderIndividualOrders(); renderIndividualOrderArchive(); renderMaterials();
+  save(true); renderIndividualOrders(); renderIndividualOrderArchive(); renderMaterials();
   _individualOrderCompletionInFlight = false;
   showToast('Заказ закрыт, списания внесены в отдельный журнал', 'success');
 }

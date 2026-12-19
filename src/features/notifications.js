@@ -115,13 +115,6 @@ async function addNotification(userId, type, title, text, link) {
   // Сохраняем локально и синхронизируем
   save(true);
 
-   // Отправляем в Supabase асинхронно, не блокируя интерфейс
-  setTimeout(() => {
-    if (typeof pushAll === 'function') {
-      pushAll(data).catch(e => console.warn("Синхронизация уведомлений отложена:", e.message));
-    }
-  }, 500);
-
   // Обновляем UI
   renderNotifications();
 
@@ -139,16 +132,7 @@ async function markNotificationRead(id) {
   notification.is_read = true;
   notification.updatedAt = new Date().toISOString();
 
-  save();
-
-  try {
-    const sb = await initCloud();
-    if (sb) {
-      await sb.from('notifications').update({ is_read: true }).eq('id', id);
-    }
-  } catch (e) {
-    console.error("Ошибка обновления уведомления:", e);
-  }
+  save(true);
 
   renderNotifications();
 }
@@ -164,19 +148,7 @@ async function markAllNotificationsRead() {
     notification.updatedAt = new Date().toISOString();
   }
 
-  save();
-
-  try {
-    const sb = await initCloud();
-    if (sb) {
-      await sb.from('notifications')
-        .update({ is_read: true })
-        .eq('user_id', user.id)
-        .eq('is_read', false);
-    }
-  } catch (e) {
-    console.error("Ошибка массового обновления уведомлений:", e);
-  }
+  save(true);
 
   renderNotifications();
 }

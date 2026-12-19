@@ -140,6 +140,7 @@ async function clearData() {
     await dbDelete(DATA_KEY);
     await dbDelete('pre-v2');
     await dbDelete('before-import');
+    await dbDelete('before-conflict');
     localRevision = 0;
   } finally { cacheClosed = false; }
 }

@@ -352,17 +352,11 @@ async function deleteCategory(categoryId) {
         const sb = await initCloud();
         if (!sb) throw new Error('Нет подключения к Supabase');
 
-        // Сначала обнуляем category_id у контрагентов этой категории
-        await sb
-            .from('contractors')
-            .update({ category_id: null })
-            .eq('category_id', categoryId);
-
-        // Затем удаляем саму категорию
+        // PostgreSQL clears category_id in the same transaction as the deletion.
         const { error } = await sb
             .from('contractor_categories')
             .delete()
-            .eq('id', categoryId);
+            .eq('id', categoryId).select('id').single();
 
         if (error) throw error;
 
@@ -405,7 +399,7 @@ async function deleteContractor(contractorId) {
         const { error } = await sb
             .from('contractors')
             .delete()
-            .eq('id', contractorId);
+            .eq('id', contractorId).select('id').single();
 
         if (error) throw error;
 

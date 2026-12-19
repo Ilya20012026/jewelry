@@ -126,6 +126,8 @@ function retryRusichPush() {
   prepareRusichPushBrowser();
 }
 function closeRusichPushPanel() {
+  const legacyPin=document.getElementById('rusich_push_pin');
+  if (legacyPin) legacyPin.value='';
   const panel = document.getElementById('rusich_push_panel');
   if (panel) {
     if (typeof panel.close === 'function' && panel.open) panel.close();

@@ -6,7 +6,7 @@
 const SUPABASE_URL = 'https://kjiybjmisztrwymkwwsg.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_08SQ7121NYScNVQYffjjyg_mj-VWYv-';
 
-const TABLES = ['materials','products','cycles','opokas','batches','stock','archive','tasks','employees','groups','chats','messages','chat_participants','chat_reads','boards','columns','board_tasks','supplies','contractor_categories','contractors','notifications','settings','shifts','wb_promotions','wb_prices','wb_penalties','wb_returns','wb_ad_stats','wb_cards','wb_stocks','wb_funnel'];
+const TABLES = ['individual_order_records','individual_order_writeoffs','materials','products','cycles','opokas','batches','stock','archive','tasks','employees','groups','chats','messages','chat_participants','chat_reads','boards','columns','board_tasks','supplies','contractor_categories','contractors','notifications','settings','shifts','wb_promotions','wb_prices','wb_penalties','wb_returns','wb_ad_stats','wb_cards','wb_stocks','wb_funnel'];
 function chatParticipantKey(chatId, employeeId) {
   return JSON.stringify([String(chatId ?? ''), String(employeeId ?? '')]);
 }
@@ -259,7 +259,7 @@ async function pullAll() {
 
 // A snapshot is kept in the same IndexedDB transaction as the working copy.
 // It represents what this browser actually read, never the latest unconfirmed edit.
-const ATOMIC_TABLES = new Set(['materials','products','cycles','opokas','batches','stock','archive','tasks','groups','supplies','shifts']);
+const ATOMIC_TABLES = new Set(['materials','products','cycles','opokas','batches','stock','archive','tasks','groups','supplies','shifts', 'individual_order_records','individual_order_writeoffs','boards','columns','board_tasks','settings','notifications','chat_reads']);
 const NO_CLIENT_TIME = new Set(['chat_participants','chat_reads','boards','contractors','contractor_categories']);
 function syncCopy(x) { return JSON.parse(JSON.stringify(x)); }
 function syncEqual(a, b) {
@@ -284,17 +284,126 @@ function syncRow(t,row) {
   if (t === 'chat_participants') delete out.id;
   return out;
 }
+const ORDER_LISTS = {individual_order_records:'individual_orders', individual_order_writeoffs:'individual_order_archive'};
+function orderRows(state,t) {
+  const versions = syncIndex(t,state._syncBase?.[t]);
+  return (state[ORDER_LISTS[t]] || []).map(({customer,phone,...payload})=>{
+    const saved = versions.get(String(payload.id));
+    if (saved && syncEqual(saved.payload,payload)) return syncCopy(saved);
+    const row = {id:Number(payload.id),payload};
+    if (!Number.isSafeInteger(row.id)) throw Error('Некорректный номер БО-10');
+    const changed = payload.updatedAt || payload.date || payload.createdAt;
+    if (changed && Number.isFinite(Date.parse(changed))) row.updated_at = new Date(changed).toISOString();
+    return row;
+  });
+}
+function applyOrderRows(state,t,rows) {
+  const list = ORDER_LISTS[t], contacts = syncIndex(t,state[list]);
+  state[list] = rows.map(r=>{
+    const previous = contacts.get(String(r.id));
+    const {customer,phone,...publicFields} = r.payload;
+    if (String(publicFields.id)!==String(r.id)) throw Error('Неверная связь БО-10');
+    const item = {...publicFields};
+    if (previous?.customer !== undefined) item.customer = previous.customer;
+    if (previous?.phone !== undefined) item.phone = previous.phone;
+    return item;
+  }).sort((a,b)=>Number(b.id)-Number(a.id));
+}
+function syncSnapshot(state) {
+  const copy = syncCopy(state);
+  for (const t of Object.keys(ORDER_LISTS)) copy[t] = orderRows(copy,t);
+  return copy;
+}
+// Resolve the entire pending business batch together so that a receipt
+// cannot be accepted separately from its stock movement.
+let syncReview = null;
+function rememberSyncConflict(live,local,remote,markers,issues,user) {
+  syncReview = {live,local,remote,markers,issues,owner:String(user.id)};
+  if (typeof document === 'undefined') return;
+  const btn = document.getElementById('review_changes');
+  if (btn) { btn.hidden=false; btn.textContent='Разобрать конфликты ('+issues.length+')'; }
+}
+function clearSyncReview() {
+  syncReview=null;
+  if (typeof document !== 'undefined') {
+    const btn=document.getElementById('review_changes');
+    if (btn) btn.hidden=true;
+  }
+}
+function conflictDraft(review) {
+  const {local,remote,issues,markers}=review;
+  const draft=syncCopy(local);
+  draft._syncBase ||= {};
+  const affected=new Set(issues.map(x=>x.t));
+  if (issues.some(x=>ATOMIC_TABLES.has(x.t))) {
+    for (const t of ATOMIC_TABLES) affected.add(t);
+  }
+  let pending=0;
+  for (const t of affected) {
+    const old=syncIndex(t,local._syncBase?.[t]);
+    const ids=new Set((markers[t]||[]).map(String));
+    const removed=(local.deleted?.[t]||[]).map(String);
+    const remoteRows=(remote[t]||[]).filter(row=>!ids.has(syncRowKey(t,row)));
+    const replace = id=>ATOMIC_TABLES.has(t) || issues.some(x=>x.t===t && x.id===id);
+    const keep=(local[t]||[]).filter(row=>!replace(syncRowKey(t,row)));
+    const selected=remoteRows.filter(row=>replace(syncRowKey(t,row)));
+    pending+=(local[t]||[]).filter(row=>replace(syncRowKey(t,row)) && !syncEqual(row,old.get(syncRowKey(t,row)))).length;
+    pending+=removed.filter(id=>replace(id)&&!ids.has(id)).length;
+    draft[t]=[...keep,...selected];
+    draft._syncBase[t]=[...[...old].filter(([id])=>!replace(id)).map(([,row])=>row),...syncCopy(selected)];
+    draft.deleted ||= {};
+    draft.deleted[t]=[...new Set([...removed.filter(id=>!replace(id)),...ids])];
+    if (ORDER_LISTS[t]) applyOrderRows(draft,t,draft[t]);
+  }
+  for(const t of Object.keys(ORDER_LISTS)) delete draft[t];
+  return {draft,pending};
+}
+async function reviewSyncChanges() {
+  await syncTail;
+  const r=syncReview;
+  if (!r || r.live!==data || r.owner!==String(getCurrentUser()?.id)) return showToast('Повторите синхронизацию.', 'warn');
+  if (data._syncOutbox?.length || !syncEqual(syncSnapshot(data),r.local)) return showToast('Есть новые изменения. Повторите синхронизацию.', 'warn');
+  const {draft,pending}=conflictDraft(r);
+  const title=r.issues.slice(0,8).map(x=>x.t+' · '+x.id+' · '+x.reason).join('\n');
+  if (!confirm(title+'\n\nПринять облачные версии? Будет отменено локальных изменений: '+pending+'. Связанные операции производства и склада отменяются вместе. Сначала сохранится локальная копия. Отмена оставит всё как есть.')) return;
+  const original=syncCopy(data);
+  await dbSet('before-conflict',original);
+  if (syncReview!==r || !syncEqual(data,original)) return showToast('Данные изменились. Повторите проверку.', 'warn');
+  data=draft;
+  try { await saveData(data); }
+  catch(e) { data=original; throw e; }
+  clearSyncReview();
+  renderAll();
+  window.__scheduleAutosync?.();
+}
+
 function planSync(local, cloud, markers, downloadOnly) {
   const base = local._syncBase || {};
   const next = { ...local, _syncBase: {}, deleted: {} };
   const writes = {}, atomic = [], conflicts = [], initial = [];
   for (const t of TABLES) {
     if (t.startsWith('wb_')) continue;
+    if (t==='contractors' || t==='contractor_categories') {
+      // These collections are written directly with database-generated UUIDs.
+      // A stale local cache must never recreate a physically deleted supplier.
+      next[t]=cloud[t] || [];
+      next._syncBase[t]=next[t];
+      next.deleted[t]=[];
+      writes[t]=[];
+      continue;
+    }
     const before = syncIndex(t,base[t]);
     const rows = syncIndex(t,local[t]);
     const remote = syncIndex(t,cloud[t]);
     const deleted = new Set((markers[t] || []).map(String));
     const localDeleted = new Set((local.deleted?.[t] || []).map(String));
+    // A confirmed removal can later be explicitly revoked by a manager.
+    // Do not push this device's old marker back over the re-invitation.
+    if (t==='chat_participants') {
+      for (const id of local._syncRemovedMembers || []) {
+        if (!deleted.has(id) && remote.has(id)) localDeleted.delete(id);
+      }
+    }
     const allDeleted = new Set([...deleted,...localDeleted]);
     next.deleted[t] = [...allDeleted];
     next[t] = [];
@@ -311,14 +420,26 @@ function planSync(local, cloud, markers, downloadOnly) {
       if (authoritative) {
         next.deleted[t] = next.deleted[t].filter(k => k !== id);
       } else if (allDeleted.has(id)) {
-        if (deleted.has(id) && pending && old) conflicts.push(t+' '+id+' удалено');
+        if (deleted.has(id) && pending && old) conflicts.push({t,id,reason:'удалено'});
         if (!downloadOnly && !deleted.has(id) && ATOMIC_TABLES.has(t)) {
-          if (server && !syncEqual(old,server)) conflicts.push(t+' '+id+' изменено перед удалением');
+          if (server && !syncEqual(old,server)) conflicts.push({t,id,reason:'изменено перед удалением'});
           else atomic.push({ table:t,id,before:old || null,after:null });
         } else if (!deleted.has(id) && old) next._syncBase[t].push(old);
         continue;
       }
       if (server) next._syncBase[t].push(server);
+      if (server && current && t==='chat_reads') {
+        if (Date.parse(server.read_at)>=Date.parse(current.read_at)) { next[t].push(server); continue; }
+        next[t].push(current);
+        if (!downloadOnly) atomic.push({table:t,id,before:server,after:syncRow(t,current)});
+        continue;
+      }
+      if (server && current && t==='notifications' && (server.is_read || current.is_read)) {
+        const merged={...server,is_read:true};
+        next[t].push(merged);
+        if (!downloadOnly && !server.is_read) atomic.push({table:t,id,before:server,after:merged});
+        continue;
+      }
       if (authoritative || !pending || syncEqual(current,server)) {
         if (server) next[t].push(server);
         continue;
@@ -326,6 +447,10 @@ function planSync(local, cloud, markers, downloadOnly) {
       // A pre-upgrade cache has no trustworthy version. Keep its original
       // IndexedDB checkpoint and never overwrite an existing server row with it.
       if (!base[t] && server) {
+        if (ORDER_LISTS[t] && current.payload?.status==='done' && server.payload?.status!=='done') {
+          conflicts.push({t,id,reason:'локальное завершение заказа требует сверки'});
+          continue;
+        }
         const missing = {materials:['lastAddedQty'],stock:['remainingValue','lastReceiptQty'],
           batches:['fromTaskId'],tasks:['wbOrderId'],archive:['wbOrderId'],
           supplies:['wbOrderId','wbOrderKey','wbArticle','wbNmId','wbCurrencyCode','wbPrice','shippedAt']};
@@ -353,7 +478,7 @@ function planSync(local, cloud, markers, downloadOnly) {
         continue;
       }
       if (!syncEqual(old,server)) {
-        conflicts.push(t+' '+id);
+        conflicts.push({t,id,reason:'две версии'});
         continue;
       }
       next[t].push(current);
@@ -363,7 +488,11 @@ function planSync(local, cloud, markers, downloadOnly) {
       else writes[t].push(after);
     }
   }
-  if (conflicts.length) throw Error('Конфликт версий. Локальные правки сохранены. ' + conflicts.slice(0,5).join(', '));
+  if (conflicts.length) {
+    const err=Error('Конфликт версий. Правки на устройстве. Откройте раздел сервиса. '+conflicts.slice(0,5).map(x=>x.t+' '+x.id+' '+x.reason).join(', '));
+    err.issues=conflicts;
+    throw err;
+  }
   return {next,writes,atomic,initial};
 }
 
@@ -425,7 +554,7 @@ async function reconcile(live,downloadOnly) {
     if (downloadOnly) throw Error('Есть неподтверждённая отправка. Выполните полную синхронизацию.');
     await flushOutbox(live,sb,user);
   }
-  const local = syncCopy(live);
+  const local = syncSnapshot(live);
   await saveData(live);
   const pull = await pullAll();
   if (!pull.ok) throw Error(pull.error);
@@ -434,11 +563,18 @@ async function reconcile(live,downloadOnly) {
   // The application uses soft deletion. A whole table disappearing without
   // markers is not proof of deletion (e.g. session expired during a pull).
   for (const t of ATOMIC_TABLES) {
+    if (t==='chat_reads' || t==='notifications') continue;
     const known = local._syncBase?.[t] || [];
     const seen = new Set([...(pull.data[t] || []).map(r=>String(r.id)),...(del.data[t] || [])]);
     if (known.some(r=>!seen.has(String(r.id)))) throw Error('Неполный ответ облака: '+t);
   }
-  const {next,writes,atomic,initial} = planSync(local,pull.data,del.data,downloadOnly);
+  let plan;
+  try { plan=planSync(local,pull.data,del.data,downloadOnly); }
+  catch(e) {
+    if (e.issues) rememberSyncConflict(live,local,pull.data,del.data,e.issues,user);
+    throw e;
+  }
+  const {next,writes,atomic,initial}=plan;
   if (getCurrentUser()?.id !== user.id) throw Error('Смена пользователя');
   const summary = {};
   if (!downloadOnly) {
@@ -477,6 +613,13 @@ async function reconcile(live,downloadOnly) {
   if (getCurrentUser()?.id !== user.id) throw Error('Смена пользователя');
   // Never replace edits made while the network was busy.
   for (const t of Object.keys(next._syncBase)) {
+    if (ORDER_LISTS[t]) {
+      const current=syncIndex(t,orderRows(live,t)), start=syncIndex(t,local[t]);
+      const combined=syncIndex(t,next[t]);
+      for (const [id,row] of current) if (!syncEqual(row,start.get(id))) combined.set(id,row);
+      applyOrderRows(live,t,[...combined.values()]);
+      continue;
+    }
     if (syncEqual(live[t],local[t]) || syncEqual(live[t],next[t])) live[t] = next[t];
     else {
       const start = syncIndex(t,local[t]), now = syncIndex(t,live[t]);
@@ -490,8 +633,16 @@ async function reconcile(live,downloadOnly) {
     }
   }
   live._syncBase = syncCopy(next._syncBase);
+  if (live.deleted && syncEqual(local.deleted?.chat_participants,live.deleted.chat_participants)) {
+    live.deleted.chat_participants=next.deleted.chat_participants || [];
+  }
+  live._syncRemovedMembers=syncCopy(del.data.chat_participants || []);
+  if (!downloadOnly) live._syncRemovedMembers=syncCopy(next.deleted.chat_participants || []);
   applyTombstones(live,next.deleted);
   await saveData(live);
+  clearSyncReview();
+  if (typeof renderIndividualOrders==='function') renderIndividualOrders();
+  if (typeof renderIndividualOrderArchive==='function') renderIndividualOrderArchive();
   if (initial.length) showToast('Загружены облачные версии строк: '+initial.length+'. Проверьте прежнюю копию в сервисном разделе.','warn');
   return {ok:true,data:live,summary};
 }
@@ -515,7 +666,7 @@ async function initRealtime(onDataChanged) {
   }
 
   const tablesToWatch = [
-    'deleted', 'shifts', 'materials', 'products', 'cycles', 'opokas',
+    'individual_order_records','individual_order_writeoffs','boards','columns','settings','contractors','contractor_categories','deleted', 'shifts', 'materials', 'products', 'cycles', 'opokas',
     'batches', 'stock', 'archive', 'tasks',
     'groups', 'chats', 'messages', 'chat_participants', 'chat_reads', 'notifications', 'board_tasks', 'supplies'
   ];

@@ -76,14 +76,11 @@ function markChatRead(chatId, messages = (data.messages || []).filter(message =>
   try { localStorage.setItem(CHAT_READ_KEY_PREFIX + String(user.id), JSON.stringify(state)); } catch (_) {}
   data.chat_reads = data.chat_reads || [];
   const id = `${String(chatId)}:${String(user.id)}`;
-  const receipt = { id, chat_id: String(chatId), employee_id: String(user.id), read_at: readAt, updatedAt: new Date().toISOString() };
+  const receipt = { id, chat_id: String(chatId), employee_id: String(user.id), read_at: readAt, updated_at: new Date().toISOString() };
   const existing = data.chat_reads.findIndex(row => String(row.id) === id);
   if (existing < 0 || Date.parse(data.chat_reads[existing].read_at || 0) < Date.parse(readAt)) {
     if (existing < 0) data.chat_reads.push(receipt); else data.chat_reads[existing] = receipt;
     save();
-    if (navigator.onLine) initCloud().then(sb => sb && sb.from('chat_reads').upsert(receipt, { onConflict: 'id' }))
-      .then(result => { if (result?.error) console.warn('Не удалось синхронизировать прочтение сообщения:', result.error.message); })
-      .catch(error => console.warn('Синхронизация прочтения сообщения:', error.message));
   }
 }
 
@@ -480,7 +477,7 @@ async function sendMessage() {
     renderChatMessages(chatId); renderChats();
     const sb = navigator.onLine ? await initCloud() : null;
     if (!sb) throw new Error('Соединение с облаком недоступно');
-    const { error } = await sb.from('messages').upsert(msg);
+    const { error } = await sb.from('messages').upsert(msg, {onConflict:'id',ignoreDuplicates:true});
     if (error) throw error;
     showToast('Сообщение отправлено', 'success');
   } catch (e) {
@@ -558,9 +555,17 @@ async function addChatParticipant() {
     } catch (error) { showToast(error.message, 'error'); return; }
   }
 
+  const currentChat = (data.chats || []).find(c=>String(c.id)===String(chatId));
+  if (currentChat?.type==='custom') {
+    try {
+      const client=await initCloud();
+      const {data:ok,error}=await client.rpc('rusich_restore_chat_member',{p_chat:String(chatId),p_member:String(empId)});
+      if (error || !ok) throw Error(error?.message || 'Восстановление не подтверждено');
+    } catch (e) { showToast('Не удалось добавить участника: '+e.message,'error'); return; }
+  }
   const newParticipant = { chat_id: chatId, employee_id: empId };
   clearDeleted(data, 'chat_participants', chatParticipantKey(chatId, empId));
-  data.chat_participants.push(newParticipant);
+  if (!data.chat_participants.some(row=>syncRowKey('chat_participants',row)===chatParticipantKey(chatId,empId))) data.chat_participants.push(newParticipant);
 
   // Уведомление новому участнику
   const currentUser = getCurrentUser();
@@ -582,7 +587,11 @@ async function addChatParticipant() {
   save();
   renderChatParticipants(chatId);
 
-  // МГНОВЕННО отправляем в облако, чтобы у других участников он появился сразу
+  if (currentChat?.type==='custom' || taskChat) {
+    showToast('Участник добавлен в облаке','success');
+    return;
+  }
+  // Other chat types retain their existing membership operation.
   try {
     const sb = await initCloud();
     if (sb) {

@@ -40,62 +40,42 @@ test('an authenticated user without an explicit allowlist row is denied', async 
   const result = await context.getWbAnalyticsAuthorization(sb);
   assert.equal(result.authorized, false);
   assert.equal(result.reason, 'not_granted');
-  assert.deepEqual(sb.queriedTables, ['wb_analytics_access']);
+  assert.deepEqual(sb.queriedTables, ['rusich_app_access']);
 });
 
 test('only a user with an explicit allowlist row is accepted', async () => {
   const session = { user: { id: 'user-1', email: 'owner@example.test' } };
-  const sb = clientWith({ session, grant: { user_id: 'user-1', email: 'owner@example.test', access_role: 'owner' } });
+  const sb = clientWith({ session, grant: { active:true, user_id: 'user-1', email: 'owner@example.test', access_role: 'owner' } });
   const result = await context.getWbAnalyticsAuthorization(sb);
   assert.equal(result.authorized, true);
   assert.equal(result.accessRole, 'owner');
   assert.equal(result.session, session);
-  assert.deepEqual(sb.queriedTables, ['wb_analytics_access']);
+  assert.deepEqual(sb.queriedTables, ['rusich_app_access']);
 });
 
-test('existing owner remains authorized when the access-management migration is still pending', async () => {
-  const session = { user: { id: 'user-1', email: 'owner@example.test' } };
-  const calls = [];
-  const sb = {
-    auth: { getSession: async () => ({ data: { session }, error: null }) },
-    from(table) {
-      calls.push(table);
-      const selected = { columns: '' };
-      return {
-        select(columns) { selected.columns = columns; return this; },
-        eq() { return this; },
-        maybeSingle: async () => selected.columns === 'user_id,email,access_role'
-          ? { data: null, error: new Error('column access_role does not exist') }
-          : { data: { user_id: 'user-1' }, error: null },
-      };
-    },
-  };
-  const result = await context.getWbAnalyticsAuthorization(sb);
-  assert.equal(result.authorized, true);
-  assert.equal(result.accessManagerReady, false);
-  assert.deepEqual(calls, ['wb_analytics_access', 'wb_analytics_access']);
+test('inactive account never receives analytics even with a legacy owner role',async()=>{
+  const sb=clientWith({session:{user:{id:'user-1'}},grant:{active:false,access_role:'owner'}});
+  const auth=await context.getWbAnalyticsAuthorization(sb);
+  assert.equal(auth.authorized,false);
+  assert.deepEqual(sb.queriedTables,['rusich_app_access']);
 });
-
-test('viewer role receives analytics but no access-management controls', () => {
-  elements.wb_analytics_auth_panel = { innerHTML: '' };
-  context.renderWbAnalyticsAuthPanel({ authorized: true, accessRole: 'viewer', session: { user: { email: 'worker@example.test' } } });
-  assert.match(elements.wb_analytics_auth_panel.innerHTML, /Роль: просмотр защищённой аналитики/);
-  assert.doesNotMatch(elements.wb_analytics_auth_panel.innerHTML, /Выдать доступ/);
+test('employee uses unified analytics without access-management controls',()=>{
+  elements.wb_analytics_auth_panel={innerHTML:''};
+  context.renderWbAnalyticsAuthPanel({authorized:true,accessRole:'employee',session:{user:{email:'employee@example.test'}}});
+  assert.match(elements.wb_analytics_auth_panel.innerHTML,/Сотрудник/);
+  assert.doesNotMatch(elements.wb_analytics_auth_panel.innerHTML,/Выдать доступ|<button/);
 });
-
-test('owner sees read-only grant and revoke controls', () => {
-  elements.wb_analytics_auth_panel = { innerHTML: '' };
-  context.initCloud = async () => ({ rpc: async () => ({ data: [], error: null }) });
-  context.renderWbAnalyticsAuthPanel({ authorized: true, accessRole: 'owner', session: { user: { email: 'owner@example.test' } } });
-  assert.match(elements.wb_analytics_auth_panel.innerHTML, /Доступ сотрудников к аналитике/);
-  assert.match(elements.wb_analytics_auth_panel.innerHTML, /Пригласить и выдать доступ/i);
-  assert.match(elements.wb_analytics_auth_panel.innerHTML, /PIN приложения не меняется/);
+test('owner sees their unified role, without a second WB login',()=>{
+  elements.wb_analytics_auth_panel={innerHTML:''};
+  context.renderWbAnalyticsAuthPanel({authorized:true,accessRole:'owner',session:{user:{email:'owner@example.test'}}});
+  assert.match(elements.wb_analytics_auth_panel.innerHTML,/Руководитель/);
+  assert.doesNotMatch(elements.wb_analytics_auth_panel.innerHTML,/type="password"|<button/);
 });
 
 test('allowlist query errors fail closed', async () => {
   const sb = clientWith({ session: { user: { id: 'user-1' } }, error: new Error('schema unavailable') });
   await assert.rejects(context.getWbAnalyticsAuthorization(sb), /schema unavailable/);
-  assert.deepEqual(sb.queriedTables, ['wb_analytics_access', 'wb_analytics_access']);
+  assert.deepEqual(sb.queriedTables, ['rusich_app_access']);
 });
 
 test('private finance renderer does not query finance tables without a session', async () => {
@@ -107,7 +87,7 @@ test('private finance renderer does not query finance tables without a session',
 test('private finance and buyer inbox tables are not queried for a signed-in but unapproved user', async () => {
   const sb = clientWith({ session: { user: { id: 'user-without-grant' } } });
   await context.renderPrivateWbFinance(sb, '2026-12-01', '2026-12-14');
-  assert.deepEqual(sb.queriedTables, ['wb_analytics_access']);
+  assert.deepEqual(sb.queriedTables, ['rusich_app_access']);
 });
 
 test('owner migration keeps anonymous roles revoked and gates reads by explicit grant', () => {
@@ -138,32 +118,21 @@ test('access management migration bootstraps one owner and restricts grant opera
   assert.doesNotMatch(migration, /grant\s+select\s+on\s+public\.wb_analytics_access\s+to\s+anon/i);
 });
 
-test('invite Edge Function requires a valid owner session before admin invite or grant', () => {
-  const fn = fs.readFileSync(require.resolve('../supabase/functions/invite-wb-analytics-user/index.ts'), 'utf8');
-  const userCheck = fn.indexOf('auth.getUser(tokenMatch[1])');
-  const ownerCheck = fn.indexOf('access?.access_role !== "owner"');
-  const invite = fn.indexOf('admin.inviteUserByEmail');
-  assert.ok(userCheck >= 0 && ownerCheck > userCheck && invite > ownerCheck);
-  assert.match(fn, /auth\.admin\.inviteUserByEmail\(email/);
-  assert.match(fn, /wb_grant_analytics_access/);
-  assert.match(fn, /SUPABASE_SECRET_KEYS/);
-  assert.match(fn, /SUPABASE_SERVICE_ROLE_KEY/);
-  assert.match(fn, /redirectTo: APP_URL/);
-  assert.match(fn, /Access-Control-Allow-Origin/);
+test('unified employee invite checks current session, active manager and elevated role before issuing invitation',()=>{
+  const fn=fs.readFileSync(require.resolve('../supabase/functions/invite-rusich-employee/index.ts'),'utf8');
+  const user=fn.indexOf('auth.getUser(match[1])');
+  const active=fn.indexOf('!inviter?.active');
+  const elevated=fn.indexOf('elevated && inviter.access_role !== "owner"');
+  assert.match(fn,/!\["owner", "manager"\].includes\(inviter.access_role\)/);
+  assert.ok(user>=0 && active>user && elevated>active && fn.indexOf('admin.inviteUserByEmail')>elevated);
 });
-
-test('invite workflow stays on the server and asks the manager before sending', () => {
-  const frontend = fs.readFileSync(require.resolve('../src/features/private-wb-analytics.js'), 'utf8');
-  const edgeFn = fs.readFileSync(require.resolve('../supabase/functions/invite-wb-analytics-user/index.ts'), 'utf8');
-  assert.match(frontend, /window\.confirm\(`Отправить приглашение/);
-  assert.match(frontend, /functions\.invoke\('invite-wb-analytics-user'/);
-  assert.match(frontend, /auth\.updateUser\(\{ password \}\)/);
-  assert.match(frontend, /wb_analytics_invite/);
-  assert.doesNotMatch(frontend, /SUPABASE_(?:SERVICE_ROLE_KEY|SECRET_KEY|SECRET_KEYS)/);
-  assert.doesNotMatch(edgeFn, /console\.(?:log|info|warn)\(.*email/i);
-  const config = fs.readFileSync(require.resolve('../supabase/config.toml'), 'utf8');
-  assert.match(config, /project_id = "kjiybjmisztrwymkwwsg"/);
-  assert.match(config, /\[functions\.invite-wb-analytics-user\][\s\S]*verify_jwt = true/);
+test('retired WB invitation cannot send mail and app uses the server employee workflow',()=>{
+  const old=fs.readFileSync(require.resolve('../supabase/functions/invite-wb-analytics-user/index.ts'),'utf8');
+  const app=fs.readFileSync(require.resolve('../src/features/app-auth.js'),'utf8');
+  assert.match(old,/status: 410/);
+  assert.doesNotMatch(old,/inviteUserByEmail/);
+  assert.match(app,/functions\.invoke\('invite-rusich-employee'/);
+  assert.doesNotMatch(app,/SUPABASE_(?:SERVICE_ROLE_KEY|SECRET_KEY|SECRET_KEYS)|invite-wb-analytics-user/);
 });
 
 test('buyer records and chat messages stay behind the same private read gate', () => {
@@ -199,5 +168,5 @@ test('new WB operational tables remain private behind the Auth allowlist', () =>
 test('new WB tables are not queried until the owner allowlist is verified', async () => {
   const sb = clientWith({ session: { user: { id: 'user-without-grant' } } });
   await context.renderPrivateWbFinance(sb, '2026-12-01', '2026-12-14');
-  assert.deepEqual(sb.queriedTables, ['wb_analytics_access']);
+  assert.deepEqual(sb.queriedTables, ['rusich_app_access']);
 });

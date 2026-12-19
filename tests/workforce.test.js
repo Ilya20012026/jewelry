@@ -302,13 +302,13 @@ test('cloud upsert reports unsupported fields without mutating the payload', asy
           attempts++;
           const missing = Object.keys(rows[0]).find(key => key.startsWith('optional_'));
           return missing
-            ? { error: { message: `Could not find the '${missing}' column of 'board_tasks' in the schema cache` } }
+            ? { error: { message: `Could not find the '${missing}' column of 'messages' in the schema cache` } }
             : { error: null };
         },
       };
     },
   };
-  const result = await context.safeUpsert(sb, 'board_tasks', [row]);
+  const result = await context.safeUpsert(sb, 'messages', [row]);
   assert.equal(result.ok, false);
   assert.match(result.error,/optional_0/);
   assert.equal(Object.keys(row).length,9);

@@ -362,3 +362,30 @@ function renderArchivedChats() {
 }
 
 // Заглушки функций для аналитики Wildberries
+
+function rusichJobStatus(runs,interval,now=Date.now()) {
+  const ok=runs.find(r=>r.status==='completed' && r.conclusion==='success');
+  if (!ok) return 'Нет успешных запусков среди последних 10';
+  const date=new Date(ok.updated_at || ok.created_at);
+  if (!Number.isFinite(date.getTime())) return 'Время запуска неизвестно';
+  const minutes=Math.max(0,Math.floor((now-date.getTime())/60000));
+  const result=runs[0]?.conclusion;
+  const label=result && result!=='success' ? 'Последний запуск неуспешен' :
+    minutes>interval*2 ? 'Задержка запуска' : 'Недавний успешный запуск';
+  return label+' · '+date.toLocaleString('ru-RU')+' · '+minutes+' мин назад';
+}
+async function checkRusichJobs() {
+  const box=document.getElementById('sync_jobs');
+  if (!box || getCurrentUser()?.role!=='admin') return;
+  box.textContent='Проверяю расписание…';
+  const results=await Promise.all([['wb_fbs_sync.yml','Новые заказы FBS',15],['wb_sync.yml','Данные WB',60]].map(async ([file,label,interval])=>{
+    try {
+      const url='https://api.github.com/repos/Ilya20012026/jewelry/actions/workflows/'+file+'/runs?per_page=10';
+      const response=await fetch(url,{credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(12000)});
+      if (!response.ok) throw Error('HTTP '+response.status);
+      const body=await response.json();
+      return label+' — '+rusichJobStatus(body.workflow_runs,interval);
+    } catch { return label+' — не удалось проверить GitHub Actions'; }
+  }));
+  box.textContent=results.join('\n')+'\nВремя запуска не гарантирует полноту данных WB.';
+}

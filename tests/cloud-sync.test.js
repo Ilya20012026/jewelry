@@ -120,7 +120,7 @@ test('parallel edits and delete-vs-edit conflict before any upload',()=>{
 test('missing fields cannot silently disappear from upsert',async()=>{
   let tries=0;
   const c=makeContext();
-  const r=await c.safeUpsert({from:()=>({upsert:async()=>{tries++;return {error:{message:"Could not find the 'remainingValue' column"}};}})},'board_tasks',[{remainingValue:9}]);
+  const r=await c.safeUpsert({from:()=>({upsert:async()=>{tries++;return {error:{message:"Could not find the 'remainingValue' column"}};}})},'messages',[{remainingValue:9}]);
   assert.equal(tries,1);
   assert.equal(r.ok,false);
 });
@@ -219,4 +219,72 @@ test('missing cloud data without deletion markers never clears a known table',as
   assert.equal(r.ok,false);
   assert.match(r.error,/Неполный/);
   assert.equal(live.materials[0].stock,7);
+});
+
+test('re-invitations supersede acknowledged membership removals, not pending removals',()=>{
+  const c=makeContext(), p={chat_id:'c',employee_id:'e'}, k=c.chatParticipantKey('c','e');
+  const local={deleted:{chat_participants:[k]}},cloud={chat_participants:[p]};
+  assert.equal(c.planSync(local,cloud,{},false).next.chat_participants.length,0);
+  local._syncRemovedMembers=[k];
+  const result=c.planSync(local,cloud,{},false);
+  assert.equal(result.next.chat_participants.length,1);
+  assert.equal(result.next.deleted.chat_participants.length,0);
+});
+test('directory deleted remotely cannot be recreated from stale device',()=>{
+  const c=makeContext();
+  const local={contractors:[{id:'a'}],contractor_categories:[{id:'c'}]};
+  const plan=c.planSync(local,{contractors:[{id:'b'}]}, {},false);
+  assert.equal(plan.writes.contractors.length,0);
+  assert.equal(plan.next.contractors[0].id,'b');
+  assert.equal(plan.next.contractor_categories.length,0);
+});
+test('orders and writeoffs share atomic request without customer contact fields',()=>{
+  const c=makeContext(), source={id:71,customer:'local',phone:'only'};
+  const local=c.syncSnapshot({materials:[{id:'m',stock:7}],individual_orders:[{...source,status:'done'}],individual_order_archive:[source]});
+  const p=c.planSync(local,{}, {},false);
+  assert.equal(p.atomic.length,3);
+  assert.doesNotMatch(JSON.stringify(p.atomic),/customer|phone/);
+  assert.equal(p.atomic.filter(x=>x.table.startsWith('individual_')).length,2);
+});
+test('chat cursor only advances and read notifications stay read',()=>{
+  const c=makeContext(), row={id:'a',read_at:'2026-01-02T00:00:00Z'};
+  const p=c.planSync({chat_reads:[{...row,read_at:'2026-01-01T00:00:00Z'}],notifications:[{id:'b',is_read:false}]},
+    {chat_reads:[row],notifications:[{id:'b',is_read:true}]},{},false);
+  assert.equal(p.next.notifications[0].is_read,true);
+  assert.equal(p.next.chat_reads[0].read_at,row.read_at);
+  assert.equal(p.atomic.length,0);
+});
+test('employee sync excludes manager settings edits and private card cache',()=>{
+  const c=makeContext();
+  c.getCurrentUser=()=>({role:'master',id:'s'});
+  const p=c.planSync({settings:[{id:'main',work_start:'10:00'}],employees:[{id:'admin'},{id:'s'}]},
+    {settings:[{id:'main',work_start:'09:00'}],employees:[{id:'s'}]},{},false);
+  assert.equal(p.next.employees.length,1);
+  assert.equal(p.next.settings[0].work_start,'09:00');
+  assert.equal(p.writes.employees.length,0);
+  assert.equal(p.atomic.length,0);
+});
+test('WB collector and canonical archive rows are never uploaded by app sync',()=>{
+  const c=makeContext();
+  const wb={id:'a',channel:'Поставщик WB',wbOrderKey:'k',sum:25};
+  const p=c.planSync({archive:[{...wb,sum:15}],wb_stocks:[{id:1}],deleted:{archive:['a']}},{archive:[wb]},{},false);
+  assert.equal(p.next.archive[0].sum,25);
+  assert.equal(p.atomic.length,0);
+  assert.equal(p.writes.wb_stocks,undefined);
+});
+test('independent chats and messages survive a remote refresh',()=>{
+  const c=makeContext();
+  const p=c.planSync({messages:[{id:'local'}],chats:[{id:'a'}]},{messages:[{id:'remote'}],chats:[{id:'b'}]},{},false);
+  assert.equal(p.next.messages.length,2);
+  assert.equal(p.next.chats.length,2);
+  assert.equal(p.writes.messages.length,1);
+});
+
+test('WB job monitor distinguishes a stalled schedule from a recent success',()=>{
+  const c=makeContext();
+  vm.runInContext(fs.readFileSync(path.join(root,'src/features/inventory.js'),'utf8'),c);
+  const runs=[{status:'completed',conclusion:'success',updated_at:'2026-01-01T10:00:00Z'}];
+  assert.match(c.rusichJobStatus(runs,15,Date.parse('2026-01-01T11:00:00Z')),/Задержка/);
+  assert.match(c.rusichJobStatus(runs,60,Date.parse('2026-01-01T11:00:00Z')),/Недавний/);
+  assert.match(c.rusichJobStatus([],15),/Нет успешных/);
 });

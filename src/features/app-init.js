@@ -18,7 +18,6 @@ async function initApp() {
     renderAll();
     if (typeof renderIndividualOrderMaterialSelect === 'function') renderIndividualOrderMaterialSelect();
     if (typeof renderIndividualOrders === 'function') renderIndividualOrders();
-    if (typeof loadIndividualOrdersCloud === 'function') loadIndividualOrdersCloud();
 
     renderEmployees();
     checkScheduledTasks();
@@ -33,7 +32,10 @@ async function initApp() {
 
     initRealtime((table, payload) => {
       console.log(`Realtime-событие для таблицы ${table}`);
-      if (table === 'deleted' || ATOMIC_TABLES.has(table)) {
+      if (table === 'deleted' || table === 'contractors' || table === 'contractor_categories' || ATOMIC_TABLES.has(table)) {
+        if (table==='notifications' && payload?.eventType==='INSERT' && String(payload.new?.user_id)===String(getCurrentUser()?.id)) {
+          showToast('🔔 '+payload.new.title,'info');
+        }
         window.__scheduleAutosync?.();
         return;
       }

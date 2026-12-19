@@ -177,10 +177,16 @@
         <h3>Синхронизация с облаком</h3>
         <div class="row">
           <button class="action" onclick="uiPushToCloud()" style="width:auto;">⬆️ Отправить в облако</button>
+          <button class="action" hidden id="review_changes" onclick="reviewSyncChanges().catch(e=>showToast(e.message,'error'))">Разобрать конфликты</button>
+          <button class="action" onclick="exportBeforeSync('before-conflict')">Скачать копию до разрешения конфликта</button>
           <button class="action" onclick="exportBeforeSync()">Скачать копию до обновления</button>
           <button class="action" onclick="exportBeforeSync('before-import')">Скачать копию до импорта</button>
           <button class="action" onclick="uiPullFromCloud()" style="width:auto;">⬇️ Скачать из облака</button>
           <button class="action ok" onclick="uiFullSync()" style="width:auto;">🔄 Полная синхронизация</button>
+        </div>
+        <div class="master-hidden" style="margin-top:14px">
+          <button type="button" class="action" onclick="checkRusichJobs()">Проверить запуски Wildberries</button>
+          <div class="hint" id="sync_jobs" role="status" style="white-space:pre-line"></div>
         </div>
         <div id="sync_status" style="margin-top:12px; font-size:14px; color:rgba(255,255,255,0.6);"></div>
       </div>
