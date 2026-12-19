@@ -78,7 +78,17 @@ function mountMaterialPicker(container, appearance, onChange) {
     if (event.target.type === 'color') { state.color = event.target.value; refresh(); }
   };
 }
+function castingMaterial(type) { return type==='wax'||type==='metal'; }
+function updateDensityField(type) {
+  const field=document.getElementById('m_density');
+  if(!field) return;
+  if(field.dataset.type!==type) field.value='';
+  field.dataset.type=type;
+  field.disabled=!castingMaterial(type);
+  field.style.display=field.disabled?'none':'';
+}
 function initNewMaterialPicker() {
+  updateDensityField(document.getElementById('m_type')?.value);
   const container = document.getElementById('material_new_appearance');
   mountMaterialPicker(container, newMaterialAppearance, value => {newMaterialAppearance = value; newMaterialAppearanceTouched = true;});
 }
@@ -88,6 +98,7 @@ function resetNewMaterialPicker(type = '') {
   mountMaterialPicker(document.getElementById('material_new_appearance'), newMaterialAppearance, value => {newMaterialAppearance = value; newMaterialAppearanceTouched = true;});
 }
 function changeNewMaterialType(type) {
+  updateDensityField(type);
   if (!newMaterialAppearanceTouched) resetNewMaterialPicker(type);
 }
 function editMaterialAppearance(id) {
@@ -99,20 +110,28 @@ function editMaterialAppearance(id) {
     dialog = document.createElement('dialog');
     dialog.id = 'material_appearance_dialog';
     dialog.className = 'material-appearance-dialog';
-    dialog.innerHTML = '<h3>Иконка и цвет</h3><p class="hint" id="material_appearance_name"></p><div id="material_edit_picker"></div><div class="entity-actions"><button type="button" class="action" id="material_appearance_save">Сохранить</button><button type="button" class="action" id="material_appearance_cancel">Отмена</button></div>';
+    dialog.innerHTML = '<h3>Иконка и цвет</h3><p class="hint" id="material_appearance_name"></p><label id="edit_density_label">Плотность для литья, г/см³ (необязательно)<input id="edit_density" type="number" step="any" min="0"></label><div id="material_edit_picker"></div><div class="entity-actions"><button type="button" class="action" id="material_appearance_save">Сохранить</button><button type="button" class="action" id="material_appearance_cancel">Отмена</button></div>';
     document.body.appendChild(dialog);
     dialog.querySelector('#material_appearance_cancel').onclick = () => dialog.close();
     dialog.querySelector('#material_appearance_save').onclick = () => {
       const current = matById(editingMaterialAppearance.id);
       if (current) {
+        if(castingMaterial(current.type)) {
+          const field=dialog.querySelector('#edit_density');
+          if(!field.validity.valid) return field.reportValidity();
+          current.density=Number(field.value||0);
+        }
         current.iconKey = editingMaterialAppearance.key;
         current.iconColor = editingMaterialAppearance.color;
         current.updatedAt = new Date().toISOString();
-        save(); renderMaterials(); showToast('Оформление сохранено', 'success');
+        save(); renderMaterials(); showToast('Настройки материала сохранены', 'success');
       }
       dialog.close();
     };
   }
+  dialog.querySelector('h3').textContent=castingMaterial(material.type)?'Плотность и оформление':'Иконка и цвет';
+  dialog.querySelector('#edit_density_label').style.display=castingMaterial(material.type)?'block':'none';
+  dialog.querySelector('#edit_density').value=material.density||'';
   dialog.querySelector('#material_appearance_name').textContent = material.name;
   mountMaterialPicker(dialog.querySelector('#material_edit_picker'), editingMaterialAppearance, value => Object.assign(editingMaterialAppearance, value));
   dialog.showModal();

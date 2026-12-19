@@ -8,12 +8,26 @@ const assert=require('node:assert/strict'),fs=require('node:fs');
  await page.route('**/*',r=>r.fulfill({contentType:'text/css',body:''}));
  await page.setContent('<div id="app_main">'+['production','service','modals'].map(v=>fs.readFileSync('src/views/'+v+'.html','utf8')).join('')+'</div>');
  for(const path of ['src/styles.css','src/workspace.css'])await page.addStyleTag({path});
- for(const name of ['domain/accounting','features/core','features/workspace-sections','features/catalog','features/batches','features/production-preview']) await page.addScriptTag({path:'src/'+name+'.js'});
+ for(const name of ['domain/accounting','features/core','features/workspace-sections','features/material-appearance','features/catalog','features/batches','features/production-preview']) await page.addScriptTag({path:'src/'+name+'.js'});
  await page.evaluate(()=>{
    document.body.className='is-admin';
    window.save=window.showToast=()=>{};
    data.materials=['wax','formomass','water','energy','metal'].map((type,i)=>({type,id:i+1,name:type,unit:['г','г','мл','кВт·ч','г'][i],stock:20,price:1}));
    data.products=[{id:1,name:'Крест',normWax:3,matWax:1,matMetal:5}];
+   for(const option of document.querySelectorAll('#m_type option')){
+     const select=document.getElementById('m_type');
+     select.value=option.value;
+     select.dispatchEvent(new Event('change'));
+     const field=document.getElementById('m_density');
+     if(field.required||field.disabled===['metal','wax'].includes(select.value)||field.value) throw Error('density '+select.value);
+     if(!field.disabled) field.value='10';
+   }
+   for(const material of data.materials) {
+     editMaterialAppearance(material.id);
+     const visible=document.getElementById('edit_density_label').style.display!=='none';
+     if(visible!==['wax','metal'].includes(material.type)) throw Error('edit density '+material.type);
+     document.getElementById('material_appearance_dialog').close();
+   }
    renderAllMaterialSelects();renderBatchProductSelect();
    recordProduction({title:'Контроль',items:[{productId:1,productName:'Крест',qty:3}]});
    renderBatches();

@@ -26,7 +26,10 @@ function addMaterial() {
   const price = Number(document.getElementById("m_price").value || 0);
   const stockVal = Number(document.getElementById("m_stock").value || 0);
   const minStock = Number(document.getElementById("m_min_stock").value || 0);
-  const density = Number(document.getElementById("m_density").value || 0);
+  const type=document.getElementById('m_type').value||'';
+  const field=document.getElementById('m_density');
+  if(castingMaterial(type)&&field.validity?.badInput) return field.reportValidity();
+  const density=castingMaterial(type)?Number(field.value||0):0;
   if (!Number.isFinite(price) || price < 0) return alert("Цена за единицу должна быть неотрицательным числом");
   if (!Number.isFinite(stockVal) || stockVal < 0) return alert("Остаток должен быть неотрицательным числом");
   if (!Number.isFinite(minStock) || minStock < 0) return alert("Минимальный остаток должен быть неотрицательным числом");
@@ -45,7 +48,7 @@ function addMaterial() {
     lastAddedQty: receiptQty,
     // Если ввели 999999 или больше - считаем материал бесконечным
     infinite: (stockVal >= 999999),
-    type: document.getElementById("m_type").value || "",
+    type,
     density,
     iconKey: newMaterialAppearance.key,
     iconColor: newMaterialAppearance.color
@@ -55,6 +58,7 @@ function addMaterial() {
   ["m_name","m_brand", "m_price","m_stock","m_density"].forEach(id => document.getElementById(id).value = "");
   document.getElementById("m_min_stock").value = "0";
   document.getElementById("m_type").value = "";
+  updateDensityField('');
   resetNewMaterialPicker();
   save(); renderMaterials(); renderAllMaterialSelects();
   showToast("✅ Материал добавлен", "success");
@@ -114,13 +118,13 @@ function renderMaterials() {
     <tr class="${isLow ? 'stock-low-row' : ''}">
       <td><span class="material-name">${materialIconMarkup(m)}${escapeHtml(m.name)}</span></td>
       <td>${escapeHtml(typeDisplay)}</td>
-      <td>${m.density ? fmt(m.density) : "—"}</td>
+      <td>${castingMaterial(m.type)&&m.density ? escapeHtml(m.density) : "—"}</td>
       <td>${escapeHtml(m.brand) || "—"}</td>
       <td>${escapeHtml(m.unit)}</td>
       <td>${fmt(m.price)} ₽</td>
       <td>${stockDisplay}${isLow ? `<span class="stock-low-badge" title="Минимум: ${fmt(minStock, 3)} ${escapeHtml(m.unit)}">Низкий остаток · минимум ${fmt(minStock, 3)}</span>` : ''}</td>
       <td><input aria-label="Минимальный остаток ${escapeHtml(m.name)}" type="number" min="0" step="0.001" value="${minStock}" onchange="setMaterialMinStock('${String(m.id).replace(/'/g, "\\'")}', this.value)" style="width:110px"></td>
-      <td><button class="action" onclick="topUp(${m.id})">+</button><button class="action" onclick="editMaterialAppearance('${escapeHtml(m.id)}')">Иконка</button></td>
+      <td><button class="action" onclick="topUp(${m.id})">+</button><button class="action" onclick="editMaterialAppearance('${escapeHtml(m.id)}')">${castingMaterial(m.type)?'Плотность и вид':'Иконка'}</button></td>
       <td><button class="action danger master-hidden" onclick="delMaterial(${m.id})">×</button></td>
     </tr>`;
   }).join("");
@@ -132,7 +136,7 @@ function renderMaterials() {
       <div class="entity-meta"><span>Цена за единицу</span><b>${fmt(m.price)} ₽</b></div>
       <div class="entity-meta"><span>Минимальный остаток</span><input aria-label="Минимальный остаток" type="number" min="0" step="0.001" value="${Number(m.minStock) || 0}" onchange="setMaterialMinStock('${escapeHtml(m.id)}', this.value)"></div>
       ${low ? '<span class="entity-alert">Низкий остаток</span>' : ''}
-      <div class="entity-actions">${m.infinite ? '' : `<button class="action" onclick="topUp('${escapeHtml(m.id)}')">Пополнить</button>`}<button class="action" onclick="editMaterialAppearance('${escapeHtml(m.id)}')">Иконка и цвет</button></div>
+      <div class="entity-actions">${m.infinite ? '' : `<button class="action" onclick="topUp('${escapeHtml(m.id)}')">Пополнить</button>`}<button class="action" onclick="editMaterialAppearance('${escapeHtml(m.id)}')">${castingMaterial(m.type)?'Плотность и вид':'Иконка и цвет'}</button></div>
     </article>`;
   }), 'Материалов пока нет');
 }
