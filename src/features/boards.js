@@ -184,6 +184,14 @@ function addBoardTask(columnId, inputOrTitle) {
   const title = input ? input.value.trim() : (typeof inputOrTitle === "string" ? inputOrTitle.trim() : prompt("Название задачи:"));
   if (!title || !title.trim()) return;
 
+  recordBoardTask(columnId,title);
+  if (input) input.value = "";
+  save();
+  renderBoards();
+  showToast("✅ Задача добавлена", "success");
+}
+
+function recordBoardTask(columnId,title) {
   data.board_tasks = data.board_tasks || [];
 
   const newTask = {
@@ -198,11 +206,7 @@ function addBoardTask(columnId, inputOrTitle) {
   };
 
   data.board_tasks.push(newTask);
-
-  if (input) input.value = "";
-  save();
-  renderBoards();
-  showToast("✅ Задача добавлена", "success");
+  return newTask;
 }
 function deleteBoardTask(taskId) {
   if (!confirm("Удалить задачу?")) return;

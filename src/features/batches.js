@@ -56,10 +56,20 @@ function createBatch() {
   const dateEnd = document.getElementById("b_date_end").value || null;
   const note = document.getElementById("b_note").value.trim();
 
+  recordProduction({title,responsible,dateStart,dateEnd,note,items,batchType:document.getElementById("b_type")?.value});
+  showToast("Создано задание: " + items.length + " партий", "success");
+
+  document.getElementById("b_title").value = ""; document.getElementById("b_date_start").value = ""; document.getElementById("b_date_end").value = ""; document.getElementById("b_note").value = "";
+  const rowsContainer = document.getElementById("batch_items_rows");
+  rowsContainer.innerHTML = `<div class="row batch-item-row"><select class="batch-product" style="min-width:220px"></select><input class="batch-qty" type="number" value="1" placeholder="Количество" style="width:110px"></div>`;
+  setTimeout(() => { renderCalendar(); }, 150);
+  renderBatchProductSelect(); save(); renderBatches();
+}
+
+function recordProduction({title,responsible,dateStart,dateEnd,note='',items,batchType='restock'}) {
   let calTaskId = null;
   if (dateStart) {
     calTaskId = uid();
-      const batchType = document.getElementById("b_type") ? document.getElementById("b_type").value : "restock";
 
     const calTask = {
       id: calTaskId,
@@ -106,13 +116,7 @@ function createBatch() {
     }
   }
 
-  showToast("Создано задание: " + items.length + " партий", "success");
-
-  document.getElementById("b_title").value = ""; document.getElementById("b_date_start").value = ""; document.getElementById("b_date_end").value = ""; document.getElementById("b_note").value = "";
-  const rowsContainer = document.getElementById("batch_items_rows");
-  rowsContainer.innerHTML = `<div class="row batch-item-row"><select class="batch-product" style="min-width:220px"></select><input class="batch-qty" type="number" value="1" placeholder="Количество" style="width:110px"></div>`;
-  setTimeout(() => { renderCalendar(); }, 150);
-  renderBatchProductSelect(); save(); renderBatches();
+  return group;
 }
 
 function deleteBatch(id) {

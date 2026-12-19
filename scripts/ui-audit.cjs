@@ -137,10 +137,10 @@ const server = http.createServer((req, res) => {
       }
       await page.locator('#rusich_push_panel button[onclick="closeRusichPushPanel()"]').click();
       await page.locator('.chat-folder-manage').click();
-      await page.locator('#chat_folder_new_name').fill('Проект проверки');
-      await page.locator('#chat_folders_dialog button[onclick="createChatFolder()"]').click();
+      if(await page.locator('#folder_create').isVisible()) await page.locator('#folder_create').click();
+      await page.locator('#chat_folder_name').fill('Проект проверки');
       await page.locator('#chat_folder_members label').filter({ hasText: 'Тестовый чат 20' }).locator('input').check();
-      await page.locator('#chat_folders_dialog button[onclick*=".close()"]').click();
+      await page.locator('#folder_submit').click();
       await page.locator('#chat_folder_tabs button').filter({ hasText: 'Проект проверки' }).click();
       if (await page.locator('#chats_list .chat-item').count() !== 1) failures++;
       await page.locator('#chats_list .chat-list-action').first().click();

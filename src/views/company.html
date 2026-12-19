@@ -141,7 +141,7 @@
             <button type="button" class="chat-folder-manage" onclick="openChatFolderManager()" title="Управлять папками">Папки</button>
           </div>
           <div id="chat_folder_tools" hidden>
-            <button type="button" onclick="openChatFolderManager()">＋ Добавить чаты</button>
+            <button type="button" onclick="openChatFolderManager(chatWorkspaceFolder)">＋ Добавить чаты</button>
             <button type="button" class="master-hidden" onclick="toggleChatComposer(true)">Новый чат</button>
           </div>
           <label id="chat_responsible_filter_wrap" class="chat-responsible-filter" hidden>
@@ -177,16 +177,29 @@
           </div>
         </section>
       </div>
-      <dialog id="chat_folders_dialog" class="chat-workspace-dialog" aria-label="Папки чатов">
-        <h3>Папки проектов</h3>
-        <p>Личные папки помогают собрать рабочие обсуждения. Один чат может быть в нескольких папках.</p>
-        <div class="chat-dialog-row"><input id="chat_folder_new_name" maxlength="60" placeholder="Название новой папки" aria-label="Название новой папки"><button type="button" class="action" onclick="createChatFolder()">Создать</button></div>
-        <label for="chat_folder_select">Папка</label>
-        <select id="chat_folder_select" onchange="chatWorkspaceManageFolder=this.value;selectChatFolder(this.value);renderChatFolderManager()"></select>
-        <div class="chat-dialog-row"><input id="chat_folder_name" maxlength="60" aria-label="Название папки"><button id="chat_folder_rename" type="button" class="action" onclick="renameChatFolder()">Сохранить</button></div>
-        <input id="chat_folder_search" type="search" placeholder="Найти чат для папки" aria-label="Поиск чатов для папки" oninput="filterFolderMembers(this.value)">
-        <div id="chat_folder_members" class="chat-folder-members"></div>
-        <div class="chat-dialog-row"><button id="chat_folder_delete" type="button" class="action danger" onclick="deleteChatFolder()">Удалить папку</button><button type="button" class="action" onclick="document.getElementById('chat_folders_dialog').close()">Готово</button></div>
+      <dialog id="chat_folders_dialog" class="chat-workspace-dialog" aria-labelledby="folder_title">
+        <div class="folder-heading">
+          <h3 id="folder_title">Мои папки</h3>
+          <button type="button" aria-label="Закрыть" onclick="this.closest('dialog').close()">×</button>
+        </div>
+        <div id="folder_index">
+          <button class="action" id="folder_create" type="button" onclick="editChatFolder('')">＋ Создать папку</button>
+          <p>Выберите папку, чтобы изменить название или состав чатов.</p>
+          <div id="folder_choices"></div>
+        </div>
+        <form id="folder_editor" hidden onsubmit="event.preventDefault();saveChatFolder()">
+          <label for="chat_folder_name">Название</label>
+          <input id="chat_folder_name" required maxlength="60" placeholder="Например, Производство" oninput="this.setCustomValidity('')">
+          <label for="chat_folder_search">Чаты <span id="folder_count"></span></label>
+          <input id="chat_folder_search" type="search" placeholder="Поиск по названию чата" oninput="filterFolderMembers(this.value)" onkeydown="if(event.key==='Enter')event.preventDefault()">
+          <div id="chat_folder_members" class="chat-folder-members"></div>
+          <p id="folder_no_results" hidden>Чаты не найдены</p>
+          <div class="folder-footer">
+            <button id="chat_folder_delete" type="button" class="action danger" onclick="deleteChatFolder()">Удалить</button>
+            <button type="button" class="action" onclick="this.closest('dialog').close()">Отмена</button>
+            <button id="folder_submit" type="submit" class="action">Создать</button>
+          </div>
+        </form>
       </dialog>
       <dialog id="chat_confirm_dialog" class="chat-workspace-dialog" aria-labelledby="chat_confirm_title">
         <h3 id="chat_confirm_title"></h3><p id="chat_confirm_description"></p>

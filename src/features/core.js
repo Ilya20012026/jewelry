@@ -40,9 +40,11 @@ function save(immediate = false) {
       const result = await pushAll(current);
       if (!result.ok) throw Error(result.error);
     } else window.__scheduleAutosync?.();
+    return true;
   }).catch(error => {
     setCloudIndicator('error');
     showToast('Ошибка сохранения: ' + error.message, 'error');
+    return false;
   });
 }
 function uid() { return Date.now() + Math.floor(Math.random()*1000); }

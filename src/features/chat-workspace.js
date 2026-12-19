@@ -110,7 +110,7 @@ function chatWorkspaceEnsure() {
       localStorage.setItem('rusich_chat_base_'+owner,JSON.stringify(chatWorkspaceBase));
       localStorage.setItem('rusich_chat_workspace_' + owner, JSON.stringify(chatWorkspacePrefs));
       renderChats();
-      if (document.getElementById('chat_folders_dialog')?.open) renderChatFolderManager();
+      if (document.getElementById('chat_folders_dialog')?.open && !document.getElementById('folder_index').hidden) renderChatFolderManager();
     } catch (_) { /* Local organization remains available offline. */ }
   })();
   return chatWorkspacePrefs;
@@ -249,34 +249,62 @@ function openChatActions(id) {
       if(fn()!==false) dialog.close();
     };
     container.append(b);
+    return b;
   }
-  const hint=document.createElement('p');
-  hint.textContent=source?'Перенос уберёт чат только из открытой папки.':'Добавьте чат в несколько папок или перенесите в одну.';
-  dialog.append(hint);
-  const list=document.createElement('div'); list.className='chat-move-list'; dialog.append(list);
+  const member=f=>f.chatIds.includes(String(id));
+  const current=prefs.folders.filter(member);
+  const available=prefs.folders.filter(f=>!member(f));
+  const list=document.createElement('div'); list.className='chat-move-list';
   function apply(folder,action) {
     if(!changeChatFolder(id,folder.id,action,source)) return showToast('Папка или чат недоступны','warn');
     renderChats();
     showToast(({move:'Перенесено в ',add:'Добавлено в ',remove:'Убрано из '})[action]+'«'+folder.name+'»','success');
   }
-  for(const f of prefs.folders) {
-    const row=document.createElement('div'), label=document.createElement('strong');
-    const has=f.chatIds.includes(String(id));
-    label.textContent=(has?'✓ ':'')+f.name;row.append(label);
-    button(has?'Убрать':'Добавить',()=>apply(f,has?'remove':'add'),row);
-    if(source!==f.id && (source || prefs.folders.some(x=>x!==f && x.chatIds.includes(String(id))))) {
-      button(source?'Перенести':'Только сюда',()=>apply(f,'move'),row);
+  const hint=document.createElement('p');
+  hint.textContent=available.length?'Добавить в существующую папку':current.length?'Чат уже во всех ваших папках.':'У вас пока нет папок.';
+  dialog.append(hint);
+  if(available.length) {
+    const select=document.createElement('select');
+    select.setAttribute('aria-label','Существующая папка');
+    available.forEach(f=>select.add(new Option(f.name,f.id)));
+    const actions=document.createElement('div');actions.className='chat-dialog-row';
+    dialog.append(select,actions);
+    const chosen=()=>available.find(f=>f.id===select.value);
+    button('Добавить в папку',()=>apply(chosen(),'add'),actions).className='chat-folder-add';
+    if(current.length) button(source?'Перенести':'Оставить только здесь',()=>apply(chosen(),'move'),actions);
+    if(source) {
+      const help=document.createElement('small');
+      help.textContent='При добавлении чат останется в текущей папке. При переносе — уйдёт из неё.';
+      dialog.append(help);
     }
-    list.append(row);
   }
+  if(current.length) {
+    const caption=document.createElement('p');caption.textContent='Этот чат уже добавлен';
+    dialog.append(caption,list);
+    for(const f of current) {
+      const row=document.createElement('div'), label=document.createElement('strong');
+      label.textContent='✓ '+f.name;row.append(label);
+      button('Убрать из папки',()=>apply(f,'remove'),row);
+      if(current.length>1&&source!==f.id) button(source?'Перенести':'Только сюда',()=>apply(f,'move'),row);
+      button('Добавить другие чаты',()=>{
+        dialog.close();
+        selectChatFolder(f.id);
+        openChatFolderManager(f.id);
+      },row).className='chat-folder-others';
+      list.append(row);
+    }
+  }
+  const create=document.createElement('details'), summary=document.createElement('summary');
+  summary.textContent='Создать новую папку';create.append(summary);create.open=!prefs.folders.length;
+  dialog.append(create);
   const form=document.createElement('form'), name=document.createElement('input');
   name.placeholder='Новая папка'; name.maxLength=60; name.required=true;
-  form.className='chat-dialog-row';form.append(name);dialog.append(form);
+  form.className='chat-dialog-row';form.append(name);create.append(form);
   const add=document.createElement('button');add.textContent='Создать и добавить';form.append(add);
   form.onsubmit=e=>{
     e.preventDefault();
     if(String(getCurrentUser()?.id)!==String(user.id)) return dialog.close();
-    const folder=newChatFolder(name.value);
+    const folder=chatWorkspaceEnsure().folders.find(f=>f.name.toLowerCase()===name.value.trim().toLowerCase())||newChatFolder(name.value);
     if(!folder) return;
     apply(folder,'add');dialog.close();
   };
@@ -288,45 +316,63 @@ function openChatActions(id) {
 
 function filterFolderMembers(value) {
   const query=value.trim().toLocaleLowerCase('ru');
-  document.querySelectorAll('#chat_folder_members label').forEach(label=>{
+  const list=document.getElementById('chat_folder_members');
+  list.querySelectorAll('label').forEach(label=>{
     label.hidden=!label.textContent.toLocaleLowerCase('ru').includes(query);
   });
+  document.getElementById('folder_no_results').hidden=!!list.querySelector('label:not([hidden])');
 }
-function openChatFolderManager() {
-  const prefs = chatWorkspaceEnsure(); if (!prefs) return;
-  const dialog = document.getElementById('chat_folders_dialog');
-  chatWorkspaceManageFolder = chatWorkspaceFolder || prefs.folders[0]?.id || '';
-  document.getElementById('chat_folder_search').value='';
+function openChatFolderManager(folderId) {
+  const prefs=chatWorkspaceEnsure(); if(!prefs) return;
+  const dialog=document.getElementById('chat_folders_dialog');
+  dialog.dataset.owner=chatWorkspaceOwner;
   renderChatFolderManager();
   dialog.showModal();
+  if(folderId || !prefs.folders.length) editChatFolder(folderId||'');
 }
 function renderChatFolderManager() {
-  const prefs = chatWorkspaceEnsure(); if (!prefs) return;
-  const select = document.getElementById('chat_folder_select');
-  const name = document.getElementById('chat_folder_name');
-  const list = document.getElementById('chat_folder_members');
-  select.replaceChildren();
-  for (const f of prefs.folders) select.add(new Option(f.name, f.id));
-  select.value = chatWorkspaceManageFolder;
-  const folder = prefs.folders.find(f => f.id === chatWorkspaceManageFolder);
-  name.value = folder?.name || '';
-  document.getElementById('chat_folder_rename').disabled = !folder;
-  document.getElementById('chat_folder_delete').disabled = !folder;
-  list.replaceChildren();
-  const user = getCurrentUser();
-  const chats = (data.chats || []).filter(c => !c.archived && canOpenWorkspaceChat(c,user));
-  if (!folder) { list.textContent = 'Создайте папку, чтобы добавить в неё чаты.'; return; }
-  for (const chat of chats) {
-    const label = document.createElement('label');
-    const box = document.createElement('input'); box.type = 'checkbox';
-    box.checked = folder.chatIds.includes(String(chat.id));
-    box.onchange = () => {
-      if(String(getCurrentUser()?.id)!==String(user.id) || !changeChatFolder(chat.id,folder.id,box.checked?'add':'remove')) box.checked=!box.checked;
-      renderChats();
-    };
-    label.append(box, document.createTextNode(chat.title || 'Без названия')); list.appendChild(label);
+  const prefs=chatWorkspaceEnsure(); if(!prefs) return;
+  document.getElementById('folder_title').textContent='Мои папки';
+  document.getElementById('folder_index').hidden=false;
+  document.getElementById('folder_editor').hidden=true;
+  const choices=document.getElementById('folder_choices');
+  choices.replaceChildren();
+  const user=getCurrentUser();
+  const ids=new Set((data.chats||[]).filter(c=>!c.archived&&canOpenWorkspaceChat(c,user)).map(c=>String(c.id)));
+  for(const f of prefs.folders) {
+    const row=document.createElement('button'), count=document.createElement('span');
+    row.type='button';row.textContent=f.name;
+    count.textContent='Чатов '+f.chatIds.filter(id=>ids.has(id)).length+'  ›';
+    row.append(count);
+    row.onclick=()=>editChatFolder(f.id);
+    choices.append(row);
   }
-  filterFolderMembers(document.getElementById('chat_folder_search').value);
+}
+function editChatFolder(id) {
+  const user=getCurrentUser(), prefs=chatWorkspaceEnsure();
+  const folder=prefs?.folders.find(f=>f.id===id);
+  if(!prefs || (id&&!folder)) return renderChatFolderManager();
+  chatWorkspaceManageFolder=id;
+  document.getElementById('folder_title').textContent=folder?'Изменить папку':'Новая папка';
+  document.getElementById('folder_index').hidden=true;
+  document.getElementById('folder_editor').hidden=false;
+  document.getElementById('folder_submit').textContent=folder?'Сохранить':'Создать';
+  document.getElementById('chat_folder_delete').hidden=!folder;
+  const name=document.getElementById('chat_folder_name');
+  name.setCustomValidity('');name.value=folder?.name||'';name.defaultValue=name.value;
+  const list=document.getElementById('chat_folder_members');
+  list.replaceChildren();
+  const chats=(data.chats||[]).filter(c=>!c.archived&&canOpenWorkspaceChat(c,user));
+  const selected=new Set(folder?.chatIds||[]);
+  const refresh=()=>document.getElementById('folder_count').textContent='Выбрано '+list.querySelectorAll('input:checked').length+' из '+chats.length;
+  for(const chat of chats.sort((a,b)=>Number(selected.has(String(b.id)))-Number(selected.has(String(a.id))))) {
+    const label=document.createElement('label'), box=document.createElement('input');
+    box.type='checkbox';box.value=String(chat.id);box.defaultChecked=selected.has(box.value);box.onchange=refresh;
+    label.append(box,document.createTextNode(chat.title||'Без названия'));list.append(label);
+  }
+  refresh();document.getElementById('chat_folder_search').value='';filterFolderMembers('');
+  list.scrollTop=0;document.getElementById('chat_folders_dialog').scrollTop=0;
+  if(!folder) name.focus();
 }
 function newChatFolder(value) {
   const prefs = chatWorkspaceEnsure();
@@ -340,29 +386,33 @@ function newChatFolder(value) {
   prefs.folders.push(folder);
   return folder;
 }
-function createChatFolder() {
-  const input = document.getElementById('chat_folder_new_name');
-  const folder=newChatFolder(input.value);
-  if(!folder) return input.focus();
-  chatWorkspaceManageFolder=folder.id;
-  document.getElementById('chat_folder_search').value='';
-  input.value = ''; chatWorkspaceSave(); renderChatFolderManager(); selectChatFolder(folder.id);
-}
-function renameChatFolder() {
-  const prefs = chatWorkspaceEnsure();
-  const folder = prefs?.folders.find(f => f.id === chatWorkspaceManageFolder);
-  const name = document.getElementById('chat_folder_name').value.trim().slice(0, 60);
-  if (!folder || !name) return;
-  if (prefs.folders.some(f => f !== folder && f.name.toLocaleLowerCase() === name.toLocaleLowerCase())) return showToast('Папка с таким названием уже есть', 'warn');
-  folder.name = name; chatWorkspaceSave(); renderChatFolderManager(); renderChats();
+function saveChatFolder() {
+  const dialog=document.getElementById('chat_folders_dialog');
+  if(String(getCurrentUser()?.id)!==dialog.dataset.owner) return dialog.close();
+  const prefs=chatWorkspaceEnsure(),input=document.getElementById('chat_folder_name');
+  const name=input.value.trim();
+  if(!name || prefs.folders.some(f=>f.id!==chatWorkspaceManageFolder && f.name.toLowerCase()===name.toLowerCase())) {
+    input.setCustomValidity(!name?'Введите название':'Такая папка уже есть');
+    input.reportValidity();return;
+  }
+  const folder=chatWorkspaceManageFolder?prefs.folders.find(f=>f.id===chatWorkspaceManageFolder):newChatFolder(name);
+  if(!folder) return renderChatFolderManager();
+  if(input.defaultValue!==input.value) folder.name=name;
+  const members=new Set(folder.chatIds);
+  for(const box of dialog.querySelectorAll('#chat_folder_members input')) {
+    if(box.defaultChecked===box.checked) continue;
+    if(box.checked) members.add(box.value);else members.delete(box.value);
+  }
+  folder.chatIds=[...members];
+  chatWorkspaceSave();dialog.close();selectChatFolder(folder.id);
 }
 function deleteChatFolder() {
-  const prefs = chatWorkspaceEnsure();
-  if (!prefs?.folders.some(f => f.id === chatWorkspaceManageFolder) || !confirm('Удалить папку? Сами чаты останутся.')) return;
-  prefs.folders = prefs.folders.filter(f => f.id !== chatWorkspaceManageFolder);
-  if (chatWorkspaceFolder === chatWorkspaceManageFolder) chatWorkspaceFolder = '';
-  chatWorkspaceManageFolder = prefs.folders[0]?.id || '';
-  chatWorkspaceSave(); renderChatFolderManager(); renderChats();
+  const dialog=document.getElementById('chat_folders_dialog');
+  if(String(getCurrentUser()?.id)!==dialog.dataset.owner) return dialog.close();
+  const prefs=chatWorkspaceEnsure();
+  if(!prefs?.folders.some(f=>f.id===chatWorkspaceManageFolder) || !confirm('Удалить папку? Сами чаты останутся.')) return;
+  prefs.folders=prefs.folders.filter(f=>f.id!==chatWorkspaceManageFolder);
+  chatWorkspaceSave();dialog.close();selectChatFolder('');
 }
 function requestChatDestruction(mode) {
   const user = getCurrentUser();

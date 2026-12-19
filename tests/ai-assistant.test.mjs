@@ -82,6 +82,73 @@ test('Сводки РУСИЧЪ исключают удалённые строк
     assert.ok(r.sources[0].includes('РУСИЧЪ'));
   }
 });
+test('Доска по названию не захватывает соседние доски, удалённые столбцы и сиротские задачи',async()=>{
+  const data={boards:[{id:1,title:'План'},{id:2,title:'План работ'}],columns:[{id:10,board_id:1,name:'Готово'},{id:11,board_id:2,name:'Начало'},{id:12,board_id:2,name:'Архив'}],
+    board_tasks:[{id:1,column_id:10},{id:2,column_id:11},{id:3,column_id:12},{id:4,column_id:55}],deleted:{columns:[{id:12}]}};
+  const r=await askDirect('Сколько задач на доске «План работ»?',data);
+  assert.match(r.answer,/План работ\nВсего задач · 1/);
+  const none=await askDirect('Сколько задач на доске «Ремонт»?',data);
+  assert.match(none.answer,/Не нашёл доску/);
+  const both=await askDirect('Сколько всего задач?',{...data,tasks:[{id:1,done:true}]});
+  assert.match(both.answer,/календаре — 1, на досках — 2/);
+});
+test('WB различает итог открытий, сумму заказов и рейтинг, учитывает границы месяца и артикул в уточнении',async()=>{
+  const wb_cards=[{nm_id:'1234567890',vendor_code:'К-020'},{nm_id:'2',vendor_code:'К-021'}];
+  const fixture={wb_cards,wb_funnel:params=>params.getAll('date').join(',')==='gte.2026-12-01,lte.2026-12-10'?
+    [{nm_id:'1234567890',date:'2026-12-10',open_count:15,order_count:1,order_sum:210},{nm_id:'2',date:'2026-12-10',open_count:1,order_count:0,order_sum:0}]:[]};
+  const sum=await askDirect('Сумма заказов WB с 1 по 10 декабря 2026',fixture);
+  assert.match(sum.answer,/Сумма заказов — 210/);
+  const opens=await askDirect('Сколько всего открытий на WB за 01.12.2026–10.12.2026?',fixture);
+  assert.match(opens.answer,/Открытий 16/);
+  const follow=await askDirect('А за вчера?',{wb_cards,wb_funnel:p=>p.get('nm_id')==='eq.1234567890'?[{nm_id:'1234567890',order_count:2,buyout_count:0,cancel_count:0}]:[]},
+    [{role:'user',content:'Сколько заказов по К-020?'}]);
+  assert.match(follow.answer,/К-020[\s\S]+Заказов 2/);
+});
+test('WB остатки на дату и FBS учитываются по отдельности',async()=>{
+  const result=await askDirect('Сколько на ФБС К-020 на 18.12.2026?',{wb_cards:[{nm_id:1,vendor_code:'К-020'}],
+    wb_stocks:p=>p.get('date')==='eq.2026-12-18'?[{date:'2026-12-18',nm_id:1,fbs_quantity:4,fbo_quantity:11}]:[]});
+  assert.match(result.answer,/FBS на 18.12.2026 — 4 шт/);
+});
+test('Расход по материалу исключает приход и предупреждает о начале учёта',async()=>{
+  const result=await askDirect('Сколько воска списали за 01.12.2026–10.12.2026?',{inventory_movements:p=>{
+    if(p.get('select')==='recorded_at')return [{recorded_at:'2026-12-05T05:10:00Z'}];
+    return p.get('delta')==='lt.0'?[{label:'Воск',delta:-2,unit:'г'},{label:'Воск',delta:-4,unit:'г'},{label:'Гипс',delta:-100,unit:'г'}]:[];
+  }});
+  assert.match(result.answer,/Воск \(г\) — 6/);
+  assert.match(result.answer,/05.12.2026/);
+  assert.doesNotMatch(result.answer,/Гипс/);
+});
+test('Переформулировка сообщения не даёт модели инструменты и не передаёт адресата, историю или данные предприятия',async()=>{
+  try {
+    let payload;
+    const calls=mockServer('owner',(url,options)=>{
+      if(url.includes('rusich_ai_allow_call')) return json(true);
+      if(url.includes('api.openai.com')) {payload=JSON.parse(options.body);return json({output_text:'Добрый день! Проверьте заказ.'})}
+    });
+    const r=await (await invoke({action:'compose',text:'Проверь заказ',phone:'12345',history:[{role:'user',content:'закрыто'}]})).json();
+    assert.equal(r.answer,'Добрый день! Проверьте заказ.');
+    assert.equal(payload.tools,undefined);
+    assert.deepEqual(payload.input,[{role:'user',content:'Проверь заказ'}]);
+    assert.ok(!calls.some(c=>/\/(messages|employees|supplies|rusich_ai_profiles)/.test(c.url)));
+    mockServer(null);
+    assert.equal((await invoke({action:'compose',text:'Проверь'})).status,403);
+  } finally {globalThis.fetch=originalFetch}
+});
+test('Поручение в свободной форме возвращает только черновик, не изменяя поставки',async()=>{
+  try {
+    const calls=mockServer('owner',url=>{
+      if(url.includes('rusich_ai_allow_call')) return json(true);
+      if(url.includes('api.openai.com')) return json({output:[{type:'function_call',name:'prepare_workspace',call_id:'1',
+        arguments:JSON.stringify({operation:'supply',target:'К-020 5 шт',title:'Проверка'})}]});
+    });
+    const r=await (await invoke({action:'chat',question:'Нужно оформить отгрузку К-020 5 шт'})).json();
+    assert.deepEqual(r.draft,{operation:'supply',target:'К-020 5 шт',title:'Проверка'});
+    assert.deepEqual(r.proposals,[]);
+    assert.ok(!calls.some(c=>/\/(supplies|tasks|messages|rusich_ai_requests)/.test(c.url)));
+    const wrong=await invoke({action:'confirm',proposal:{kind:'supply',title:'Проверка'},request_id:'123e4567-e89b-12d3-a456-426614174000'});
+    assert.equal(wrong.status,400);
+  } finally {globalThis.fetch=originalFetch}
+});
 const json = (value, status = 200) => new Response(JSON.stringify(value), { status });
 function mockServer(grant = 'owner', extra = () => undefined) {
   const calls = [];
@@ -126,7 +193,7 @@ test('Не выдаёт цифры модели без проверки данн
       if(url.includes('rusich_ai_allow_call')) return json(true);
       if(url.includes('api.openai.com')) {attempts++;return json({output_text:'В наличии 999 изделий.'})}
     });
-    const r=await (await invoke({action:'chat',question:'Сколько изделий в каталоге?'})).json();
+    const r=await (await invoke({action:'chat',question:'Сколько изделий запланировано на следующий год?'})).json();
     assert.equal(attempts,2);
     assert.doesNotMatch(r.answer,/999/);
     assert.match(r.answer,/подтвердить/);

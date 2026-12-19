@@ -445,6 +445,21 @@ async function sendMessage() {
   const msg = { id: "m_" + Date.now() + "_" + Math.floor(Math.random()*1000), chat_id: _currentChatId, sender_id: String(user.id), sender_name: user.name + (user.role === "admin" ? " (админ)" : ""), text: text || null, file_url: _pendingChatFile ? _pendingChatFile.url : null, file_name: _pendingChatFile ? _pendingChatFile.name : null, file_type: _pendingChatFile ? _pendingChatFile.type : null, created_at: new Date().toISOString(), updatedAt: new Date().toISOString() };
   msg.reply_to = _chatReplyTo?.chatId === String(_currentChatId) ? _chatReplyTo.id : null;
   cancelChatReply();
+  input.value = "";
+  input.style.height = "auto";
+  _pendingChatFile = null; document.getElementById("chat_file_status").textContent = "";
+  try {
+    if (await persistChatMessage(msg)) showToast('Сообщение отправлено', 'success');
+    else showToast('Сообщение сохранено на устройстве и будет отправлено после восстановления связи', 'warn');
+  } catch (e) {
+    showToast('Не удалось подтвердить сохранение. Проверьте чат перед повтором.', 'error');
+  } finally {
+    _chatSendInFlight = false;
+    if (sendButton) sendButton.disabled = false;
+  }
+}
+
+async function persistChatMessage(msg) {
   data.messages = data.messages || []; data.messages.push(msg);
 
   // Проверяем упоминания @username
@@ -474,25 +489,19 @@ async function sendMessage() {
     }
   });
 
-  const chatId = _currentChatId;
-  input.value = "";
-  input.style.height = "auto";
-  _pendingChatFile = null; document.getElementById("chat_file_status").textContent = "";
+  await saveData(data);
+  if (String(_currentChatId) === String(msg.chat_id)) renderChatMessages(msg.chat_id);
+  renderChats();
   try {
-    await saveData(data);
-    renderChatMessages(chatId); renderChats();
     const sb = navigator.onLine ? await initCloud() : null;
     if (!sb) throw new Error('Соединение с облаком недоступно');
     const { error } = await sb.from('messages').upsert(msg, {onConflict:'id',ignoreDuplicates:true});
     if (error) throw error;
-    showToast('Сообщение отправлено', 'success');
+    return true;
   } catch (e) {
     console.error("Ошибка мгновенной отправки:", e);
-    if (window.__scheduleAutosync) window.__scheduleAutosync();
-    showToast('Сообщение сохранено на устройстве и будет отправлено после восстановления связи', 'warn');
-  } finally {
-    _chatSendInFlight = false;
-    if (sendButton) sendButton.disabled = false;
+    window.__scheduleAutosync?.();
+    return false;
   }
 }
 

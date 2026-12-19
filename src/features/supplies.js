@@ -154,18 +154,34 @@ async function addSupply() {
   if (invalidQuantity) return alert("Количество изделий в поставке должно быть целым положительным числом");
   if (items.length === 0) return alert("Добавьте хотя бы одно изделие из списка");
 
+  recordSupply({title,date,counterparty,responsible,items,pdf:_pendingSupplyPdf});
+  document.getElementById("sup_title").value = "";
+  document.getElementById("sup_counterparty").value = "";
+  document.getElementById("sup_pdf").value = "";
+  document.getElementById("sup_pdf_status").textContent = "";
+  _pendingSupplyPdf = null;
+  _pendingSupplyPhotos = [];
+  document.getElementById("supply_items_rows").innerHTML = `<div class="row supply-item-row"><select class="supply-stock-select" style="min-width:250px"></select><input class="supply-qty" type="number" value="1" min="1" style="width:100px"></div>`;
+  renderSupplyStockSelect();
+  save();
+  renderSupplies();
+  setTimeout(() => renderCalendar(), 150);
+  showToast("✅ Поставка создана", "success");
+}
+
+function recordSupply({title,date,counterparty,responsible,items,pdf}) {
   data.supplies = data.supplies || [];
   const newSupply = {
     id: uid(),
     title,
     date,
-    counterparty_id: counterpartyId,
+    counterparty_id: String(counterparty.id),
     counterparty_name: counterparty.name,
     responsible: responsible,
     status: 'new',
     items: items,
-    pdfUrl: _pendingSupplyPdf ? _pendingSupplyPdf.url : null,
-    pdfName: _pendingSupplyPdf ? _pendingSupplyPdf.name : null,
+    pdfUrl: pdf?.url || null,
+    pdfName: pdf?.name || null,
     photos: [],
     photoBox: null,
     photoSent: null,
@@ -203,20 +219,7 @@ async function addSupply() {
   };
   data.tasks = data.tasks || [];
   data.tasks.push(calTask);
-
-  document.getElementById("sup_title").value = "";
-  document.getElementById("sup_counterparty").value = "";
-  document.getElementById("sup_pdf").value = "";
-  document.getElementById("sup_pdf_status").textContent = "";
-  _pendingSupplyPdf = null;
-  _pendingSupplyPhotos = [];
-  document.getElementById("supply_items_rows").innerHTML = `<div class="row supply-item-row"><select class="supply-stock-select" style="min-width:250px"></select><input class="supply-qty" type="number" value="1" min="1" style="width:100px"></div>`;
-  renderSupplyStockSelect();
-
-  save();
-  renderSupplies();
-  setTimeout(() => renderCalendar(), 150);
-  showToast("✅ Поставка создана", "success");
+  return newSupply;
 }
 
 async function loadCategoriesToSupplySelect() {

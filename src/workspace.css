@@ -267,6 +267,13 @@ table th { letter-spacing:.3px; }
 .chat-move-list strong {flex:1 1 110px;font-size:14px}
 .chat-move-dialog>button {margin-right:8px}
 .chat-move-dialog form button {flex:0 0 42%}
+.chat-move-dialog .chat-folder-add {background:#912639;border-color:#bf485a;color:white;font-weight:600}
+.chat-move-dialog .chat-folder-others {flex-basis:100%}
+.chat-move-dialog details {margin:14px 0;padding:10px 0;border-block:1px solid #494950}
+.chat-move-dialog summary {cursor:pointer;font-size:14px;color:#ffdce3}
+.chat-move-dialog small {color:#bdbdc6}
+.chat-move-dialog select,.chat-move-dialog input {width:100%;padding:10px;border:1px solid #545460;border-radius:8px;color:#fff;background:#19191c;color-scheme:dark}
+.chat-move-dialog h3,#chat_members_heading {overflow-wrap:anywhere}
 .chat-workspace-dialog .chat-folder-members label {min-height:40px;padding:6px;cursor:pointer;overflow-wrap:anywhere}
 .chat-workspace-dialog .chat-folder-members input {flex:0 0 20px;width:20px;height:20px;accent-color:#ba3750}
 .chat-workspace-dialog .chat-folder-members label:has(:checked) {background:#49232e;border-radius:8px}
@@ -282,6 +289,30 @@ table th { letter-spacing:.3px; }
 .chat-workspace-dialog { width:min(440px,calc(100vw - 28px));max-height:calc(100dvh - 28px);overflow:auto;padding:20px;border:1px solid #494950;border-radius:16px;background:#202026;color:#eee; }
 .chat-workspace-dialog::backdrop { background:#000a; }
 .chat-workspace-dialog h3 { margin:0 0 8px;padding:0;border:0; }
+#chat_folders_dialog {width:min(460px,calc(100vw - 24px));padding:18px;box-sizing:border-box;color-scheme:dark}
+#chat_folders_dialog [hidden] {display:none!important}
+#chat_folders_dialog .folder-heading,#chat_folders_dialog .folder-footer {display:flex;align-items:center;gap:8px;justify-content:space-between}
+#chat_folders_dialog .folder-heading {margin-bottom:14px}
+#chat_folders_dialog h3 {text-transform:none!important;margin:0;font-size:19px;letter-spacing:0}
+.folder-heading button,#folder_choices button {border:1px solid #47474f;background:#303038;color:#eee;border-radius:10px;cursor:pointer}
+.folder-heading button {width:38px;height:38px;font-size:20px}
+#folder_choices {display:grid;gap:8px}
+#folder_choices button {display:flex;align-items:center;justify-content:space-between;text-align:left;overflow-wrap:anywhere;gap:12px;padding:13px;font-size:15px}
+#folder_choices button span {color:#bfbfc8;white-space:nowrap;font-size:12px}
+#chat_folders_dialog #folder_create {width:100%;margin:0;min-height:44px}
+#folder_editor>label {display:flex;justify-content:space-between;margin:12px 0 7px;font-size:14px;font-weight:600}
+#folder_count {color:#c3c3cf;font-size:13px}
+#chat_folders_dialog #folder_editor>input {display:block;width:100%;max-width:none;box-sizing:border-box;height:44px;margin:0;padding:10px 12px;color:#fff;background:#16161a;border:1px solid #494950;border-radius:10px;font-size:16px}
+#chat_folders_dialog #folder_editor>input:focus {outline:2px solid #d46578;outline-offset:1px}
+#chat_folders_dialog #folder_editor {margin:0}
+#chat_folders_dialog .chat-folder-members {margin:10px 0 0;max-height:clamp(110px,35dvh,335px);gap:2px;scrollbar-width:thin}
+#chat_folders_dialog .chat-folder-members label {margin:0;font-size:14px;min-height:44px;gap:12px;padding:8px 10px}
+#chat_folders_dialog .chat-folder-members input {margin:0}
+#chat_folders_dialog .folder-footer {position:sticky;bottom:-18px;background:#202026;border-top:1px solid #42424b;margin-top:12px;padding:12px 0 8px;justify-content:flex-end;flex-wrap:wrap}
+#chat_folders_dialog .folder-footer button {width:auto;min-height:42px;padding:8px 14px;margin:0;font-size:13px}
+#chat_folders_dialog #chat_folder_delete {margin-right:auto;color:#ffa5af}
+#chat_folders_dialog .folder-footer button[type=button] {background:transparent}
+@media(max-width:380px){#chat_folders_dialog .folder-footer button {padding:8px;font-size:12px}}
 .chat-workspace-dialog p { color:#bdbdc6;font-size:13px; }
 .chat-workspace-dialog input,.chat-workspace-dialog select { min-width:0;margin:4px 0; }
 .chat-dialog-row { display:flex;align-items:center;gap:8px;margin:8px 0; }

@@ -37,6 +37,18 @@ body:has(#main-company.active #company-boards.active) .ai-launcher {bottom:6px;p
 .ai-compose, .ai-form { display: flex; gap: 8px; margin: 12px 0; }
 .ai-form { flex-direction: column; }
 .ai-form label { display: flex; flex-direction: column; gap: 5px; }
+.ai-dialog .ai-editor {margin:0;gap:12px;min-width:0;font-size:15px}
+.ai-editor small {color:#bfc0ca;line-height:1.45}
+.ai-editor label {font-size:14px;color:#dddde4;min-width:0}
+.ai-editor :is(input,textarea,select) {width:100%;max-width:100%;min-width:0;box-sizing:border-box;font-size:16px!important;min-height:44px}
+.ai-editor select {background:#222329;color:#fff;border:1px solid #42434a;border-radius:9px;padding:8px}
+.ai-editor .ai-item {border:1px solid #42434a;border-radius:12px;padding:12px;display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
+.ai-item + .ai-item {margin-top:8px}
+.ai-editor .ai-warning {color:#ffb6b9;margin:0;overflow-wrap:anywhere}
+.ai-editor .ai-warning:empty {display:none}
+.ai-actions {display:flex;flex-wrap:wrap;gap:8px}
+.ai-actions button {flex:auto;min-height:44px}
+.ai-actions button[type=submit] {background:#922637;color:#fff}
 .ai-dialog input, .ai-dialog textarea {
   background: #222329; border: 1px solid #42434a; border-radius: 9px; padding: 9px 11px;
   color: #fff; font: inherit; min-width: 0;

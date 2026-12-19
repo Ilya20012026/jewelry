@@ -86,8 +86,12 @@
   }
 // Match only help requests. Operational data always comes from the authenticated endpoint.
   const guides = [
+    [/контрагент|поставщик/, 'contractors','Выберите категорию и откройте нужную карточку контрагента.'],
+    [/видео|конференц/, 'video','Откройте видеоконференцию и выберите параметры подключения.'],
+    [/опок|прокалк|справочник/, 'refs','В справочниках доступны размеры опок и циклы прокалки.'],
+    [/архив.*операц/, 'archive','Откройте архив для просмотра прошлых операций.'],
     [/архив.*чат|восстанов.*чат/, 'archive_chats','Выберите нужную переписку и нажмите «Восстановить».'],
-    [/папк|перенес.*чат|перемест.*чат/, 'chat','Нажмите «···» у чата. «Добавить» оставит его и в прежней папке. Для переноса откройте исходную папку, нажмите «···» и выберите «Перенести» у новой. Папки личные.'],
+    [/папк|перенес.*чат|перемест.*чат/, 'chat','В «Сообщениях» откройте «Папки». Выберите существующую папку или создайте новую, отметьте нужные чаты и сохраните. Для переноса откройте исходную папку, нажмите «···» у чата, выберите другую папку и нажмите «Перенести».'],
     [/сообщен|чат/, 'chat','Для поиска введите название чата или текст сообщения. Для создания чата выберите папку и нажмите «Новый чат».'],
     [/канбан|доск|перенес.*задач|перемест.*задач/, 'boards','Откройте доску. Под текстом задачи нажмите «Переместить…» и выберите этап. Для новой задачи введите название внизу нужного этапа и нажмите «+».'],
     [/журнал|движени|истори.*материал/, 'journal','Введите материал, номер партии или документа в поиске. Выберите период. Кнопка CSV выгрузит отфильтрованные строки.'],
@@ -107,14 +111,29 @@
   ];
   function routeButton(id) {
     return Array.from(document.querySelectorAll('#workspace_routes .workspace-route')).find(b=>
-      b.dataset.tab===(id==='journal'?'sku':id)&&!b.hidden && !b.disabled);
+      (b.dataset.tab||b.dataset.main)===(id==='journal'?'sku':id)&&!b.hidden && !b.disabled);
   }
   function guide(question) {
     const q=question.toLowerCase().replace(/ё/g,'е');
+    if(/^(?:создай|добавь|заведи|оформи|открой форму)\s/.test(q)) {
+      const forms=[
+        [/индивидуальн.*заказ|бо.?10/,'individual-orders','io_item'],
+        [/папк/,'chat','folder'],[/чат/,'chat','chat_new_title'],[/доск/,'boards','board_title'],
+        [/категори.*контрагент/,'contractors','category_name'],
+        [/сотрудник/,'employees','emp_name'],[/опок/,'refs','o_name'],[/прокалк/,'refs','c_name'],
+        [/материал/,'sku','m_name'],[/изделие/,'products','p_name']
+      ];
+      const entry=forms.find(([pattern])=>pattern.test(q));
+      if(entry&&routeButton(entry[1])) return {answer:'Проверьте поля и подтвердите создание в разделе «'+routeButton(entry[1]).textContent.trim()+'».',
+        route:entry[1],editor:entry[2],initial:question.match(/[«"]([^»"]+)[»"]|:\s*(.+)$/)?.slice(1).find(Boolean)||''};
+    }
     if(/^(?:что ты умеешь|как (?:пользоваться|работать в) русич|помощь по русич|как устроен русич)/.test(q)) {
-      return {answer:'Могу показать данные РУСИЧЪ и открыть нужный раздел.\n\n• Что сейчас в производстве?\n• Какие задачи просрочены?\n• Остаток материала «Воск»\n• Движения «Воск» за 7 дней\n• Как перенести чат в папку?\n\nДля товаров укажите WB и артикул, например «Продажи WB К-002 за неделю».',sources:['Подсказка РУСИЧЪ']};
+      return {answer:'Могу проверить данные и подготовить поручение. Изменения подтверждаете вы.\n\n• Добавь поставку на завтра\n• Создай партию К-002 5 шт\n• Добавь задачу на доску\n• Напиши в общий чат: Проверим заказы утром\n• Напиши СМС\n• Найди в РУСИЧЪ «Воск»\n• Открой контрагентов\n• Продажи WB К-002 за неделю\n\nСМС отправляется через приложение телефона.',sources:['Подсказка РУСИЧЪ']};
     }
     if(!/(?:^|\s)(?:как (?:мне |в русичъ? )?(?:добав|перен|перемест|созда|откр|спис|посмотр|прове|настро|восстанов|найти|сдела|оприход|рассчит|счита|пополн|приглас)|где (?:в русичъ? |мне )?(?:найти|откры|смотр|посмотр|созд|добав|наход|журнал|доск|архив|настро|раздел|папк|можно)|открой |куда нажать)/.test(q)) return null;
+    const direct=Array.from(document.querySelectorAll('#workspace_routes .workspace-route')).find(b=>
+      !b.hidden&&!b.disabled&&normalize(b.textContent)===q.replace(/^открой (?:раздел )?/,'').replace(/[.!?]$/,''));
+    if(direct) return {answer:direct.textContent.trim(),route:direct.dataset.tab||direct.dataset.main};
     const match=guides.find(([pattern])=>pattern.test(q));
     if(!match) return null;
     let [,route,explanation]=match;
@@ -124,6 +143,278 @@
     const title=target.closest('section')?.querySelector('h2')?.textContent;
     const path=[title,target.textContent.trim(),route==='journal'?'Журнал движений':''].filter(Boolean).join(' → ');
     return {answer:path+'\n'+explanation,route,sources:['Подсказка РУСИЧЪ']};
+  }
+// Only a command typed by the owner opens an editor. Model output never runs these operations.
+  const normalize = value => String(value || '').toLowerCase().replace(/ё/g,'е').replace(/[‑–—]/g,'-').trim();
+  // Keep contact details, searches and drafts out of the conversation sent to the model.
+  function workspaceSearch(question) {
+    const q=normalize(question);
+    const search=q.match(/^(?:найди|поиск)(?: в| по)? русич[ъь]?\s*[: ]\s*(.+)$/);
+    const contact=q.match(/^(?:(?:покажи|найди|дай|какой) )?(телефон|адрес|почта|email|контакты)\s+(?:(?:контрагента|сотрудника|у)\s+)?(.+)$/);
+    if(!search&&!contact) return null;
+    const term=(search?.[1]||contact[2]).replace(/[«»"?]/g,'').trim();
+    if(term.length<2) return {answer:'Введите хотя бы два символа.'};
+    const sections=[
+      ['employees','employees','Сотрудники','name role'],
+      ['contractors','contractors','Контрагенты','name contact_person'],
+      ['materials','sku','Материалы','name stock unit'],
+      ['products','products','Изделия','article name category'],
+      ['stock','stock','Склад','productName batchId remaining'],
+      ['archive','archive','Архив','date productName batchId channel'],
+      ['groups','batches','Задания','title responsible note'],
+      ['batches','batches','Партии','id productName responsible note'],
+      ['individual_orders','individual-orders','Заказы','receiptNo item status'],
+      ['supplies','supplies','Поставки','title counterparty_name date responsible wbArticle'],
+      ['tasks','calendar','Календарь','title product_name responsible date_start note'],
+      ['boards','boards','Доски','title'],['board_tasks','boards','Задачи','title responsible note'],
+      ['cycles','refs','Прокалка','name hours'],['opokas','refs','Опоки','name mass'],
+      ['shifts','employees','Смены','employee_name date'],
+      ['chats','chat','Чаты','title'],['messages','chat','Сообщения','sender_name text'],
+      ['wb_cards','analytics','WB','vendor_code nm_id title']
+    ];
+    const hits=[];
+    for(const [table,route,label,fields] of contact?sections.slice(0,2):sections) {
+      if(!routeButton(route)) continue;
+      for(const row of data[table]||[]) {
+        const info=fields.split(' ').map(k=>row[k]).filter(v=>v!=null&&v!=='').join(' · ');
+        if(!normalize(info).includes(term)) continue;
+        if(table==='messages'||table==='chats') {
+          const c=table==='chats'?row:data.chats?.find(c=>String(c.id)===String(row.chat_id));
+          if(!c||c.archived||!canOpenWorkspaceChat(c,getCurrentUser())) continue;
+        }
+        const details=contact?[row.phone,row.email,row.address].filter(Boolean).join(' · '):'';
+        hits.push({route,text:label+' · '+info.slice(0,180)+(contact?' · '+(details||'контакты не указаны'):'')});
+        if(hits.length>10) break;
+      }
+      if(hits.length>10) break;
+    }
+    return {answer:hits.length?hits.slice(0,10).map(r=>r.text).join('\n')+(hits.length>10?'\nПоказаны первые 10 совпадений. Уточните запрос.':''):'В загруженных записях совпадений нет.',
+      route:hits[0]?.route,sources:['РУСИЧЪ · данные на устройстве']};
+  }
+  function commandKind(question) {
+    const q=normalize(question).replace(/^(?:пожалуйста,?\s+|можешь\s+|прошу\s+|давай\s+)*/,'');
+    if (/^(?:напиши|напипши|написать|составь|подготовь|отправь|пошли|пришли|набери|создай|смс|sms)/.test(q)) {
+      if (/смс|\bsms\b/.test(q)) return 'sms';
+      if (/сообщени|в (?:общий )?чат|в объявлен|^напиши в /.test(q)) return 'message';
+    }
+    if (!/^(?:создай|создать|добавь|добавить|запланируй|оформи|заведи|поставь|запусти|сделай|запиши|подготовь)\s/.test(q)) return '';
+    if (/задач[ауи]|карточку/.test(q) && /доск|канбан/.test(q)) return 'card';
+    if (/задачу|напоминани/.test(q)) return '';
+    if (/поставк/.test(q) && !/импорт|fbs|фбс/.test(q)) return 'supply';
+    if (/парти[юяи]|производственное задание|в производство/.test(q)) return 'batch';
+    return '';
+  }
+  function assistantDay(q) {
+    const now=new Date();
+    const explicit=q.match(/\b(\d{4}-\d\d-\d\d)\b/)?.[1];
+    if(explicit) return explicit;
+    const d=q.match(/\b(\d{1,2})[./](\d{1,2})(?:[./](\d{4}))?\b/);
+    if(d) return [d[3]||now.getFullYear(),d[2].padStart(2,'0'),d[1].padStart(2,'0')].join('-');
+    if(/завтра/.test(q)) now.setDate(now.getDate()+(/послезавтра/.test(q)?2:1));
+    else if(/понедельник|вторник|среду|четверг|пятниц|суббот|воскресень|\d+\s+[а-я]+[яа]/.test(q)) return '';
+    return localDateKey(now);
+  }
+  function actionEditor(kind,question) {
+    const author=ownerId;
+    const authorized=()=>getCurrentUser()?.role==='admin' && String(getCurrentUser().id)===author && ownerId===author;
+    const q=normalize(question);
+    const titles={message:'Сообщение в чат',sms:'СМС',supply:'Новая поставка',batch:'Производственное задание',card:'Задача на доске'};
+    const form=el('form',undefined,'ai-form ai-editor');
+    const error=el('p','','ai-warning');
+    const cancel=button('Отмена',()=>finish('Отменено. Изменений нет.'));
+    const submit=el('button',({message:'Отправить в чат',sms:'Открыть СМС на телефоне',supply:'Создать поставку',batch:'Создать партию',card:'Добавить задачу'})[kind]);
+    submit.type='submit';
+    form.append(el('strong',titles[kind]),el('small','Проверьте данные перед подтверждением.'));
+    let apply, working=false;
+    function finish(content,route) {
+      if(!authorized()) return dialog.close();
+      history.push({role:'assistant',content,route,local:true});
+      if(currentTab==='chat') renderChat();
+    }
+    function field(name,type='text',value='',parent=form) {
+      const wrap=el('label',name);
+      const node=el(type==='select'||type==='textarea'?type:'input');
+      if(node.tagName==='INPUT') node.type=type;
+      node.required=true;node.value=value;
+      wrap.append(node);parent.append(wrap);return node;
+    }
+    function choose(name,rows,display,suggest,parent=form) {
+      const select=field(name,'select','',parent);
+      select.add(new Option('Выберите из списка',''));
+      for(const row of rows) select.add(new Option(display(row),String(row.id)));
+      const matches=suggest?rows.filter(suggest):[];
+      if(matches.length===1) select.value=String(matches[0].id);
+      return select;
+    }
+    function selected(source,sel,label) {
+      const row=(data[source]||[]).find(r=>String(r.id)===sel.value);
+      if(!row || label(row)!==sel.selectedOptions[0]?.text) throw Error('Список изменился. Откройте поручение заново.');
+      return row;
+    }
+    function stop(content,route) {finish(content,route);return;}
+    const name=r=>r.name;
+    const words=value=>' '+normalize(value).replace(/[^а-яa-z0-9]+/g,' ').trim()+' ';
+    const mentioned=value=>normalize(value).length>1&&words(q).includes(words(value));
+    const afterColon=question.match(/(?<!\d)[:：]\s*([\s\S]+)$/)?.[1]?.trim()||question.match(/[:：]\s+([\s\S]+)$/)?.[1]?.trim()||'';
+    const quoted=question.match(/[«"]([^»"]+)[»"]/)?.[1]||'';
+    if(kind==='sms'||kind==='message') {
+      const sms=kind==='sms';
+      let chat, phone;
+      const chatLabel=c=>c.title||'Чат '+c.id;
+      if(sms) {
+        const contacts=[...(data.employees||[]),...(data.contractors||[])].filter(r=>r.phone)
+          .map((r,i)=>({id:i,name:r.name,phone:r.phone}));
+        const address=question.split(/[:：]|,?\s+что\s+/i)[0];
+        const contact=choose('Контакт (необязательно)',contacts,r=>r.name+' · '+r.phone,r=>r.name&&words(address).includes(words(r.name)));
+        contact.required=false;
+        const number=address.match(/\+?\d[\d ()-]{5,19}\d/)?.[0];
+        if(number) contact.value='';
+        phone=field('Номер телефона','tel',number||contacts[contact.value]?.phone||'');
+        contact.onchange=()=>{phone.value=contacts[contact.value]?.phone||''};
+        phone.oninput=()=>{contact.value=''};
+      } else {
+        const chats=(data.chats||[]).filter(c=>!c.archived&&canOpenWorkspaceChat(c,getCurrentUser()));
+        if(!chats.length) return stop('Нет доступных чатов. Сначала создайте чат.','chat');
+        const address=normalize(question.split(/[:：]/)[0]);
+        chat=choose('Чат получателя',chats,chatLabel,c=>{
+          const title=normalize(c.title).replace(/^[^а-яa-z0-9]+/,'');
+          return title && words(address).includes(words(title)) || c.type==='general'&&address.includes('общий чат');
+        });
+      }
+      const initial=afterColon||question.match(/(?:смс|sms|сообщение|общий чат)\s+[«"]([^»"]+)[»"]/i)?.[1]||
+        question.match(/(?:[, ]+что\s+|общий чат[, ]+|(?:смс|sms)\s+\+?\d[\d ()-]{5,19}\d[, ]+)([\s\S]+)$/i)?.[1]?.trim()||'';
+      const text=field('Текст сообщения','textarea',initial);text.rows=4;text.maxLength=4000;
+      text.placeholder='Введите текст или кратко опишите, что сказать';
+      const rewrite=button('Сформулировать вежливо',async()=>{
+        if(!authorized()||working) return;
+        const original=text.value.trim();
+        if(!original) {error.textContent='Укажите, о чём написать.';return;}
+        working=true;rewrite.disabled=submit.disabled=true;
+        try {
+          const r=await request('compose',{text:original});
+          if(!form.isConnected||!authorized()||original!==text.value.trim()) return;
+          if(!r.answer) throw Error('Текст не получен.');
+          text.value=r.answer;error.textContent='Проверьте новый текст и получателя.';
+        } catch(e) {error.textContent=e.message}
+        finally {working=false;rewrite.disabled=submit.disabled=false}
+      });
+      form.append(rewrite);
+      if(sms) {
+        form.append(button('Скопировать текст',async()=>{
+          if(!authorized()||!text.value.trim()) return;
+          try {await navigator.clipboard.writeText(text.value.trim());error.textContent='Текст скопирован.'}
+          catch {text.select();error.textContent='Скопируйте выделенный текст.'}
+        }),el('small','Отправку подтверждаете в приложении СМС. На компьютере можно скопировать текст.'));
+      }
+      apply=()=>{
+        const body=text.value.trim();
+        if(!body||body.length>4000) throw Error('Проверьте текст сообщения.');
+        if(sms) {
+          const to=phone.value.replace(/[\s()-]/g,'');
+          if(!/^\+?\d{5,15}$/.test(to)) throw Error('Проверьте номер телефона.');
+          const sep=/iPhone|iPad|iPod/.test(navigator.userAgent)?'&':'?';
+          location.href='sms:'+to+sep+'body='+encodeURIComponent(body);
+          return;
+        }
+        const target=selected('chats',chat,chatLabel), user=getCurrentUser();
+        if(target.archived||!canOpenWorkspaceChat(target,user)) throw Error('Чат больше недоступен.');
+        const stamp=new Date().toISOString();
+        const msg={id:'m_'+crypto.randomUUID(),chat_id:String(target.id),sender_id:String(user.id),
+          sender_name:user.name+' (админ)',text:body,created_at:stamp,updatedAt:stamp,
+          file_url:null,file_name:null,file_type:null,reply_to:null};
+        return async()=>[await persistChatMessage(msg)?'Отправлено в чат «'+chatLabel(target)+'».':
+          'Сообщение сохранено на устройстве. Отправка в «'+chatLabel(target)+'» ожидает синхронизации.','chat'];
+      };
+    } else if(kind==='card') {
+      const label=c=>[(data.boards||[]).find(b=>String(b.id)===String(c.board_id))?.title,c.name].join(' → ');
+      const columns=(data.columns||[]).filter(c=>(data.boards||[]).some(b=>String(b.id)===String(c.board_id)));
+      if(!columns.length) return stop('Сначала создайте доску и этап.','boards');
+      const column=choose('Доска и этап',columns,label,c=>label(c).split(' → ').every(mentioned));
+      const title=field('Название задачи','text',afterColon||quoted);title.maxLength=160;
+      apply=()=>{
+        const dest=selected('columns',column,label), value=title.value.trim();
+        if(!value) throw Error('Введите название задачи.');
+        return ()=>write(()=>recordBoardTask(dest.id,value),renderBoards,'Задача добавлена.','boards');
+      };
+    } else {
+      const supply=kind==='supply';
+      const rows=supply?(data.stock||[]).filter(r=>Number(r.remaining)>0):data.products||[];
+      if(!rows.length) return stop(supply?'На складе РУСИЧЪ нет готовых изделий для поставки. Сначала оприходуйте изделия или завершите партию. Остатки WB сюда не входят.':'Сначала добавьте изделие в каталог.',supply?'stock':'products');
+      if(supply&&!data.contractors?.length) return stop('Для поставки нужен контрагент. Добавьте его в справочник.','contractors');
+      const title=field('Название','text',afterColon||quoted||titles[kind]);title.maxLength=160;
+      const date=field(supply?'Дата поставки':'Дата начала','date',assistantDay(q));
+      const partner=supply&&choose('Контрагент',data.contractors,name,r=>mentioned(r.name));
+      const employee=choose('Ответственный (необязательно)',data.employees||[],name,r=>mentioned(r.name));
+      employee.required=false;
+      const product=r=>supply?(data.products||[]).find(p=>r.productId!=null?String(p.id)===String(r.productId):p.name===r.productName):r;
+      const label=r=>[product(r)?.article,supply?r.productName:r.name,supply?'партия '+(r.batchId||'—')+' · '+r.remaining+' шт.':''].filter(Boolean).join(' · ');
+      const items=el('div');form.append(items);
+      const lines=new Set();
+      function add(first) {
+        const group=el('div',undefined,'ai-item');items.append(group);
+        const choice=choose(supply?'Партия со склада':'Изделие',rows,label,first?r=>{
+          const article=product(r)?.article;
+          return mentioned(article)||article&&words(q).replace(/k/g,'к').includes(words(article).replace(/k/g,'к'))||mentioned(product(r)?.name);
+        }:null,group);
+        const count=field('Количество, шт.','number',first?q.match(/(?:^|\s)(\d+)\s*(?:шт|штук)/)?.[1]||'':'',group);
+        count.min='1';count.step='1';
+        const line={choice,count};lines.add(line);
+        if(!first) group.append(button('Убрать позицию',()=>{group.remove();lines.delete(line)}));
+      }
+      add(true);form.append(button('+ Ещё изделие',()=>add(false)),el('small',supply?'Появится задача в календаре. Склад спишет изделия при завершении поставки.':'Создам задание на пополнение и запись в календаре. Материалы сейчас не спишутся.'));
+      apply=()=>{
+        const responsible=employee.value?selected('employees',employee,name).name:'';
+        const counterparty=supply&&selected('contractors',partner,name);
+        const used=new Set();
+        const list=Array.from(lines,({choice,count})=>{
+          const row=selected(supply?'stock':'products',choice,label);
+          const qty=Number(count.value);
+          if(!Number.isSafeInteger(qty)||qty<1) throw Error('Количество должно быть целым и положительным.');
+          if(used.has(choice.value)) throw Error('Позиция повторяется. Укажите общее количество в одной строке.');
+          used.add(choice.value);
+          if(supply&&!(Number(row.remaining)>=qty)) throw Error('Недостаточно изделий в выбранной партии.');
+          return supply?{stockId:String(row.id),qty,productName:product(row)?.article||row.productName}:{productId:row.id,productName:row.name,qty};
+        });
+        const params={title:title.value.trim(),responsible,items:list};
+        if(!params.title||!date.value) throw Error('Укажите название и дату.');
+        return supply?()=>write(()=>recordSupply({...params,date:date.value,counterparty}),renderSupplies,'Поставка создана.','supplies'):
+          ()=>write(()=>recordProduction({...params,dateStart:date.value,dateEnd:date.value}),renderBatches,'Производственное задание создано.','batches');
+      };
+    }
+    async function write(record,refresh,message,route) {
+      record();
+      const ok=await save(true);
+      refresh();if(route!=='boards') renderCalendar();
+      return [ok?message:'Не удалось подтвердить синхронизацию. Проверьте раздел перед повтором.',route];
+    }
+    const actions=el('div',undefined,'ai-actions');actions.append(cancel,submit);
+    form.append(error,actions);
+    form.onsubmit=async e=>{
+      e.preventDefault();
+      if(!authorized()) return dialog.close();
+      if(working||!form.isConnected) return;
+      working=true;error.textContent='';
+      let started=false;
+      try {
+        if(kind!=='sms') {
+          const fields=Array.from(form.elements);
+          fields.forEach(node=>node.disabled=true);
+          try {await request('status')} finally {fields.forEach(node=>node.disabled=false)}
+          if(!authorized()||!form.isConnected||!dialog.open) return;
+        }
+        const commit=apply();
+        if(!commit) return;
+        started=true;
+        Array.from(form.elements).forEach(node=>node.disabled=true);
+        const [result,route]=await commit();
+        finish(result,route);
+      } catch(e) {
+        if(started) finish('Не удалось подтвердить результат. Проверьте раздел перед повтором.');
+        else error.textContent=e.message;
+      } finally {working=false}
+    };
+    form.onkeydown=e=>{if(e.key==='Enter'&&e.target.tagName==='INPUT') e.preventDefault()};
+    body.replaceChildren(form);body.scrollTop=0;
   }
   function formatAnswer(text) {
     const lines=String(text).split(/\r?\n/), out=[];
@@ -146,13 +437,35 @@
     const bubble=el('div',m.content,'ai-message ai-'+m.role);
     if(m.incomplete) bubble.append(el('small','Часть данных не удалось проверить.','ai-sources'));
     if(m.sources?.length) bubble.append(el('small',m.sources.join(' · '),'ai-sources'));
+    if(m.draft&&!m.draft.opened) {
+      const d=m.draft, label=({supply:'Поставка',batch:'Партия',card:'Задача на доске',message:'Сообщение в чат',sms:'СМС'})[d.operation];
+      if(label) bubble.append(button('Проверить · '+label,()=>{
+        if(getCurrentUser()?.role!=='admin'||String(getCurrentUser().id)!==ownerId) return dialog.close();
+        if(busy||d.opened) return;
+        d.opened=true;
+        actionEditor(d.operation,d.target+' : '+d.title);
+      }));
+    }
     const target=m.route&&routeButton(m.route);
     if(target) {
       const jump=button('Открыть · '+(m.route==='journal'?'Журнал движений':target.textContent.trim()),()=>{
         if(getCurrentUser()?.role!=='admin'||String(getCurrentUser().id)!==ownerId) return dialog.close();
         dialog.close();target.click();
         if(m.route==='journal') openLedger('journal');
+        if(m.editor==='folder') {
+          openChatFolderManager();editChatFolder('');
+          if(m.initial) document.getElementById('chat_folder_name').value=m.initial.slice(0,60);
+        } else if(m.editor) {
+          if(m.editor==='chat_new_title') toggleChatComposer(true);
+          const field=document.getElementById(m.editor);
+          if(!field) return;
+          const details=field.closest('details');
+          if(details) details.open=true;
+          if(!field.value&&m.initial) field.value=m.initial;
+          field.scrollIntoView({block:'center'});field.focus();
+        }
       });
+      if(m.editor) jump.textContent='Открыть форму';
       jump.className='ai-jump';bubble.append(jump);
     }
     return bubble;
@@ -162,7 +475,7 @@
     const log = el('div', undefined, 'ai-log'); log.setAttribute('aria-live', 'polite');
     if (!history.length) {
       log.append(el('p', 'Спросите о работе в РУСИЧЪ или об аналитике WB.', 'ai-notice'));
-      for (const q of ['Что сейчас в производстве?', 'Какие задачи просрочены?', 'Где журнал движений?', 'Какие товары чаще открывали в этом месяце и какие заканчиваются?', 'Собери отчёт по рекламе за последние 7 дней','Что ты умеешь?']) {
+      for (const q of ['Добавь поставку','Создай партию','Напиши в общий чат: ','Напиши СМС','Добавь задачу на доску','Что сейчас в производстве?', 'Какие задачи просрочены?', 'Какие товары чаще открывали в этом месяце и какие заканчиваются?', 'Что ты умеешь?']) {
         log.append(button(q, () => { input.value = q; input.focus(); }));
       }
     }
@@ -178,15 +491,28 @@
     form.onsubmit = async e => {
       e.preventDefault(); const question = input.value.trim(); if (!question || busy) return;
       const author=ownerId;
-      const prior = history.slice(-10).map(({role,content})=>({role,content}));
+      if(getCurrentUser()?.role!=='admin'||String(getCurrentUser().id)!==ownerId) return dialog.close();
+      const local=workspaceSearch(question);
+      if(local) {
+        history.push({role:'user',content:question,local:true},{role:'assistant',content:local.answer,route:local.route,sources:local.sources,local:true});
+        lastAnswer=local.answer;renderChat();return;
+      }
+      const kind=commandKind(question);
+      if(kind) {
+        history.push({role:'user',content:question,local:true});
+        actionEditor(kind,question);
+        return;
+      }
+      const prior = history.filter(m=>!m.local).slice(-10).map(({role,content})=>({role,content}));
       history.push({ role: 'user', content: question }); busy = true; renderChat();
       try {
-        const result = guide(question) || await request('chat', { question, history: prior });
+        const help=guide(question);
+        const result = help || await request('chat', { question, history: prior });
         if(ownerId!==author||String(getCurrentUser()?.id)!==author) return;
         const content=formatAnswer(result.answer||'Нет ответа. Попробуйте уточнить вопрос.');
         const sources=Array.isArray(result.sources)?result.sources.filter(s=>typeof s==='string'):[];
         lastAnswer=[content,...sources].join('\n');
-        history.push({role:'assistant',content,sources,route:result.route,incomplete:result.incomplete});
+        history.push({role:'assistant',content,sources,route:result.route,incomplete:result.incomplete,draft:result.draft,editor:help?.editor,initial:help?.initial});
         if (currentTab !== 'chat') return;
         busy = false; renderChat();
         for (const p of result.proposals || []) {
@@ -218,6 +544,7 @@
       } finally { busy = false; if (currentTab === 'chat') { const b = body.querySelector('.ai-compose button'); if (b) { b.disabled = false; b.textContent = 'Отправить'; } } }
     };
     if(history.length) log.scrollTop = log.scrollHeight;
+    body.scrollTop=0;
   }
   async function renderTab(tab) {
     currentTab = tab;
