@@ -1,0 +1,88 @@
+// Isolated browser audit. No application sessions or production requests.
+const {chromium}=require('playwright');
+const fs=require('node:fs'),assert=require('node:assert/strict');
+(async()=>{
+ const browser=await chromium.launch({channel:'msedge',headless:true});
+ try {
+ for(const width of [320,390,768,1280]){
+  const context=await browser.newContext({viewport:{width,height:width===320?640:844},isMobile:width<500,hasTouch:width<800,serviceWorkers:'block'});
+  const p=await context.newPage(),errors=[];
+  p.setDefaultTimeout(3500);
+  p.on('pageerror',err=>{errors.push(err.message);console.error(err.message)});
+  const html='<meta name="viewport" content="width=device-width, initial-scale=1"><div id="app_main">'+fs.readFileSync('src/views/company.html','utf8')+'</div>';
+  await context.route('**/*',r=>r.fulfill({contentType:'text/html;charset=utf-8',body:html}));
+  await p.goto('https://rusich.test');
+  for(const path of ['src/styles.css','src/workspace.css']) await p.addStyleTag({path});
+  await p.evaluate(()=>{
+    document.body.className='is-admin';
+    document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
+    document.getElementById('company-boards').classList.add('active');
+    window.data={boards:[{id:1,title:'Предложения по улучшению'}],
+      columns:Array.from({length:6},(_,i)=>({id:i+1,name:'Этап '+(i+1)+' Производство и ремонт',board_id:1})),
+      board_tasks:Array.from({length:14},(_,i)=>({id:i+1,title:'Перенести гальванику в цех — '+ 'Я'.repeat(65),responsible:'Р'.repeat(56),column_id:1})),
+      chats:[{id:'general',type:'general',title:'Общий чат'},{id:'a',title:'Вопрос по литью'},{id:'b',title:'Проверка воска'}],
+      chat_participants:[],messages:[],employees:[]};
+    window.escapeHtml=String;window.localDateKey=()=> '2026-12-19';
+    window.getCurrentUser=()=>({id:1,role:'admin'});window.save=window.showToast=()=>{};
+    window.initCloud=async()=>({rpc:async(method,args)=>{
+      if(args) window.saved=structuredClone(args.p_preferences);
+      return {data:{ok:true,preferences:window.saved||{pins:[],folders:[]}}};
+    }});
+  });
+  for(const name of ['workspace-sections','boards','chat-workspace','chats']) await p.addScriptTag({path:'src/features/'+name+'.js'});
+  await p.evaluate(()=>renderBoards());
+  const layout=await p.evaluate(()=>{
+    const card=document.querySelector('.kanban-task');
+    const box=sel=>card.querySelector(sel).getBoundingClientRect();
+    const col=card.closest('.kanban-column');
+    return [box('.kanban-task-title').bottom<=box('select').top,box('.kanban-task-owner').bottom<=box('select').top,
+      card.scrollWidth<=card.clientWidth+1,col.scrollWidth<=col.clientWidth+1,document.documentElement.scrollWidth<=innerWidth+1];
+  });
+  assert.ok(layout.every(Boolean),width+' layout '+layout);
+  if(process.env.WORKSPACE_PREVIEW && width===390) await p.screenshot({path:process.env.WORKSPACE_PREVIEW+'-board.png'});
+  await p.locator('.kanban-task select').first().selectOption('6');
+  assert.equal(await p.locator('[data-column-id="6"] .kanban-task').count(),1);
+  await p.evaluate(()=>{
+    document.getElementById('company-boards').classList.remove('active');
+    document.getElementById('company-chat').classList.add('active');
+    window.renderChatMessages=window.markChatRead=window.renderChatParticipants=()=>{};
+    renderChats();
+  });
+  await p.click('.chat-folder-manage');
+  const createFolder=async name=>{
+    await p.fill('#chat_folder_new_name',name);
+    await p.click('[onclick="createChatFolder()"]');
+  };
+  await createFolder('Цех');
+  await p.fill('#chat_folder_search','литью');
+  assert.equal(await p.locator('#chat_folder_members label:visible').count(),1);
+  await p.check('#chat_folder_members label:visible input');
+  await createFolder('Офис');
+  await p.getByRole('button',{name:'Готово',exact:true}).click();
+  const folder=name=>p.locator('#chat_folder_tabs button').filter({hasText:name}).click();
+  await folder('Цех');
+  assert.equal(await p.locator('#chats_list .chat-item').count(),1);
+  await p.click('.chat-more');
+  await p.getByRole('button',{name:'Перенести',exact:true}).click();
+  assert.equal(await p.locator('#chats_list .chat-item').count(),0);
+  await folder('Офис');
+  if(process.env.WORKSPACE_PREVIEW && width===390) await p.screenshot({path:process.env.WORKSPACE_PREVIEW+'-chat.png'});
+  // Another device adds a folder before this one saves its next change.
+  await p.evaluate(async()=>{await chatWorkspaceSaveChain;window.saved.folders.push({id:'remote',name:'Телефон',chatIds:['b']})});
+  await p.click('.chat-more');
+  await p.locator('.chat-move-list').getByRole('button',{name:'Добавить',exact:true}).click();
+  await p.click('#chat_folder_tools button:last-child');
+  await p.fill('#chat_new_title','Новый вопрос');
+  await p.click('#chat_new_form button');
+  await p.evaluate(()=>{closeChatWindow();return chatWorkspaceSaveChain});
+  assert.equal(await p.locator('#chats_list .chat-item').count(),2);
+  assert.deepEqual(await p.evaluate(()=>saved.folders.map(f=>f.chatIds.length)),[1,2,1]);
+  await folder('Телефон');
+  assert.match(await p.locator('#chats_list').innerText(),/Проверка воска/);
+  assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+  assert.deepEqual(errors,[]);
+  console.log('PASS '+width+'px');
+  await context.close();
+ }
+ }finally{await browser.close()}
+})().catch(err=>{console.error(err);process.exitCode=1});

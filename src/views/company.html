@@ -69,7 +69,7 @@
       </div>
       <div class="card">
         <div class="row kanban-toolbar">
-          <input id="board_search" type="search" placeholder="Найти задачу по названию, описанию или ответственному" oninput="renderBoards()" style="flex:1;">
+          <input id="board_search" type="search" placeholder="Задача или ответственный" aria-label="Поиск по названию, описанию и ответственному" oninput="renderBoards()" style="flex:1;">
           <span id="boards_task_count" class="hint" aria-live="polite"></span>
         </div>
         <div id="boards_list"></div>
@@ -138,7 +138,11 @@
           </div>
           <div class="chat-folder-toolbar">
             <div id="chat_folder_tabs" class="chat-folder-tabs" aria-label="Папки чатов"></div>
-            <button type="button" class="chat-folder-manage" onclick="openChatFolderManager()" title="Управлять папками">▤ Папки</button>
+            <button type="button" class="chat-folder-manage" onclick="openChatFolderManager()" title="Управлять папками">Папки</button>
+          </div>
+          <div id="chat_folder_tools" hidden>
+            <button type="button" onclick="openChatFolderManager()">＋ Добавить чаты</button>
+            <button type="button" class="master-hidden" onclick="toggleChatComposer(true)">Новый чат</button>
           </div>
           <label id="chat_responsible_filter_wrap" class="chat-responsible-filter" hidden>
             <span>Ответственный</span>
@@ -178,8 +182,9 @@
         <p>Личные папки помогают собрать рабочие обсуждения. Один чат может быть в нескольких папках.</p>
         <div class="chat-dialog-row"><input id="chat_folder_new_name" maxlength="60" placeholder="Название новой папки" aria-label="Название новой папки"><button type="button" class="action" onclick="createChatFolder()">Создать</button></div>
         <label for="chat_folder_select">Папка</label>
-        <select id="chat_folder_select" onchange="chatWorkspaceManageFolder=this.value;renderChatFolderManager()"></select>
+        <select id="chat_folder_select" onchange="chatWorkspaceManageFolder=this.value;selectChatFolder(this.value);renderChatFolderManager()"></select>
         <div class="chat-dialog-row"><input id="chat_folder_name" maxlength="60" aria-label="Название папки"><button id="chat_folder_rename" type="button" class="action" onclick="renameChatFolder()">Сохранить</button></div>
+        <input id="chat_folder_search" type="search" placeholder="Найти чат для папки" aria-label="Поиск чатов для папки" oninput="filterFolderMembers(this.value)">
         <div id="chat_folder_members" class="chat-folder-members"></div>
         <div class="chat-dialog-row"><button id="chat_folder_delete" type="button" class="action danger" onclick="deleteChatFolder()">Удалить папку</button><button type="button" class="action" onclick="document.getElementById('chat_folders_dialog').close()">Готово</button></div>
       </dialog>

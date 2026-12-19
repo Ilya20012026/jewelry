@@ -30,22 +30,49 @@ function renderBoards() {
     return;
   }
 
+  const positions = new Map();
+  for (const board of listEl.querySelectorAll?.('.kanban-board') || []) {
+    positions.set('board:'+board.dataset.boardId, board.querySelector('.kanban-columns').scrollLeft);
+    for (const col of board.querySelectorAll('.kanban-column')) {
+      positions.set('column:'+col.dataset.columnId, col.querySelector('.kanban-column-cards').scrollTop);
+    }
+  }
   listEl.innerHTML = boards.map(board => {
     const boardColumns = (data.columns || []).filter(column => String(column.board_id) === String(board.id));
     const boardColumnIds = new Set(boardColumns.map(column => String(column.id)));
-    const boardTaskCount = allTasks.filter(task => boardColumnIds.has(String(task.column_id))).length;
+    const boardTaskCount = visibleTasks.filter(task => boardColumnIds.has(String(task.column_id))).length;
     return `<section class="kanban-board" data-board-id="${escapeHtml(String(board.id))}">
       <header class="kanban-board-header">
-        <div><h3 class="kanban-board-title">${escapeHtml(board.title || "Без названия")}</h3><span class="kanban-board-count">${boardTaskCount} задач · ${boardColumns.length} этапа</span></div>
-        <div class="kanban-board-actions">
+        <div><h3 class="kanban-board-title">${escapeHtml(board.title || "Без названия")}</h3><span class="kanban-board-count">Задач ${boardTaskCount} · Этапов ${boardColumns.length}</span></div>
+        <details class="kanban-manage">
+          <summary>Настроить доску</summary>
+          <div class="kanban-board-actions">
           <button class="action" onclick="addColumn(this.closest('.kanban-board').dataset.boardId)">+ Этап</button>
           <button class="action" onclick="renameBoard(this.closest('.kanban-board').dataset.boardId)" title="Переименовать доску">Переименовать</button>
           <button class="action danger" onclick="deleteBoard(this.closest('.kanban-board').dataset.boardId)">Удалить</button>
-        </div>
+          </div>
+        </details>
       </header>
+      ${boardColumns.length>1 ? `<select class="kanban-jump" aria-label="Перейти к этапу" onchange="jumpBoardColumn(this)">
+        <option value="">Перейти к этапу…</option>
+        ${boardColumns.map(c=>`<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)} (${visibleTasks.filter(t=>String(t.column_id)===String(c.id)).length})</option>`).join('')}
+      </select>` : ''}
       <div class="kanban-columns">${renderColumns(board.id, visibleTasks)}</div>
     </section>`;
   }).join("");
+  for (const board of listEl.querySelectorAll?.('.kanban-board') || []) {
+    board.querySelector('.kanban-columns').scrollLeft = positions.get('board:'+board.dataset.boardId) || 0;
+    for (const col of board.querySelectorAll('.kanban-column')) {
+      col.querySelector('.kanban-column-cards').scrollTop = positions.get('column:'+col.dataset.columnId) || 0;
+    }
+  }
+}
+
+function jumpBoardColumn(select) {
+  const column = [...select.closest('.kanban-board').querySelectorAll('.kanban-column')]
+    .find(el=>el.dataset.columnId===select.value);
+  select.value='';
+  column?.scrollIntoView({block:'nearest',inline:'start'});
 }
 
 function renderColumns(boardId, visibleTasks = data.board_tasks || []) {
@@ -73,9 +100,11 @@ function renderColumns(boardId, visibleTasks = data.board_tasks || []) {
           ${due ? `<span class="kanban-task-due${dueClass}" title="Срок выполнения">◷ ${escapeHtml(due)}</span>` : ""}
           ${task.responsible ? `<span class="kanban-task-owner">${escapeHtml(task.responsible)}</span>` : ""}
         </div>
-        <div class="kanban-task-actions">
-          <button class="action" aria-label="Переместить влево" title="Переместить влево" onclick="event.stopPropagation();moveBoardTask(this.closest('.kanban-task').dataset.taskId,'left')">←</button>
-          <button class="action" aria-label="Переместить вправо" title="Переместить вправо" onclick="event.stopPropagation();moveBoardTask(this.closest('.kanban-task').dataset.taskId,'right')">→</button>
+        <div class="kanban-task-actions" onclick="event.stopPropagation()" ondragstart="event.preventDefault()">
+          ${cols.length>1 ? `<select aria-label="Переместить задачу" onchange="if(this.value)moveBoardTaskToColumn(this.closest('.kanban-task').dataset.taskId,this.value)">
+            <option value="">Переместить…</option>
+            ${cols.filter(other=>other!==c).map(other=>`<option value="${escapeHtml(other.id)}">${escapeHtml(other.name)}</option>`).join('')}
+          </select>` : ''}
           <button class="action danger" aria-label="Удалить задачу" title="Удалить задачу" onclick="event.stopPropagation();deleteBoardTask(this.closest('.kanban-task').dataset.taskId)">×</button>
         </div>
       </article>`;
@@ -103,6 +132,8 @@ function addColumn(boardId) {
   data.columns = data.columns || [];
   data.columns.push({ id: uid(), board_id: boardId, name: name.trim(), updatedAt: new Date().toISOString() });
   save(); renderBoards(); showToast("✅ Колонка добавлена", "success");
+  const column=[...(document.querySelectorAll?.('.kanban-column')||[])].find(el=>el.dataset.columnId===String(data.columns.at(-1).id));
+  column?.scrollIntoView({block:'nearest',inline:'end'});
 }
 
 function renameBoard(boardId) {
@@ -204,6 +235,9 @@ function moveBoardTaskToColumn(taskId, columnId) {
   task.column_id = target.id;
   task.updatedAt = new Date().toISOString();
   save(); renderBoards();
+  const moved = [...(document.querySelectorAll?.('.kanban-task') || [])].find(el=>el.dataset.taskId===String(taskId));
+  moved?.scrollIntoView({block:'nearest',inline:'nearest'});
+  moved?.focus({preventScroll:true});
 }
 
 function startBoardTaskDrag(event, element) {

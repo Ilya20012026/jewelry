@@ -12,6 +12,75 @@ globalThis.Deno = {
 const source = await readFile(new URL('../supabase/functions/rusich-assistant/index.ts', import.meta.url), 'utf8');
 await import('data:text/javascript;base64,' + Buffer.from(stripTypeScriptTypes(source)).toString('base64'));
 const originalFetch = globalThis.fetch;
+async function askDirect(question,fixture,history=[]) {
+  const queried=[];
+  try {
+    mockServer('owner', url=>{
+      if(url.includes('rusich_ai_allow_call')) return json(true);
+      if(url.includes('/rest/v1/')) {
+        const u=new URL(url),source=u.pathname.split('/').pop();
+        queried.push(source);
+        if(source==='deleted') return json(fixture.deleted?.[u.searchParams.get('table_name').slice(3)]||[]);
+        if(Object.hasOwn(fixture,source)) return json(typeof fixture[source]==='function'?fixture[source](u.searchParams):fixture[source]);
+      }
+      if(url.includes('api.openai.com')) queried.push('provider');
+    });
+    const reply=await (await invoke({action:'chat',question,history})).json();
+    assert.ok(!queried.includes('provider'),question+' went to provider');
+    assert.ok(reply.answer&&!reply.error,JSON.stringify(reply));
+    return {...reply,queried};
+  } finally {globalThis.fetch=originalFetch}
+}
+
+test('Открытия и остатки используют разные выборки WB, в том числе товары без открытий',async()=>{
+  const r=await askDirect('Какие товары чаще открывали в этом месяце и какие заканчиваются?',{
+    wb_cards:[{nm_id:1,vendor_code:'К-002'},{nm_id:2,vendor_code:'П-002'},{nm_id:3,vendor_code:'А-003'}],
+    wb_funnel:[{nm_id:1,date:'2026-12-01',open_count:300},{nm_id:1,date:'2026-12-02',open_count:15}],
+    wb_stocks:[{date:'2026-12-19',nm_id:1,fbs_quantity:12,fbo_quantity:2},{date:'2026-12-19',nm_id:2,fbs_quantity:2,fbo_quantity:0}]
+  });
+  assert.match(r.answer,/К-002 — 315/);
+  assert.match(r.answer,/П-002 — 2 шт/);
+  assert.match(r.answer,/до 5 шт/);
+  assert.match(r.answer,/Нет данных по 1/);
+  assert.doesNotMatch(r.answer,/К-002 — 14|материал|\*\*|rank_products/);
+  assert.ok(!r.queried.includes('materials'));
+});
+test('Артикул в двух алфавитах, без подмены заказов выкупами и с сохранением периода',async()=>{
+  for(const code of ['к-002','K‑002']) {
+    const r=await askDirect('дай простое пояснение по продажам '+code,{
+      wb_cards:[{nm_id:1,vendor_code:'К-002'},{nm_id:2,vendor_code:'П-002'}],
+      wb_funnel:params=>params.get('nm_id')==='eq.1' && params.getAll('date').join(',')==='gte.2026-12-01,lte.2026-12-19'?
+        [{date:'2026-12-01',nm_id:1,open_count:315,cart_count:18,order_count:3,buyout_count:1,cancel_count:1}]:[]
+    },[{role:'user',content:'Какие товары открывали с 01.12.2026 по 19.12.2026?'}]);
+    assert.match(r.answer,/Заказов 3, выкупов 1, отмен 1/);
+    assert.match(r.answer,/0,95%/);
+    assert.match(r.answer,/за 1 из 19/);
+  }
+});
+test('Отсутствующие данные не становятся нулём и чужой артикул не подставляется',async()=>{
+  const r=await askDirect('Какие продажи К-002?',{wb_cards:[{nm_id:2,vendor_code:'П-002'}]});
+  assert.match(r.answer,/артикула нет/);
+  assert.ok(!r.queried.includes('wb_funnel'));
+  const ambiguous=await askDirect('Что заканчивается?',{});
+  assert.match(ambiguous.answer,/Уточните склад/);
+});
+test('Сводки РУСИЧЪ исключают удалённые строки, закрытые задачи и завершённые партии',async()=>{
+  const fixture={
+    deleted:{materials:[{id:'m'}],stock:[{id:'s'}],batches:[{id:'b'}],board_tasks:[{id:'2'}]},
+    materials:[{id:'m',name:'Удалено',stock:1,minStock:2},{id:'a',name:'Воск',stock:5,minStock:5,unit:'г'}],
+    stock:[{id:'s',productName:'Удалено',remaining:1},{id:'q',productName:'Крест',remaining:2,batchId:'7'}],
+    batches:[{id:'b',productName:'Удалено',qty:5},{id:'p',productName:'Крест',qty:3,stage:5.5},{id:'a',productName:'Закрыто',finished:true}],
+    boards:[{id:5}],columns:[{id:1,board_id:5,name:'В работе'},{id:2,board_id:5,name:'Готово'}],
+    board_tasks:[{id:1,title:'План',column_id:1,date:'2020-01-01'},{id:2,title:'Удалено',column_id:1,date:'2020-01-01'},{id:3,title:'Закрыто',column_id:2,date:'2020-01-01'}],
+    tasks:[{id:3,title:'Закрыто',done:true,date_end:'2020-01-01'}]
+  };
+  for(const [question,expected] of [['Какие материалы заканчиваются?',/Воск/],['Что на складе?',/Крест/],['Что сейчас в производстве?',/проверка обработки/],['Какие задачи просрочены?',/План/]]) {
+    const r=await askDirect(question,fixture);
+    assert.match(r.answer,expected);
+    assert.doesNotMatch(r.answer,/Удалено|Закрыто/);
+    assert.ok(r.sources[0].includes('РУСИЧЪ'));
+  }
+});
 const json = (value, status = 200) => new Response(JSON.stringify(value), { status });
 function mockServer(grant = 'owner', extra = () => undefined) {
   const calls = [];
@@ -31,6 +100,37 @@ async function invoke(body, token = 'user-token') {
     body: JSON.stringify(body)
   }));
 }
+test('Остатки и движения конкретного материала, отчёт по рекламе',async()=>{
+  const r=await askDirect('Сколько воска на складе?',{materials:[
+    {name:'Воск литьевой',id:'w',unit:'г',stock:4},{name:'Гипс',id:'g',stock:22}
+  ]});
+  assert.match(r.answer,/Воск литьевой — 4 г/);
+  assert.doesNotMatch(r.answer,/Гипс/);
+  const moves=await askDirect('Движения «Воск» за 7 дней',{inventory_movements:[
+    {occurred_at:'2026-12-01T22:00:00Z',label:'Воск',delta:-2,unit:'г',kind:'production'},
+    {occurred_at:'2026-12-01T22:00:00Z',label:'Гипс',delta:-5}
+  ]});
+  assert.match(moves.answer,/02.12.2026 · Воск -2 г/);
+  assert.doesNotMatch(moves.answer,/Гипс/);
+  const ads=await askDirect('Собери отчёт по рекламе за последние 7 дней',{wb_cards:[],wb_advertising_metrics:[
+    {views:20,clicks:4,spend:19,orders:2,currency:'RUB',date:'2026-12-01'}
+  ]});
+  assert.match(ads.answer,/Расходы 19 RUB/);
+  assert.match(ads.answer,/за 1 из 7/);
+});
+test('Не выдаёт цифры модели без проверки данных',async()=>{
+  try {
+    let attempts=0;
+    mockServer('owner',url=>{
+      if(url.includes('rusich_ai_allow_call')) return json(true);
+      if(url.includes('api.openai.com')) {attempts++;return json({output_text:'В наличии 999 изделий.'})}
+    });
+    const r=await (await invoke({action:'chat',question:'Сколько изделий в каталоге?'})).json();
+    assert.equal(attempts,2);
+    assert.doesNotMatch(r.answer,/999/);
+    assert.match(r.answer,/подтвердить/);
+  }finally{globalThis.fetch=originalFetch}
+});
 test('anonymous and viewer cannot read assistant data or create actions', async () => {
   try {
     let calls = mockServer('viewer');

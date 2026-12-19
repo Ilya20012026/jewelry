@@ -34,6 +34,7 @@ function showCompanyTab(id, btn) {
   if (id === "boards") renderBoards();
 
   if (id === "chat") {
+    if(enteringChat && typeof chatWorkspaceCloudStarted!=='undefined') chatWorkspaceCloudStarted=false;
     // showMain() hides the conversation window while switching sections.
     // Restore it before displaying the chat list or opening a conversation.
     const chatWindow = document.getElementById('chat_window');

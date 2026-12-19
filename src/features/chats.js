@@ -116,7 +116,6 @@ function renderChats() {
   if (!user) return;
   const isAdmin = user.role === "admin";
   const workspace = chatWorkspaceEnsure();
-  renderChatFolderTabs();
   renderChatResponsibleFilter(isAdmin);
   const pinnedIds = new Set(workspace?.pins || []);
   const folder = workspace?.folders.find(f => f.id === chatWorkspaceFolder);
@@ -148,20 +147,20 @@ function renderChats() {
     return new Date(bLast?.created_at || b.updatedAt || 0) - new Date(aLast?.created_at || a.updatedAt || 0);
   });
 
-  const unreadTotal = chats.reduce((total, chat) => total + countUnreadChatMessages(chat.id, messagesByChat.get(String(chat.id)) || [], user.id, readState), 0);
+  const unreadCounts=new Map(chats.map(c=>[String(c.id),countUnreadChatMessages(c.id,messagesByChat.get(String(c.id))||[],user.id,readState)]));
+  renderChatFolderTabs(chats,unreadCounts);
+  if(folder) chats=chats.filter(c=>folder.chatIds.includes(String(c.id)));
+  const unreadTotal = chats.reduce((total, chat) => total + unreadCounts.get(String(chat.id)), 0);
   const summary = document.getElementById('chat_list_summary');
-  if (summary) summary.textContent = unreadTotal ? `${chats.length} чатов · ${unreadTotal} непрочитанных` : `${chats.length} чатов · всё прочитано`;
+  if (summary) summary.textContent = 'Чатов '+chats.length+' · '+(unreadTotal?'не прочитано '+unreadTotal:'всё прочитано');
 
   chats = chats.filter(chat => {
-    // System conversations stay visible above every personal filter.
-    if (systemChatRank(chat) < 2) return true;
     const messages = messagesByChat.get(String(chat.id)) || [];
     const unread = countUnreadChatMessages(chat.id, messages, user.id, readState);
     if (_chatFilter === 'unread' && !unread) return false;
-    if (_chatFilter === 'pinned' && !pinnedIds.has(String(chat.id))) return false;
+    if (_chatFilter === 'pinned' && systemChatRank(chat)===2 && !pinnedIds.has(String(chat.id))) return false;
     if (isAdmin && chatResponsibleFilter && (chat.type !== 'task' ||
       (chatResponsibleFilter === 'unassigned' ? !!chat.responsible_id : String(chat.responsible_id || '') !== chatResponsibleFilter))) return false;
-    if (folder && !folder.chatIds.includes(String(chat.id))) return false;
     if (search) {
       const haystack = [chat.title, ...messages.slice(-40).map(message => message.text || message.file_name || '')].join(' ').toLocaleLowerCase('ru-RU');
       if (!haystack.includes(search)) return false;
@@ -169,7 +168,11 @@ function renderChats() {
     return true;
   });
   const empty = document.getElementById('chats_empty');
-  if (empty) empty.style.display = chats.length ? 'none' : 'block';
+  if (empty) {
+    empty.style.display = chats.length ? 'none' : 'block';
+    empty.textContent=search || chatResponsibleFilter || _chatFilter!=='all' ? 'Совпадений нет. Измените фильтр.' :
+      folder?'В этой папке пока нет чатов. Нажмите «Добавить чаты».':'Чатов пока нет.';
+  }
   if (!chats.length) { listEl.innerHTML = ''; return; }
 
   listEl.innerHTML = chats.map(c => {
@@ -191,7 +194,9 @@ function renderChats() {
           <span class="chat-item-preview">${escapeHtml(preview)}</span>
           <span class="chat-item-meta">${escapeHtml(typeLabel)}${msgCount ? ` · ${msgCount} сообщ.` : ''}</span>
         </span>
-        <span class="chat-item-trailing">${unread ? `<span class="chat-unread-badge" aria-label="${unread} непрочитанных">${unread > 99 ? '99+' : unread}</span>` : ''}<span class="chat-item-actions">${system ? '<span class="chat-fixed-pin" title="Закреплено для всех" aria-label="Закреплено для всех">◆</span>' : `<button class="chat-list-action" title="${pinned ? 'Открепить' : 'Закрепить'}" aria-label="${pinned ? 'Открепить чат' : 'Закрепить чат'}" onclick="event.stopPropagation();togglePersonalChatPin(this.closest('.chat-item').dataset.chatId)">${pinned ? '★' : '☆'}</button>`}${isAdmin && !system ? `<button class="chat-list-action" title="В архив" aria-label="Архивировать чат" onclick="event.stopPropagation();archiveChat(this.closest('.chat-item').dataset.chatId)">⌄</button>` : ''}</span></span>
+        <span class="chat-item-trailing">${unread ? `<span class="chat-unread-badge" aria-label="${unread} непрочитанных">${unread > 99 ? '99+' : unread}</span>` : ''}<span class="chat-item-actions">${system ? '<span class="chat-fixed-pin" title="Закреплено для всех" aria-label="Закреплено для всех">◆</span>' : `<button class="chat-list-action" title="${pinned ? 'Открепить' : 'Закрепить'}" aria-label="${pinned ? 'Открепить чат' : 'Закрепить чат'}" onclick="event.stopPropagation();togglePersonalChatPin(this.closest('.chat-item').dataset.chatId)">${pinned ? '★' : '☆'}</button>`}
+          <button type="button" class="chat-list-action chat-more" title="Папки и действия" aria-label="Папки и действия" onclick="event.stopPropagation();openChatActions(this.closest('.chat-item').dataset.chatId)">···</button>
+        </span></span>
       </div>`;
   }).join("");
   if (listEl.getClientRects().length) listEl.scrollTop = _chatListScrollTop;
@@ -241,7 +246,8 @@ function createCustomChat() {
   toggleChatComposer(false);
   data.chat_participants = data.chat_participants || [];
   data.chat_participants.push({ chat_id: newChat.id, employee_id: String(user.id) });
-  save(true); renderChats(); openChat(newChat.id); showToast("Чат создан: " + title, "success");
+  if(chatWorkspaceFolder) changeChatFolder(newChat.id,chatWorkspaceFolder,'add');
+  save(true); selectChatFolder(chatWorkspaceFolder); openChat(newChat.id); showToast("Чат создан: " + title, "success");
 }
 
 document.getElementById('chat_new_title')?.addEventListener('keydown', event => {

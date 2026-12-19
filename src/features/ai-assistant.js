@@ -78,27 +78,95 @@
     }
     const status = await request('status');
     dialog.querySelector('.ai-header strong').textContent = status.name || 'ИИ-помощник';
-    if (!status.configured) throw new Error(status.provider === 'cloudflare'
-      ? 'Cloudflare Workers AI ещё не подключён: задайте Account ID и API token в секретах сервера.'
-      : status.provider === 'groq'
-        ? 'Ключ Groq ещё не настроен в секретах сервера.'
-        : 'Ключ OpenAI ещё не настроен на сервере.');
   }
   function loginForm() {
     body.replaceChildren();
     notice('Сессия завершена. Войдите в РУСИЧЪ по ссылке из письма, затем откройте помощника снова.');
     body.append(button('Обновить вход', () => location.reload()));
   }
+// Match only help requests. Operational data always comes from the authenticated endpoint.
+  const guides = [
+    [/архив.*чат|восстанов.*чат/, 'archive_chats','Выберите нужную переписку и нажмите «Восстановить».'],
+    [/папк|перенес.*чат|перемест.*чат/, 'chat','Нажмите «···» у чата. «Добавить» оставит его и в прежней папке. Для переноса откройте исходную папку, нажмите «···» и выберите «Перенести» у новой. Папки личные.'],
+    [/сообщен|чат/, 'chat','Для поиска введите название чата или текст сообщения. Для создания чата выберите папку и нажмите «Новый чат».'],
+    [/канбан|доск|перенес.*задач|перемест.*задач/, 'boards','Откройте доску. Под текстом задачи нажмите «Переместить…» и выберите этап. Для новой задачи введите название внизу нужного этапа и нажмите «+».'],
+    [/журнал|движени|истори.*материал/, 'journal','Введите материал, номер партии или документа в поиске. Выберите период. Кнопка CSV выгрузит отфильтрованные строки.'],
+    [/инвентар|пересч[её]т/, 'sku','Откройте «Инвентаризация» в материалах или готовой продукции. Введите фактическое количество и основание. Пустая строка пропускается, ноль полностью списывает остаток. Проверьте разницу перед подтверждением.'],
+    [/себестоим|затрат.*парти/, 'stock','В «Партии и затраты» раскройте партию. Работа и прочие расходы вводятся при упаковке. Затраты распределяются на годные изделия.'],
+    [/материал|сырь/, 'sku','Для нового материала раскройте «Добавить материал». Для пополнения выберите «Приход», для расхода — «Списание». Введите количество и основание.'],
+    [/готов.*продукц|оприход|склад.*издел|списа.*издел/, 'stock','Выберите партию для списания. Для поступления вне производства нажмите «Оприходовать партию» и укажите документ, количество и цену.'],
+    [/индивидуальн|бо.?10/, 'individual-orders','Раскройте «Создать индивидуальный заказ», заполните данные заказчика и изделия. Добавьте расход материалов и нажмите «Создать БО‑10».'],
+    [/парти|производственн.*задан/, 'batches','В форме производственного задания выберите изделие и количество. Для группы нажмите «+ Ещё изделие». Проверьте данные и нажмите «Создать».'],
+    [/издели/, 'products','Откройте «Добавить изделие» и заполните карточку с нормативами материалов.'],
+    [/поставк/, 'supplies','В форме поставки выберите партии готовых изделий и количество. Списание произойдёт при завершении поставки.'],
+    [/сотрудник/, 'employees','Раскройте «Добавить сотрудника». Приглашённый сотрудник создаст логин и пароль по ссылке из письма.'],
+    [/смен/, 'shift_settings','Откройте настройки смен, чтобы проверить график работы.'],
+    [/резерв|бэкап|бекап/, 'backup','Откройте раздел резервного копирования в настройках.'],
+    [/аналитик|wildberries|вб|\bwb\b/, 'analytics','В разделе аналитики выберите нужный отчёт и период. Открытия, заказы и выкупы — разные показатели.'],
+    [/календар|задач/, 'calendar','Для задач по датам откройте календарь. Для работы по этапам выберите «Доски задач».'],
+  ];
+  function routeButton(id) {
+    return Array.from(document.querySelectorAll('#workspace_routes .workspace-route')).find(b=>
+      b.dataset.tab===(id==='journal'?'sku':id)&&!b.hidden && !b.disabled);
+  }
+  function guide(question) {
+    const q=question.toLowerCase().replace(/ё/g,'е');
+    if(/^(?:что ты умеешь|как (?:пользоваться|работать в) русич|помощь по русич|как устроен русич)/.test(q)) {
+      return {answer:'Могу показать данные РУСИЧЪ и открыть нужный раздел.\n\n• Что сейчас в производстве?\n• Какие задачи просрочены?\n• Остаток материала «Воск»\n• Движения «Воск» за 7 дней\n• Как перенести чат в папку?\n\nДля товаров укажите WB и артикул, например «Продажи WB К-002 за неделю».',sources:['Подсказка РУСИЧЪ']};
+    }
+    if(!/(?:^|\s)(?:как (?:мне |в русичъ? )?(?:добав|перен|перемест|созда|откр|спис|посмотр|прове|настро|восстанов|найти|сдела|оприход|рассчит|счита|пополн|приглас)|где (?:в русичъ? |мне )?(?:найти|откры|смотр|посмотр|созд|добав|наход|журнал|доск|архив|настро|раздел|папк|можно)|открой |куда нажать)/.test(q)) return null;
+    const match=guides.find(([pattern])=>pattern.test(q));
+    if(!match) return null;
+    let [,route,explanation]=match;
+    if(/инвентар|пересчет/.test(q)&&/готов|издел/.test(q)) route='stock';
+    const target=routeButton(route);
+    if(!target) return null;
+    const title=target.closest('section')?.querySelector('h2')?.textContent;
+    const path=[title,target.textContent.trim(),route==='journal'?'Журнал движений':''].filter(Boolean).join(' → ');
+    return {answer:path+'\n'+explanation,route,sources:['Подсказка РУСИЧЪ']};
+  }
+  function formatAnswer(text) {
+    const lines=String(text).split(/\r?\n/), out=[];
+    let headers=null;
+    for(const line of lines) {
+      const row=line.trim().replace(/^#{1,6}\s+|^>\s*/g,'').replace(/\*\*|__|\x60/g,'');
+      if(/^\|.*\|$/.test(row)) {
+        const cells=row.slice(1,-1).split('|').map(v=>v.trim());
+        if(cells.every(v=>/^:?-+:?$/.test(v))) continue;
+        if(!headers) {headers=cells;continue}
+        out.push('• '+cells.map((c,i)=>i===0?c:(headers[i]||'')+' '+c).join(' · '));
+        continue;
+      }
+      headers=null;
+      out.push(row.replace(/^[-*]\s+/,'• '));
+    }
+    return out.join('\n').replace(/\n{3,}/g,'\n\n').trim();
+  }
+  function messageNode(m) {
+    const bubble=el('div',m.content,'ai-message ai-'+m.role);
+    if(m.incomplete) bubble.append(el('small','Часть данных не удалось проверить.','ai-sources'));
+    if(m.sources?.length) bubble.append(el('small',m.sources.join(' · '),'ai-sources'));
+    const target=m.route&&routeButton(m.route);
+    if(target) {
+      const jump=button('Открыть · '+(m.route==='journal'?'Журнал движений':target.textContent.trim()),()=>{
+        if(getCurrentUser()?.role!=='admin'||String(getCurrentUser().id)!==ownerId) return dialog.close();
+        dialog.close();target.click();
+        if(m.route==='journal') openLedger('journal');
+      });
+      jump.className='ai-jump';bubble.append(jump);
+    }
+    return bubble;
+  }
   function renderChat() {
     body.replaceChildren();
     const log = el('div', undefined, 'ai-log'); log.setAttribute('aria-live', 'polite');
     if (!history.length) {
-      log.append(el('p', 'Спросите о товарах, остатках, финансах или задачах.', 'ai-notice'));
-      for (const q of ['Какие товары чаще открывали в этом месяце и какие заканчиваются?', 'Собери отчёт по рекламе за последние 7 дней']) {
+      log.append(el('p', 'Спросите о работе в РУСИЧЪ или об аналитике WB.', 'ai-notice'));
+      for (const q of ['Что сейчас в производстве?', 'Какие задачи просрочены?', 'Где журнал движений?', 'Какие товары чаще открывали в этом месяце и какие заканчиваются?', 'Собери отчёт по рекламе за последние 7 дней','Что ты умеешь?']) {
         log.append(button(q, () => { input.value = q; input.focus(); }));
       }
     }
-    for (const m of history) log.append(el('div', m.content, 'ai-message ai-' + m.role));
+    for (const m of history) log.append(messageNode(m));
     const form = el('form', undefined, 'ai-compose');
     const input = el('textarea'); input.placeholder = 'Спросите помощника…'; input.rows = 2; input.maxLength = 4000; input.required = true;
     const submit = el('button', busy ? 'Ожидайте…' : 'Отправить'); submit.type = 'submit'; submit.disabled = busy;
@@ -109,10 +177,16 @@
     }));
     form.onsubmit = async e => {
       e.preventDefault(); const question = input.value.trim(); if (!question || busy) return;
-      const prior = history.slice(-10); history.push({ role: 'user', content: question }); busy = true; renderChat();
+      const author=ownerId;
+      const prior = history.slice(-10).map(({role,content})=>({role,content}));
+      history.push({ role: 'user', content: question }); busy = true; renderChat();
       try {
-        const result = await request('chat', { question, history: prior });
-        lastAnswer = result.answer || ''; history.push({ role: 'assistant', content: lastAnswer });
+        const result = guide(question) || await request('chat', { question, history: prior });
+        if(ownerId!==author||String(getCurrentUser()?.id)!==author) return;
+        const content=formatAnswer(result.answer||'Нет ответа. Попробуйте уточнить вопрос.');
+        const sources=Array.isArray(result.sources)?result.sources.filter(s=>typeof s==='string'):[];
+        lastAnswer=[content,...sources].join('\n');
+        history.push({role:'assistant',content,sources,route:result.route,incomplete:result.incomplete});
         if (currentTab !== 'chat') return;
         busy = false; renderChat();
         for (const p of result.proposals || []) {
@@ -138,11 +212,12 @@
           card.append(confirm); body.append(card);
         }
       } catch (err) {
+        if(ownerId!==author||String(getCurrentUser()?.id)!==author) return;
         history.push({ role: 'assistant', content: err.message });
         if (currentTab === 'chat') renderChat();
       } finally { busy = false; if (currentTab === 'chat') { const b = body.querySelector('.ai-compose button'); if (b) { b.disabled = false; b.textContent = 'Отправить'; } } }
     };
-    log.scrollTop = log.scrollHeight;
+    if(history.length) log.scrollTop = log.scrollHeight;
   }
   async function renderTab(tab) {
     currentTab = tab;

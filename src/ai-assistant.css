@@ -4,6 +4,11 @@
   color: #fff; background: #922637; box-shadow: 0 5px 24px #0008;
   font: 600 14px var(--font-body, sans-serif); cursor: pointer;
 }
+body:has(.messenger-composer:focus-within) .ai-launcher {display:none}
+@media(max-width:900px) {
+  body:has(#main-company.active #company-chat.active.has-active-chat) .ai-launcher {display:none}
+}
+body:has(#main-company.active #company-boards.active) .ai-launcher {bottom:6px;padding:8px 11px;font-size:12px}
 .ai-dialog {
   width: min(620px, calc(100vw - 24px)); max-width: none; max-height: min(780px, 90dvh);
   padding: 0; background: #191a1e; color: #f1f1f2; border: 1px solid #383940;
@@ -24,7 +29,11 @@
 .ai-log { display: flex; flex-direction: column; gap: 9px; overflow: auto; max-height: 48dvh; }
 .ai-message { padding: 10px 13px; border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; max-width: 94%; }
 .ai-user { align-self: flex-end; background: #58232e; }
-.ai-assistant { align-self: flex-start; background: #27282e; }
+.ai-assistant { align-self: flex-start; background: #27282e; font-size:15px; }
+.ai-sources { display:block;margin-top:10px;padding-top:8px;border-top:1px solid #ffffff20;color:#c2c2cd;font-size:12px;line-height:1.45 }
+.ai-dialog .ai-jump {display:block;margin-top:10px;max-width:100%;text-align:left;color:#ffdae0;background:#49212d;border-color:#824052;font-size:13px}
+.ai-log > * {flex:none}
+.ai-log > button {text-align:left}
 .ai-compose, .ai-form { display: flex; gap: 8px; margin: 12px 0; }
 .ai-form { flex-direction: column; }
 .ai-form label { display: flex; flex-direction: column; gap: 5px; }
@@ -39,5 +48,12 @@
 @media (max-width: 600px) {
   .ai-launcher { right: 12px; bottom: 12px; padding: 10px 13px; }
   .ai-dialog { width: calc(100vw - 16px); max-height: 92dvh; }
-  .ai-compose { flex-direction: column; }
+  .ai-dialog .ai-body {padding:10px}
+  .ai-dialog .ai-header,.ai-dialog .ai-tabs {padding:10px;gap:5px}
+  .ai-dialog .ai-tabs button {padding:8px;font-size:12px}
+  .ai-dialog .ai-compose {align-items:stretch;gap:5px}
+  .ai-dialog .ai-compose textarea {width:0;font-size:16px}
+  .ai-dialog .ai-compose button {width:auto;padding:7px}
+  .ai-message {max-width:100%}
+  .ai-log {max-height:46dvh}
 }
