@@ -7,9 +7,6 @@ const SUPABASE_URL = 'https://kjiybjmisztrwymkwwsg.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_08SQ7121NYScNVQYffjjyg_mj-VWYv-';
 
 const TABLES = ['materials','products','cycles','opokas','batches','stock','archive','tasks','employees','groups','chats','messages','chat_participants','chat_reads','boards','columns','board_tasks','supplies','contractor_categories','contractors','notifications','settings','shifts','wb_promotions','wb_prices','wb_penalties','wb_returns','wb_ad_stats','wb_cards','wb_stocks','wb_funnel'];
-const SKIP_FIELDS = ['updated_at', 'updatedAt'];
-const TOMBSTONE_TTL_DAYS = 30;
-
 function chatParticipantKey(chatId, employeeId) {
   return JSON.stringify([String(chatId ?? ''), String(employeeId ?? '')]);
 }
@@ -73,7 +70,6 @@ async function cloudStatus() {
 function cleanRow(row) {
   const out = {};
   for (const k in row) {
-    if (SKIP_FIELDS.includes(k)) continue;
     if (row[k] === undefined) continue;
     out[k] = row[k];
   }
@@ -90,67 +86,13 @@ function normalizeCloudRow(table, row) {
   return out;
 }
 
-// НОВАЯ ФУНКЦИЯ: Умная отправка (если колонки нет в базе - вырезаем и пробуем снова)
-async function safeUpsert(sb, table, rows) {
-  let attempts = 0;
-  const maxAttempts = Math.min(100, Math.max(5, ...rows.map(row => Object.keys(row).length)));
-  let currentRows = rows.map(row => {
-    const copy = { ...row };
-    // The local store historically assigned chat_participants an id, while
-    // Supabase uses the composite key (chat_id, employee_id) and has no id column.
-    if (table === 'chat_participants') delete copy.id;
-    return copy;
-  });
-
-  while (attempts < maxAttempts) {
-    const { error } = await sb.from(table).upsert(currentRows, { onConflict: upsertConflictTarget(table) });
-
-    if (!error) return { ok: true };
-
-    // Если ошибка "Could not find the 'xxx' column"
-    const match = error.message.match(/Could not find the '([^']+)' column/i);
-    if (match) {
-      const badColumn = match[1];
-      console.warn(`⚠️ В таблице ${table} нет колонки '${badColumn}'. Удаляем её из запроса...`);
-      currentRows = currentRows.map(r => {
-        const copy = { ...r };
-        delete copy[badColumn];
-        return copy;
-      });
-      attempts++;
-      continue; // Пробуем отправить снова без этой колонки
-    }
-
-    // Если какая-то другая ошибка - возвращаем её
-    return { ok: false, error: error.message };
-  }
-  return { ok: false, error: 'Слишком много ошибок с колонками' };
+async function safeUpsert(sb,table,rows) {
+  if (ATOMIC_TABLES.has(table)) return {ok:false,error:'Требуется транзакция: '+table};
+  const values = rows.map(r=>syncRow(table,r));
+  const {error} = await sb.from(table).upsert(values,{onConflict:upsertConflictTarget(table)});
+  return error ? {ok:false,error:error.message} : {ok:true};
 }
-
-/* ---------- Очистка строки из облака ---------- */
-function stripRow(row) {
-  const out = {};
-  for (const k in row) {
-    if (SKIP_FIELDS.includes(k)) continue;
-    out[k] = row[k];
-  }
-  return out;
-}
-
-/* ============================================================
-   TOMBSTONES — учёт удалённых объектов
-   ============================================================ */
-
-/** Удалить старые tombstones (> TOMBSTONE_TTL_DAYS дней) */
-async function cleanupOldTombstones() {
-  const sb = await initCloud();
-  if (!sb) return;
-  const cutoff = new Date(Date.now() - TOMBSTONE_TTL_DAYS * 86400000).toISOString();
-  // Employee tombstones are permanent: removing them after 30 days lets an
-  // offline device with an old employee row resurrect a deleted account.
-  const { error } = await sb.from('deleted').delete().lt('deleted_at', cutoff).neq('table_name', 'employees');
-  if (error) console.warn('cleanup tombstones:', error.message);
-}
+function stripRow(row) { return {...row}; }
 
 /** Отправить локальные tombstones в облако */
 async function pushDeleted(deletedList) {
@@ -176,13 +118,20 @@ async function pullDeleted() {
   const sb = await initCloud();
   if (!sb) return { ok: false, error: 'Нет клиента' };
 
-  const { data, error } = await sb.from('deleted').select('table_name, id, deleted_at');
-  if (error) return { ok: false, error: error.message };
-
+  const data = [];
+  for (let offset=0;;) {
+    const {data:page,error} = await sb.from('deleted').select('table_name,id,deleted_at')
+      .order('table_name').order('id').range(offset,offset+499);
+    if (error) return {ok:false,error:error.message};
+    if (!page?.length) break;
+    data.push(...page);
+    offset += page.length;
+    if (page.length < 500) break;
+  }
   const result = {};
   for (const t of TABLES) result[t] = [];
   for (const row of (data || [])) {
-    if (!result[row.table_name]) result[row.table_name] = [];
+    if (!Object.hasOwn(result,row.table_name)) continue;
     result[row.table_name].push(String(row.id));
   }
   return { ok: true, data: result };
@@ -192,7 +141,7 @@ async function pullDeleted() {
    PUSH / PULL основных данных
    ============================================================ */
 
-async function pushAll(localData) {
+async function uploadChanges(localData) {
   const sb = await initCloud();
   if (!sb) return { ok: false, error: 'Нет клиента' };
 
@@ -227,7 +176,7 @@ async function pushAll(localData) {
     // Пропускаем таблицы Wildberries (начинающиеся с "wb_")
     if (table.startsWith('wb_')) {
       console.log(`⏭️ Пропуск таблицы ${table} (Wildberries)`);
-      summary[table] = 'пропущено (Wildberries)';
+      summary[table] = 0;
       continue;
     }
 
@@ -275,7 +224,8 @@ async function pullAll() {
       let query = table === 'employees'
         ? sb.from('employees_app').select('employee')
         : sb.from(table).select('*');
-      if (table === 'chat_participants') {
+      if (table === 'employees') query = query.order('employee->>id');
+      else if (table === 'chat_participants') {
         query = query.order('chat_id', { ascending: true }).order('employee_id', { ascending: true });
       } else if (table !== 'employees') {
         query = query.order('id', { ascending: true });
@@ -307,36 +257,247 @@ async function pullAll() {
     : { ok: true, data: remote };
 }
 
-/* ---------- Merge локальных и облачных данных ---------- */
-function mergeData(localData, remoteData) {
-  const merged = {};
-  for (const table of TABLES) {
-    const localArr = localData[table] || [];
-    const remoteArr = remoteData[table] || [];
-    const map = new Map();
-    for (const item of localArr) map.set(syncRowKey(table, item), item);
-    for (const item of remoteArr) {
-      const key = syncRowKey(table, item);
-      if (!map.has(key) || (table === 'archive' && isServerWbArchiveRow(item))) map.set(key, item);
-    }
-    merged[table] = [...map.values()];
+// A snapshot is kept in the same IndexedDB transaction as the working copy.
+// It represents what this browser actually read, never the latest unconfirmed edit.
+const ATOMIC_TABLES = new Set(['materials','products','cycles','opokas','batches','stock','archive','tasks','groups','supplies','shifts']);
+const NO_CLIENT_TIME = new Set(['chat_participants','chat_reads','boards','contractors','contractor_categories']);
+function syncCopy(x) { return JSON.parse(JSON.stringify(x)); }
+function syncEqual(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every(k => Object.hasOwn(b,k) && syncEqual(a[k],b[k]));
+}
+function syncIndex(t, rows) {
+  const m = new Map();
+  for (const row of rows || []) {
+    const id = syncRowKey(t,row);
+    if (m.has(id) || id === 'undefined' || id === 'null') throw Error('Повтор или отсутствие ID: ' + t + ' ' + id);
+    m.set(id,row);
   }
-  return merged;
+  return m;
+}
+function syncRow(t,row) {
+  const out = normalizeCloudRow(t,row);
+  if (NO_CLIENT_TIME.has(t)) delete out.updatedAt;
+  if (t === 'employees') delete out.pin;
+  if (t === 'chat_participants') delete out.id;
+  return out;
+}
+function planSync(local, cloud, markers, downloadOnly) {
+  const base = local._syncBase || {};
+  const next = { ...local, _syncBase: {}, deleted: {} };
+  const writes = {}, atomic = [], conflicts = [], initial = [];
+  for (const t of TABLES) {
+    if (t.startsWith('wb_')) continue;
+    const before = syncIndex(t,base[t]);
+    const rows = syncIndex(t,local[t]);
+    const remote = syncIndex(t,cloud[t]);
+    const deleted = new Set((markers[t] || []).map(String));
+    const localDeleted = new Set((local.deleted?.[t] || []).map(String));
+    const allDeleted = new Set([...deleted,...localDeleted]);
+    next.deleted[t] = [...allDeleted];
+    next[t] = [];
+    next._syncBase[t] = [];
+    writes[t] = [];
+    for (const id of new Set([...rows.keys(),...remote.keys(),...localDeleted])) {
+      const current = rows.get(id), server = remote.get(id), old = before.get(id);
+      const pending = current && !syncEqual(current,old);
+      if (['employees','settings'].includes(t) && typeof getCurrentUser === 'function' && getCurrentUser()?.role !== 'admin') {
+        if (server && !deleted.has(id)) { next[t].push(server); next._syncBase[t].push(server); }
+        continue;
+      }
+      const authoritative = t === 'archive' && server && isServerWbArchiveRow(server);
+      if (authoritative) {
+        next.deleted[t] = next.deleted[t].filter(k => k !== id);
+      } else if (allDeleted.has(id)) {
+        if (deleted.has(id) && pending && old) conflicts.push(t+' '+id+' удалено');
+        if (!downloadOnly && !deleted.has(id) && ATOMIC_TABLES.has(t)) {
+          if (server && !syncEqual(old,server)) conflicts.push(t+' '+id+' изменено перед удалением');
+          else atomic.push({ table:t,id,before:old || null,after:null });
+        } else if (!deleted.has(id) && old) next._syncBase[t].push(old);
+        continue;
+      }
+      if (server) next._syncBase[t].push(server);
+      if (authoritative || !pending || syncEqual(current,server)) {
+        if (server) next[t].push(server);
+        continue;
+      }
+      // A pre-upgrade cache has no trustworthy version. Keep its original
+      // IndexedDB checkpoint and never overwrite an existing server row with it.
+      if (!base[t] && server) {
+        const missing = {materials:['lastAddedQty'],stock:['remainingValue','lastReceiptQty'],
+          batches:['fromTaskId'],tasks:['wbOrderId'],archive:['wbOrderId'],
+          supplies:['wbOrderId','wbOrderKey','wbArticle','wbNmId','wbCurrencyCode','wbPrice','shippedAt']};
+        const restored = {...server};
+        for (const field of missing[t] || []) {
+          if (current[field] == null || server[field] != null) continue;
+          if (t === 'stock' && (+current.remaining !== +server.remaining || +current.costPerUnit !== +server.costPerUnit)) continue;
+          restored[field] = current[field];
+        }
+        if (!syncEqual(restored,server)) {
+          next[t].push(restored);
+          if (!downloadOnly) atomic.push({table:t,id,before:server,after:restored});
+          continue;
+        }
+        next[t].push(server);
+        if (!syncEqual(current,server)) initial.push(t+' '+id);
+        continue;
+      }
+      if (server && !old && !ATOMIC_TABLES.has(t)) {
+        next[t].push(server);
+        continue;
+      }
+      if (server && !ATOMIC_TABLES.has(t) && Object.entries(syncRow(t,current)).every(([k,v])=>syncEqual(v,server[k]))) {
+        next[t].push(server);
+        continue;
+      }
+      if (!syncEqual(old,server)) {
+        conflicts.push(t+' '+id);
+        continue;
+      }
+      next[t].push(current);
+      if (downloadOnly || (t==='archive' && isServerWbArchiveRow(current))) continue;
+      const after = syncRow(t,current);
+      if (ATOMIC_TABLES.has(t)) atomic.push({table:t,id,before:old || null,after});
+      else writes[t].push(after);
+    }
+  }
+  if (conflicts.length) throw Error('Конфликт версий. Локальные правки сохранены. ' + conflicts.slice(0,5).join(', '));
+  return {next,writes,atomic,initial};
 }
 
-/* ---------- Полная синхронизация (старый режим, кнопка в UI) ---------- */
-async function syncAll(localData) {
-  console.log('🔄 Синхронизация...');
-  const pushRes = await pushAll(localData);
-  if (!pushRes.ok) return { ok: false, error: pushRes.error };
-
-  const pullRes = await pullAll();
-  if (!pullRes.ok) return { ok: false, error: pullRes.error };
-
-  const merged = mergeData(localData, pullRes.data);
-  console.log('✅ Синхронизация завершена');
-  return { ok: true, data: merged };
+let syncTail = Promise.resolve();
+function queueSync(local, downloadOnly = false) {
+  const job = syncTail.then(() => {
+    if (typeof data !== 'undefined' && data !== local) throw Error('Локальные данные уже заменены.');
+    return reconcile(local,downloadOnly);
+  });
+  syncTail = job.catch(() => {});
+  return job.catch(e => ({ok:false,error:e.message}));
 }
+function pushAll(local) { return queueSync(local); }
+async function flushOutbox(live,sb,user) {
+  const ops = live._syncOutbox;
+  if (!ops?.length) return;
+  if (live._syncOwner !== String(user.id)) throw Error('Ожидается вход автора локальных изменений');
+  const {data:accepted,error} = await sb.rpc('rusich_commit_changes',{changes:ops});
+  if (error) {
+    // A server-side exception aborts the entire transaction. Transport
+    // failures leave the exact request on disk for an idempotent retry.
+    if (error.code === 'P0001') {
+      delete live._syncOutbox;
+      await saveData(live);
+    }
+    throw Error(error.message);
+  }
+  if (getCurrentUser()?.id !== user.id) throw Error('Смена пользователя');
+  const key = x => JSON.stringify([x.table,x.id]);
+  if (!Array.isArray(accepted)) throw Error('Нет подтверждения записи');
+  const confirmed = new Map(accepted.map(x=>[key(x),x.row]));
+  for (const op of ops) {
+    if (op.after && String(confirmed.get(key(op))?.id) !== op.id) throw Error('Неполное подтверждение записи');
+  }
+  // Record the acknowledgement before other independent services run.
+  live._syncBase ||= {};
+  for (const op of ops) {
+    const t = op.table;
+    const baseline = live._syncBase[t] ||= [];
+    const pos = baseline.findIndex(r=>String(r.id)===op.id);
+    if (pos>=0) baseline.splice(pos,1);
+    if (!op.after) continue;
+    const row = confirmed.get(key(op));
+    baseline.push(syncCopy(row));
+    const i = live[t]?.findIndex(r=>String(r.id)===op.id) ?? -1;
+    if (i>=0 && syncEqual(syncCopy(syncRow(t,live[t][i])),op.after)) live[t][i]=row;
+  }
+  delete live._syncOutbox;
+  await saveData(live);
+  return accepted;
+}
+
+async function reconcile(live,downloadOnly) {
+  const sb = await initCloud();
+  if (!sb) throw Error('Нет клиента');
+  const user = getCurrentUser();
+  if (!user) throw Error('Необходим вход');
+  if (live._syncOutbox?.length) {
+    if (downloadOnly) throw Error('Есть неподтверждённая отправка. Выполните полную синхронизацию.');
+    await flushOutbox(live,sb,user);
+  }
+  const local = syncCopy(live);
+  await saveData(live);
+  const pull = await pullAll();
+  if (!pull.ok) throw Error(pull.error);
+  const del = await pullDeleted();
+  if (!del.ok) throw Error(del.error);
+  // The application uses soft deletion. A whole table disappearing without
+  // markers is not proof of deletion (e.g. session expired during a pull).
+  for (const t of ATOMIC_TABLES) {
+    const known = local._syncBase?.[t] || [];
+    const seen = new Set([...(pull.data[t] || []).map(r=>String(r.id)),...(del.data[t] || [])]);
+    if (known.some(r=>!seen.has(String(r.id)))) throw Error('Неполный ответ облака: '+t);
+  }
+  const {next,writes,atomic,initial} = planSync(local,pull.data,del.data,downloadOnly);
+  if (getCurrentUser()?.id !== user.id) throw Error('Смена пользователя');
+  const summary = {};
+  if (!downloadOnly) {
+    if (atomic.length) {
+      live._syncOwner = String(user.id);
+      live._syncOutbox = syncCopy(atomic);
+      await saveData(live);
+      const accepted = await flushOutbox(live,sb,user);
+      if (!Array.isArray(accepted) || accepted.length !== atomic.filter(x=>x.after).length) throw Error('Нет подтверждения записи');
+      for (const {table:t,id,row} of accepted) {
+        for (const target of [next,next._syncBase]) {
+          target[t] = target[t].filter(r=>syncRowKey(t,r)!==id);
+          target[t].push(row);
+        }
+      }
+      summary.production = atomic.length;
+    }
+    const pending = {};
+    for (const [t,ids] of Object.entries(next.deleted)) {
+      if (!ATOMIC_TABLES.has(t)) pending[t] = ids.filter(k=>!(del.data[t]||[]).includes(k));
+    }
+    const mark = await pushDeleted(pending);
+    if (!mark.ok) throw Error(mark.error);
+    for (const result of [await deleteTombstonedEmployees((next.deleted.employees || []).filter(id=> (pull.data.employees || []).some(r=>String(r.id)===id))),
+      await deleteTombstonedChatParticipants((next.deleted.chat_participants || []).filter(id=> (pull.data.chat_participants || []).some(r=>syncRowKey("chat_participants",r)===id)))]) {
+      if (!result.ok) throw Error(result.error);
+    }
+    const done = await uploadChanges(writes);
+    if (!done.ok) throw Error(done.error);
+    Object.assign(summary,done.summary);
+    for (const [t,items] of Object.entries(writes)) {
+      if (!items.length || typeof done.summary[t] !== 'number') continue;
+      next._syncBase[t] = next[t];
+    }
+  }
+  if (getCurrentUser()?.id !== user.id) throw Error('Смена пользователя');
+  // Never replace edits made while the network was busy.
+  for (const t of Object.keys(next._syncBase)) {
+    if (syncEqual(live[t],local[t]) || syncEqual(live[t],next[t])) live[t] = next[t];
+    else {
+      const start = syncIndex(t,local[t]), now = syncIndex(t,live[t]);
+      for (const [id,row] of start) if (syncEqual(row,now.get(id))) now.delete(id);
+      for (const row of next[t]) {
+        const id = syncRowKey(t,row);
+        if (!now.has(id) && (!start.has(id) || (live[t] || []).some(r=>syncRowKey(t,r)===id))) now.set(id,row);
+      }
+      live[t] = [...now.values()];
+      window.__scheduleAutosync?.();
+    }
+  }
+  live._syncBase = syncCopy(next._syncBase);
+  applyTombstones(live,next.deleted);
+  await saveData(live);
+  if (initial.length) showToast('Загружены облачные версии строк: '+initial.length+'. Проверьте прежнюю копию в сервисном разделе.','warn');
+  return {ok:true,data:live,summary};
+}
+
+function mergeData(local,remote) { return planSync(local,remote,remote.deleted || {},true).next; }
+function syncAll(local) { return queueSync(local); }
 
 /* ============================================================
    REALTIME — мгновенные обновления
@@ -354,7 +515,7 @@ async function initRealtime(onDataChanged) {
   }
 
   const tablesToWatch = [
-    'materials', 'products', 'cycles', 'opokas',
+    'deleted', 'shifts', 'materials', 'products', 'cycles', 'opokas',
     'batches', 'stock', 'archive', 'tasks',
     'groups', 'chats', 'messages', 'chat_participants', 'chat_reads', 'notifications', 'board_tasks', 'supplies'
   ];
@@ -366,7 +527,7 @@ async function initRealtime(onDataChanged) {
       'postgres_changes',
       { event: '*', schema: 'public', table: table },
       (payload) => {
-        console.log(`Realtime [${table}]:`, payload.eventType, payload);
+        console.log(`Realtime [${table}]:`, payload.eventType);
         if (typeof onDataChanged === 'function') {
           onDataChanged(table, payload);
         }

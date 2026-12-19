@@ -201,15 +201,21 @@ function delArchive(id) {
   markDeleted(data, "archive", id); save(); renderArchive();
 }
 
-function exportData() {
-  const blob = new Blob([JSON.stringify(data, null, 2)], {type:"application/json"});
+function exportData(snapshot = data) {
+  const blob = new Blob([JSON.stringify(snapshot, (key,value) => key.startsWith('_sync') ? undefined : value, 2)], {type:"application/json"});
   const url = URL.createObjectURL(blob); const a = document.createElement("a");
   a.href = url; a.download = "jewelry_backup_" + localDateKey() + ".json"; a.click(); URL.revokeObjectURL(url);
+}
+async function exportBeforeSync(key='pre-v2') {
+  if (getCurrentUser()?.role !== 'admin') return showToast('Доступно руководителю.', 'warn');
+  const snapshot = await dbGet(key);
+  if (!snapshot) return showToast('На этом устройстве нет такой копии.', 'info');
+  exportData(snapshot);
 }
 function importData() {
   const f = document.getElementById("import_file").files[0]; if (!f) return alert("Выберите файл");
   const reader = new FileReader();
-  reader.onload = e => {
+  reader.onload = async e => {
     try {
       const obj = JSON.parse(e.target.result);
       if (!obj || typeof obj !== "object" || Array.isArray(obj)) throw new Error("Резервная копия должна содержать объект данных.");
@@ -224,12 +230,20 @@ function importData() {
           throw new Error(`Раздел «${key}» должен быть списком. Текущие данные не изменены.`);
         }
       }
+      if (obj.deleted && Object.values(obj.deleted).some(ids=>!Array.isArray(ids)))
+        throw Error('Некорректные отметки удаления.');
       const restored = JSON.parse(JSON.stringify(EMPTY_DATA));
       Object.assign(restored, obj);
       if (!restored.settings.length) restored.settings = JSON.parse(JSON.stringify(EMPTY_DATA.settings));
       if (!restored.deleted) restored.deleted = {};
       if (!confirm("Заменить все текущие данные?")) return;
-      data = restored; save(); renderAll(); alert("Данные загружены");
+      await syncTail;
+      if (data._syncOutbox?.length) throw Error('Сначала завершите ожидающую отправку.');
+      await dbSet('before-import',data);
+      await saveData(restored);
+      data = restored;
+      renderAll();
+      alert('Копия загружена на устройство. При первом обмене существующие облачные записи имеют приоритет.');
     } catch (err) { alert("Ошибка чтения файла: " + err.message); }
   };
   reader.readAsText(f);
@@ -238,6 +252,8 @@ async function clearAll() {
   if (!confirm("Очистить локальную копию на этом устройстве? Облачные данные останутся и могут вернуться после синхронизации.")) return;
   if (!confirm("Точно очистить локальную копию и выйти из учётной записи?")) return;
   try {
+    if (typeof syncTail !== 'undefined') await syncTail;
+    if (data._syncOutbox?.length) throw Error('Сначала завершите ожидающую отправку.');
     await clearData();
     localStorage.removeItem(KEY);
     if (typeof clearAuthSession === "function") clearAuthSession();
@@ -311,25 +327,24 @@ function renderServiceOverview() {
 }
 
 function setSyncStatus(msg, color) {
-  const el = document.getElementById('sync_status'); if (el) el.innerHTML = `<span style="color:${color || '#555'}">${msg}</span>`;
+  const el = document.getElementById('sync_status');
+  if (el) { el.textContent = msg; el.style.color = color || '#555'; }
 }
-async function uiPushToCloud() {
-  setSyncStatus('⏳ Отправка в облако...', '#b7791f'); const res = await pushAll(data);
-  if (res.ok) { const total = Object.values(res.summary).reduce((s,x) => s+x, 0); setSyncStatus(`✅ Отправлено объектов: ${total}`, '#2f855a'); }
-  else { setSyncStatus(`❌ Ошибка: ${res.error}`, '#c53030'); }
+async function manualSync(downloadOnly) {
+  setSyncStatus('Синхронизация…', '#b7791f');
+  const res = await queueSync(data,downloadOnly);
+  if (!res.ok) {
+    setCloudIndicator('error');
+    setSyncStatus('Ошибка: ' + res.error, '#c53030');
+    return;
+  }
+  renderAll();
+  setCloudIndicator('online');
+  setSyncStatus(downloadOnly ? 'Загружено. Локальные правки сохранены.' : 'Синхронизировано', '#2f855a');
 }
-async function uiPullFromCloud() {
-  setSyncStatus('⏳ Скачивание из облака...', '#b7791f'); const res = await pullAll();
-  if (!res.ok) { setSyncStatus(`❌ Ошибка: ${res.error}`, '#c53030'); return; }
-  const merged = mergeData(data, res.data); data = merged; await saveData(data); renderAll();
-  const total = Object.values(res.data).reduce((s, arr) => s + arr.length, 0); setSyncStatus(`✅ Скачано объектов: ${total}`, '#2f855a');
-}
-async function uiFullSync() {
-  setSyncStatus('⏳ Полная синхронизация...', '#b7791f'); const res = await syncAll(data);
-  if (!res.ok) { setSyncStatus(`❌ Ошибка: ${res.error}`, '#c53030'); return; }
-  data = res.data; await saveData(data); renderAll();
-  const total = Object.values(data).reduce((s, arr) => s + arr.length, 0); setSyncStatus(`✅ Синхронизировано. Всего объектов: ${total}`, '#2f855a');
-}
+function uiPushToCloud() { return manualSync(false); }
+function uiPullFromCloud() { return manualSync(true); }
+function uiFullSync() { return manualSync(false); }
 function renderArchivedChats() {
   const listEl = document.getElementById("archived_chats_list"); if (!listEl) return;
   const archived = (data.chats || []).filter(c => c.archived === true && systemChatRank(c) === 2);

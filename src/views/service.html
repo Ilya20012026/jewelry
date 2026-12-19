@@ -177,6 +177,8 @@
         <h3>Синхронизация с облаком</h3>
         <div class="row">
           <button class="action" onclick="uiPushToCloud()" style="width:auto;">⬆️ Отправить в облако</button>
+          <button class="action" onclick="exportBeforeSync()">Скачать копию до обновления</button>
+          <button class="action" onclick="exportBeforeSync('before-import')">Скачать копию до импорта</button>
           <button class="action" onclick="uiPullFromCloud()" style="width:auto;">⬇️ Скачать из облака</button>
           <button class="action ok" onclick="uiFullSync()" style="width:auto;">🔄 Полная синхронизация</button>
         </div>

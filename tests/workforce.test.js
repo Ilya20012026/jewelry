@@ -172,12 +172,18 @@ test('dismissing the early shift reminder suppresses it for that user and day', 
   assert.equal(modal.style.display, 'none');
 });
 
-test('backup import validates structure and fills missing built-in collections without dropping WB data', () => {
+test('backup import validates structure and fills missing built-in collections without dropping WB data', async () => {
   const elements = new Map();
   const alerts = [];
   let confirms = 0;
   const context = {
     data: { products: [{ id: 'existing' }] },
+    syncTail: Promise.resolve(),
+    async dbSet(key, snapshot) {
+      assert.equal(key,'before-import');
+      assert.equal(snapshot.products[0].id,'existing');
+    },
+    async saveData(snapshot) { assert.equal(snapshot.products[0].id,2); },
     EMPTY_DATA: { products: [], materials: [], settings: [{ id: 'main' }], shifts: [] },
     Object,
     JSON,
@@ -196,11 +202,12 @@ test('backup import validates structure and fills missing built-in collections w
   runFeature(context, 'inventory.js');
   context.renderAll = () => {};
   context.importData();
+  await new Promise(resolve=>setImmediate(resolve));
   assert.equal(context.data.products[0].id, 2);
   assert.deepEqual(Array.from(context.data.materials), []);
   assert.equal(context.data.wb_funnel[0].id, 3);
   assert.equal(confirms, 1);
-  assert.deepEqual(alerts, ['Данные загружены']);
+  assert.match(alerts[0],/^Копия загружена на устройство/);
 });
 
 test('malformed backup is rejected before asking to replace current data', () => {
@@ -281,7 +288,7 @@ test('master-only controls have a role-scoped hide rule', () => {
   assert.match(css, /\.is-master\s+\.master-hidden\s*\{\s*display:\s*none\s*!important;/);
 });
 
-test('cloud upsert can remove more than five unsupported optional fields', async () => {
+test('cloud upsert reports unsupported fields without mutating the payload', async () => {
   const context = { console: { warn() {}, error() {}, log() {} } };
   vm.createContext(context);
   vm.runInContext(fs.readFileSync(path.join(root, 'cloud.js'), 'utf8'), context, { filename: 'cloud.js' });
@@ -295,15 +302,17 @@ test('cloud upsert can remove more than five unsupported optional fields', async
           attempts++;
           const missing = Object.keys(rows[0]).find(key => key.startsWith('optional_'));
           return missing
-            ? { error: { message: `Could not find the '${missing}' column of 'shifts' in the schema cache` } }
+            ? { error: { message: `Could not find the '${missing}' column of 'board_tasks' in the schema cache` } }
             : { error: null };
         },
       };
     },
   };
-  const result = await context.safeUpsert(sb, 'shifts', [row]);
-  assert.equal(result.ok, true);
-  assert.equal(attempts, 9);
+  const result = await context.safeUpsert(sb, 'board_tasks', [row]);
+  assert.equal(result.ok, false);
+  assert.match(result.error,/optional_0/);
+  assert.equal(Object.keys(row).length,9);
+  assert.equal(attempts, 1);
 });
 
 test('local reset clears IndexedDB state and logs out without deleting cloud records', async () => {

@@ -27,6 +27,10 @@ function makeContext({ deleteError = null, tombstoneOk = true, online = true } =
     renderEmployees() {},
     showToast(message, type) { toasts.push({ message, type }); },
     initCloud: async () => ({
+      async rpc(fn,args) {
+        calls.push(['rpc',fn,args.p_employee_id]);
+        return {data:{ok:!deleteError},error:deleteError};
+      },
       from(table) {
         calls.push(['from', table]);
         return {
@@ -42,7 +46,7 @@ function makeContext({ deleteError = null, tombstoneOk = true, online = true } =
           },
           select(columns) {
             calls.push(['select', table, columns]);
-            return { eq() { return { maybeSingle: async () => ({ data: null, error: null }) }; } };
+            return {data:[],error:null};
           },
         };
       },
@@ -65,8 +69,8 @@ test('employee deletion writes cloud tombstone, checks hard delete and never rem
   assert.deepEqual(Array.from(harness.context.data.employees, row => row.id), ['admin']);
   assert.deepEqual(Array.from(harness.context.data.deleted.employees), ['k']);
   assert.ok(harness.calls.some(call => call[0] === 'pushDeleted' && call[1].includes('k')));
-  assert.ok(harness.calls.some(call => call[0] === 'delete' && call[1] === 'employees'));
-  assert.ok(harness.calls.some(call => call[0] === 'select' && call[1] === 'employees'));
+  assert.ok(harness.calls.some(call => call[0] === 'rpc' && call[1] === 'rusich_app_delete_employee' && call[2] === 'k'));
+  assert.ok(harness.calls.some(call => call[0] === 'select' && call[1] === 'employees_app'));
   assert.ok(!harness.calls.some(call => call[0] === 'delete' && call[1] === 'deleted'));
   assert.equal(harness.toasts.at(-1).type, 'success');
 });
@@ -94,31 +98,23 @@ test('autosync imports remote deletion markers before pushing stale local employ
   const sequence = [];
   context.setCloudIndicator = () => {};
   context.showToast = () => {};
-  context.cleanupOldTombstones = async () => {};
-  context.pullDeleted = async () => {
-    sequence.push('pull-deleted');
-    return { ok: true, data: { employees: ['k'] } };
-  };
-  context.pushDeleted = async deleted => {
-    sequence.push('push-deleted');
-    assert.ok(Array.from(deleted.employees).includes('k'));
-    return { ok: true };
-  };
+  vm.runInContext(fs.readFileSync(path.join(root,'cloud.js'),'utf8'),context);
+  context.getCurrentUser = () => ({id:'admin',role:'admin'});
+  context.initCloud = async () => ({});
+  context.pullAll = async () => ({ok:true,data:{employees:[...context.data.employees]}});
+  context.pullDeleted = async () => { sequence.push('pull'); return {ok:true,data:{employees:['k']}}; };
+  context.pushDeleted = async () => ({ok:true});
   context.deleteTombstonedEmployees = async ids => {
-    sequence.push('purge-employees');
-    assert.ok(Array.from(ids).includes('k'));
-    return { ok: true };
+    assert.ok(ids.includes('k'));
+    sequence.push('purge');
+    return {ok:true};
   };
-  context.pushAll = async local => {
-    sequence.push('push-all');
-    assert.deepEqual(Array.from(local.employees, row => row.id), ['admin']);
-    return { ok: true };
+  context.uploadChanges = async writes => {
+    assert.ok(!writes.employees.some(row=>row.id === 'k'));
+    sequence.push('push');
+    return {ok:true,summary:{}};
   };
-  context.pullAll = async () => ({ ok: true, data: { employees: [] } });
-  context.saveData = async () => {};
-  await context.runAutosync(() => context.data, next => { context.data = next; });
-  assert.deepEqual(sequence, ['pull-deleted', 'push-deleted', 'purge-employees', 'push-all', 'pull-deleted']);
-  assert.deepEqual(Array.from(calls.filter(call => call[0] === 'from'), call => call[1]), []);
-  assert.deepEqual(Array.from(context.data.employees, row => row.id), ['admin']);
-  assert.deepEqual(Array.from(context.data.deleted.employees), ['k']);
+  await context.runAutosync(()=>context.data, d=>{ context.data=d; });
+  assert.deepEqual(sequence,['pull','purge','push']);
+  assert.deepEqual(Array.from(context.data.employees,r=>r.id),['admin']);
 });

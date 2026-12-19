@@ -7,7 +7,11 @@ async function initApp() {
     if (!loaded) loaded = await loadData();
     data = loaded || JSON.parse(JSON.stringify(EMPTY_DATA));
     ensureDeletedStruct(data);
-    stampUpdatedAt(data);
+    if (!data._syncBase && loaded && !await dbGet('pre-v2')) {
+      const checkpoint = syncCopy(loaded);
+      for (const employee of checkpoint.employees || []) delete employee.pin;
+      await dbSet('pre-v2',checkpoint);
+    }
     const appAuthorized = await restoreRusichAppSession();
     checkSession();
     if (!appAuthorized) return;
@@ -16,43 +20,36 @@ async function initApp() {
     if (typeof renderIndividualOrders === 'function') renderIndividualOrders();
     if (typeof loadIndividualOrdersCloud === 'function') loadIndividualOrdersCloud();
 
-    (async () => {
-      try {
-        const sb = await initCloud();
-        if (sb) {
-          const { data: remoteChats } = await sb.from('chats').select('*');
-          const { data: remoteParts } = await sb.from('chat_participants').select('*');
-          const { data: remoteCategories } = await sb.from('contractor_categories').select('*');
-          const { data: remoteContractors } = await sb.from('contractors').select('*');
-          const remoteDeleted = await pullDeleted();
-          const deleted = remoteDeleted.ok ? remoteDeleted.data : (data.deleted || {});
-
-          if (remoteChats) data.chats = remoteChats.filter(row => !(deleted.chats || []).includes(syncRowKey('chats', row)));
-          if (remoteParts) data.chat_participants = remoteParts.filter(row => !(deleted.chat_participants || []).includes(syncRowKey('chat_participants', row)));
-          if (remoteCategories) data.contractor_categories = remoteCategories;
-          if (remoteContractors) data.contractors = remoteContractors;
-
-          renderChats();
-        }
-      } catch(e) { console.error("Ошибка загрузки данных:", e); }
-    })();
-
     renderEmployees();
     checkScheduledTasks();
     renderResponsibleSelect();
     renderCalendar();
     onTaskTypeChange();
 
-    window.__scheduleAutosync = () => scheduleAutosync(() => data, (d) => { data = d; });
+    window.__scheduleAutosync = () => scheduleAutosync(() => data, (d) => { data = d; renderAll(); });
     setCloudIndicator(navigator.onLine ? 'online' : 'offline');
     // Показываем экран после локальной загрузки; облачная синхронизация идёт дальше в фоне.
     checkSession();
 
     initRealtime((table, payload) => {
       console.log(`Realtime-событие для таблицы ${table}`);
-      const eventRow = payload?.new || payload?.old;
+      if (table === 'deleted' || ATOMIC_TABLES.has(table)) {
+        window.__scheduleAutosync?.();
+        return;
+      }
+      const eventRow = payload?.eventType === 'DELETE' ? payload.old : payload.new;
       const eventId = eventRow ? syncRowKey(table, eventRow) : null;
       if (payload && eventId != null) {
+        const original = data._syncBase?.[table]?.find(r=>syncRowKey(table,r) === eventId);
+        const here = data[table]?.find(r=>syncRowKey(table,r) === eventId);
+        if (here && !syncEqual(original,here)) {
+          window.__scheduleAutosync?.();
+          return;
+        }
+        if (data._syncBase?.[table]) {
+          data._syncBase[table] = data._syncBase[table].filter(r=>syncRowKey(table,r)!==eventId);
+          if (payload.eventType !== 'DELETE') data._syncBase[table].push(syncCopy(payload.new));
+        }
         if (!data[table]) data[table] = [];
         const idx = data[table].findIndex(x => syncRowKey(table, x) === String(eventId));
         if (payload.eventType === 'DELETE') {
@@ -120,6 +117,10 @@ async function initApp() {
     }, 0);
 
     setInterval(() => { checkScheduledTasks(); }, 60000);
+    // Fallback for tables outside the Realtime publication and dropped events.
+    setInterval(() => {
+      if (!document.hidden && navigator.onLine && getCurrentUser()) window.__scheduleAutosync?.();
+    }, 120000);
 
     // Realtime delivers new messages immediately; this low-frequency fetch
     // remains as a reconnect/fallback path. Avoid polling Postgres every 1.5 s.
@@ -156,7 +157,8 @@ async function initApp() {
 
   } catch (e) {
     console.error("Критическая ошибка инициализации:", e);
-    showToast("⚠️ Ошибка облака, работаем локально", "warn");
+    showToast(e.message, 'error');
+    if (!window.__scheduleAutosync) return;
     window.__shiftPromptSyncState = 'ready';
     checkSession();
   }

@@ -66,18 +66,6 @@ function setCloudIndicator(state) {
   el.title = titles[state] || '';
 }
 
-/* ---------- Проставить updatedAt ---------- */
-function stampUpdatedAt(data) {
-  const now = new Date().toISOString();
-  for (const t of AUTOSYNC_TABLES) {
-    const arr = data[t] || [];
-    for (const item of arr) {
-      if (!item.updatedAt) item.updatedAt = now;
-    }
-  }
-  return data;
-}
-
 /* ============================================================
    TOMBSTONES — учёт удалённых объектов
    ============================================================ */
@@ -194,75 +182,11 @@ async function runAutosync(dataGetter, dataSetter) {
   setCloudIndicator('syncing');
 
   try {
-    let local = dataGetter();
-    local = ensureDeletedStruct(local);
-    stampUpdatedAt(local);
-
-    // 0) Чистим старые tombstones (>30 дней) в облаке
-    await cleanupOldTombstones();
-
-    // 1) Сначала подтягиваем удалённые отметки, иначе старая локальная копия
-    // успеет воскресить сотрудника до того, как узнает об удалении.
-    const delPull = await pullDeleted();
-    if (!delPull.ok) throw new Error('pull deleted: ' + delPull.error);
-    local = applyTombstones(local, delPull.data);
-    dataSetter(local);
-    try { await saveData(local); } catch (e) { console.warn('Autosync: не удалось сохранить полученные отметки удаления:', e); }
-
-    // 2) Push локальных и полученных tombstones.
-    const delPush = await pushDeleted(local.deleted);
-    if (!delPush.ok) throw new Error('push deleted: ' + delPush.error);
-
-    // 3) Чистим возможные строки сотрудников, восстановленные старым клиентом.
-    const employeePurge = await deleteTombstonedEmployees(local.deleted.employees || []);
-    if (!employeePurge.ok) throw new Error('purge deleted employees: ' + employeePurge.error);
-
-    // chat_participants uses the composite key (chat_id, employee_id), not id.
-    const participantPurge = await deleteTombstonedChatParticipants(local.deleted.chat_participants || []);
-    if (!participantPurge.ok) throw new Error('purge deleted chat participants: ' + participantPurge.error);
-
-    // 4) Push основных данных
-    const pushRes = await pushAll(local);
-    if (!pushRes.ok) throw new Error('push: ' + pushRes.error);
-
-    // 5) Pull основных данных
-    const pullRes = await pullAll();
-    if (!pullRes.ok) throw new Error('pull: ' + pullRes.error);
-
-    // 6) Подхватить конкурентные удаления, случившиеся во время синхронизации.
-    const latestDeletes = await pullDeleted();
-    if (!latestDeletes.ok) throw new Error('pull deleted: ' + latestDeletes.error);
-
-    // 7) Merge основных данных
-    let merged = mergeByUpdatedAt(local, pullRes.data);
-
-    // 8) Применяем tombstones — удаляем всё, что помечено.
-    merged = applyTombstones(merged, latestDeletes.data);
-
-    // A legacy local cache can contain every employee PIN. For employee
-    // accounts, the filtered employees_app result is authoritative; do not
-    // merge unfiltered local employee rows back into the browser.
-    if (getCurrentUser()?.accessRole === 'employee') {
-      merged.employees = (pullRes.data.employees || []).filter(employee =>
-        !(latestDeletes.data.employees || []).includes(String(employee.id))
-      );
-    }
-
-    // 9) Обновляем updatedAt у локальных данных.
-    merged = stampUpdatedAt(merged);
-
-    // Защита от случайного обнуления списка не должна отменять явные удаления.
-    merged = preserveEmployeesIfCloudEmpty(merged, local);
-    
-    // То же самое для чатов (чтобы не пропадали)
-    if (merged.chats && merged.chats.length === 0 && local.chats && local.chats.length > 0) {
-      merged.chats = local.chats;
-    }
-
-    dataSetter(merged);
-    
-    try { await saveData(merged); } catch (e) { console.warn("Autosync: saveData упал, но не критично:", e); }
-
+    const live = dataGetter();
+    const result = await queueSync(live);
+    if (!result.ok) throw Error(result.error);
+    if (live !== dataGetter()) throw Error('Локальные данные заменены во время синхронизации');
+    dataSetter(live);
     setCloudIndicator('online');
     showToast('✅ Синхронизировано', 'success');
   } catch (e) {
@@ -278,49 +202,6 @@ async function runAutosync(dataGetter, dataSetter) {
   }
 }
 
-/* ---------- Merge по updatedAt ---------- */
-function mergeByUpdatedAt(local, remote) {
-  const merged = {};
-  
-  // Сообщения и чаты остаются локальными для merge; состав участников
-  // объединяется по составному ключу и затем фильтруется tombstones.
-  merged.messages = local.messages || [];
-  merged.chats = local.chats || [];
-  const participants = new Map();
-  for (const participant of [...(local.chat_participants || []), ...(remote.chat_participants || [])]) {
-    const key = syncRowKey('chat_participants', participant);
-    if (!participants.has(key)) participants.set(key, participant);
-  }
-  merged.chat_participants = [...participants.values()];
-
-  for (const t of AUTOSYNC_TABLES) {
-    // Пропускаем чат, так как мы его уже перенесли
-    if (t === 'messages' || t === 'chats' || t === 'chat_participants') continue;
-
-    const map = new Map();
-    for (const item of (local[t] || []))  map.set(String(item.id), item);
-    for (const item of (remote[t] || [])) {
-      const key = String(item.id);
-      const cur = map.get(key);
-      if (!cur) { map.set(key, item); continue; }
-      if (t === 'archive' && typeof isServerWbArchiveRow === 'function' && isServerWbArchiveRow(item)) {
-        map.set(key, item);
-        continue;
-      }
-      const tLocal  = cur.updatedAt ? Date.parse(cur.updatedAt) : 0;
-      const tRemote = item.updatedAt ? Date.parse(item.updatedAt) : 0;
-      if (tRemote > tLocal) map.set(key, item);
-    }
-    
-    if (t === 'employees' && (!map.size || map.size === 0)) {
-      merged[t] = local[t] || [];
-    } else {
-      merged[t] = [...map.values()];
-    }
-  }
-  merged.deleted = local.deleted;
-  return merged;
-}
 /* ---------- Планировщик ---------- */
 function scheduleAutosync(dataGetter, dataSetter) {
   if (_syncTimer) clearTimeout(_syncTimer);

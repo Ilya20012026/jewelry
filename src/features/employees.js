@@ -146,7 +146,7 @@ async function delEmployee(id) {
     const sb = await initCloud();
     if (!sb) throw new Error("Supabase недоступен");
 
-    const tombstones = await pushDeleted(data.deleted || {});
+    const tombstones = await pushDeleted({employees:[String(id)]});
     if (!tombstones.ok) throw new Error("Не удалось сохранить запрет на восстановление: " + tombstones.error);
 
     const { data: deleteResult, error: deleteError } = await sb.rpc("rusich_app_delete_employee", { p_employee_id: String(id) });

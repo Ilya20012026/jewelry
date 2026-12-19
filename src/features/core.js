@@ -33,17 +33,17 @@ function parseLocalDateKey(value) {
 }
 
 function save(immediate = false) {
-  saveData(data).catch(err => {
-    console.error("Ошибка сохранения:", err);
-    showToast("Не удалось сохранить изменения локально. Проверьте свободное место и доступ к хранилищу.", "error");
+  const current = data;
+  return saveData(current).then(async () => {
+    if (current !== data) return;
+    if (immediate && typeof pushAll === 'function') {
+      const result = await pushAll(current);
+      if (!result.ok) throw Error(result.error);
+    } else window.__scheduleAutosync?.();
+  }).catch(error => {
+    setCloudIndicator('error');
+    showToast('Ошибка сохранения: ' + error.message, 'error');
   });
-  if (immediate) {
-    if (typeof pushAll === 'function') {
-      pushAll(data).catch(e => console.warn("Мгновенная синхронизация отложена:", e.message));
-    }
-  } else {
-    if (window.__scheduleAutosync) { window.__scheduleAutosync(); }
-  }
 }
 function uid() { return Date.now() + Math.floor(Math.random()*1000); }
 

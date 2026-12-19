@@ -10,6 +10,8 @@ const STORE = "kv"; // key-value хранилище
 const DATA_KEY = "appdata"; // ключ, под которым лежит весь объект data
 
 let _db = null;
+let localRevision = 0;
+let cacheClosed = false;
 
 function openDB() {
   return new Promise((resolve, reject) => {
@@ -52,9 +54,25 @@ async function dbSet(key, value) {
   const db = await openDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE, "readwrite");
-    const req = tx.objectStore(STORE).put(value, key);
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error);
+    const store = tx.objectStore(STORE);
+    const next = localRevision + 1;
+    let failure;
+    tx.oncomplete = () => {
+      if (key === DATA_KEY) localRevision = next;
+      resolve();
+    };
+    tx.onabort = () => reject(failure || tx.error || Error('Транзакция отменена'));
+    if (key !== DATA_KEY) { store.put(value,key); return; }
+    // Read and compare under the same IDB write lock, including across tabs.
+    const request = store.get(DATA_KEY);
+    request.onsuccess = () => {
+      if (cacheClosed || (request.result?._syncRevision || 0) !== localRevision) {
+        failure = Error('Копия изменена в другой вкладке. Экспортируйте правки и перезагрузите страницу.');
+        tx.abort();
+        return;
+      }
+      store.put({...value,_syncRevision:next}, key);
+    };
   });
 }
 
@@ -63,7 +81,8 @@ async function dbDelete(key) {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE, "readwrite");
     const req = tx.objectStore(STORE).delete(key);
-    req.onsuccess = () => resolve();
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error || Error("Транзакция отменена"));
     req.onerror = () => reject(req.error);
   });
 }
@@ -75,15 +94,27 @@ async function loadData() {
   const raw = await dbGet(DATA_KEY);
   if (!raw) return null;
   try {
-    return typeof raw === "string" ? JSON.parse(raw) : raw;
+    const value = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if (!value || Array.isArray(value) || typeof value !== 'object') throw Error('Неверный формат');
+    localRevision = value._syncRevision || 0;
+    delete value._syncRevision;
+    return value;
   } catch (e) {
-    console.error("Ошибка чтения данных:", e);
-    return null;
+    throw Error("Повреждена локальная копия. Запись остановлена: " + e.message);
   }
 }
 
 /** Сохраняет объект data в IndexedDB */
-async function saveData(data) {
+let saveTail = Promise.resolve();
+function saveData(data) {
+  let snapshot;
+  try { snapshot = structuredClone(data); } catch (e) { return Promise.reject(e); }
+  const task = saveTail.then(() => persistSnapshot(snapshot));
+  saveTail = task.catch(() => {});
+  return task;
+}
+
+async function persistSnapshot(data) {
   try {
     await dbSet(DATA_KEY, data);
   } catch (e) {
@@ -103,7 +134,14 @@ async function saveData(data) {
 
 /** Удаляет все данные */
 async function clearData() {
-  await dbDelete(DATA_KEY);
+  cacheClosed = true;
+  try {
+    await saveTail;
+    await dbDelete(DATA_KEY);
+    await dbDelete('pre-v2');
+    await dbDelete('before-import');
+    localRevision = 0;
+  } finally { cacheClosed = false; }
 }
 
 /* ---------- Миграция из localStorage (один раз) ---------- */
@@ -120,7 +158,6 @@ async function migrateFromLocalStorage() {
     console.log("✅ Данные перенесены из localStorage в IndexedDB");
     return parsed;
   } catch (e) {
-    console.error("Ошибка миграции:", e);
-    return null;
+    throw Error("Ошибка переноса локальной копии: " + e.message);
   }
 }

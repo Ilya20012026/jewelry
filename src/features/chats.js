@@ -266,11 +266,14 @@ async function openTaskChat(linkedId, title, kind = null) {
     try {
       const sb = await initCloud();
       if (sb) {
-        const pushed = await safeUpsert(sb, table, [cleanRow(source)]);
+        const pushed = await pushAll(data);
         if (!pushed.ok) throw new Error(pushed.error);
         const { data: rows, error } = await sb.from('chats').select('*').eq('linked_type', kind).eq('linked_id', linkedId).order('id').limit(1);
         if (error) throw error;
-        if (rows?.[0]) { chat = rows[0]; (data.chats ||= []).push(chat); }
+        if (rows?.[0]) {
+          chat = rows[0];
+          if (!(data.chats ||= []).some(c=>String(c.id)===String(chat.id))) data.chats.push(chat);
+        }
       }
     } catch (error) { console.warn('Не удалось получить обсуждение:', error); }
   }

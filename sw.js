@@ -1,4 +1,4 @@
-const CACHE_NAME = 'jewelry-v54';
+const CACHE_NAME = 'jewelry-v55';
 const FILES_TO_CACHE = [
   './',
   './index.html',
@@ -63,7 +63,7 @@ self.addEventListener('install', event => {
 self.addEventListener('activate', event => {
   event.waitUntil(
     caches.keys().then(keys => Promise.all(
-      keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k))
+      keys.filter(k => k.startsWith('jewelry-v') && k !== CACHE_NAME).map(k => caches.delete(k))
     ))
   );
   self.clients.claim();
