@@ -68,7 +68,7 @@ function completeIndividualOrder(id) {
   for (const row of rows) {
     const material = row.material;
     if (!material || (!material.infinite && (+material.stock || 0) + 1e-9 < row.qty)) return showToast(`Недостаточно материала «${material?.name || 'неизвестный'}» — списание отменено`, 'error');
-    const cost = RusichAccounting.materialCost(row.qty, material.price);
+    const cost = RusichAccounting.issueCost(material,row.qty);
     if (cost === null) return showToast(`Некорректная цена материала «${material.name}» — списание отменено`, 'error');
     costs.set(String(material.id), cost);
   }
@@ -79,6 +79,7 @@ function completeIndividualOrder(id) {
     const material = row.material;
     const cost = costs.get(String(material.id));
     if (!material.infinite) { material.stock = RusichAccounting.roundQuantity((+material.stock || 0) - row.qty, 3); material.updatedAt = new Date().toISOString(); }
+    RusichAccounting.movement(data,'materials',material,'order',-row.qty,-cost,order.receiptNo,'Индивидуальный заказ');
     writeOffs.push({ materialId: material.id, name: material.name, qty: row.qty, unit: material.unit, cost });
   }
   order.status = 'done'; order.completedAt = new Date().toISOString(); order.updatedAt = order.completedAt;

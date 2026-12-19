@@ -32,6 +32,7 @@ function addMaterial() {
   if (!Number.isFinite(minStock) || minStock < 0) return alert("Минимальный остаток должен быть неотрицательным числом");
   if (!Number.isFinite(density) || density < 0) return alert("Плотность должна быть неотрицательным числом");
 
+  if (RusichAccounting.roundQuantity(stockVal,3)!==stockVal) return alert('Допустимо до трёх знаков после запятой.');
   const receiptQty = stockVal >= 999999 ? null : stockVal;
 
   data.materials.push({
@@ -50,7 +51,8 @@ function addMaterial() {
     iconColor: newMaterialAppearance.color
   });
 
-  ["m_name","m_brand","m_price","m_stock","m_density"].forEach(id => document.getElementById(id).value = "");
+  if(receiptQty>0) RusichAccounting.movement(data,'materials',data.materials.at(-1),'receipt',receiptQty,RusichAccounting.materialCost(receiptQty,price),'','Создание материала');
+  ["m_name","m_brand", "m_price","m_stock","m_density"].forEach(id => document.getElementById(id).value = "");
   document.getElementById("m_min_stock").value = "0";
   document.getElementById("m_type").value = "";
   resetNewMaterialPicker();
@@ -64,6 +66,9 @@ function delMaterial(id) {
     showToast("❌ Материал не найден. Обновите страницу.", "error");
     return;
   }
+  if (!m.infinite && +m.stock!==0) return alert('Сначала спишите или пересчитайте остаток с указанием причины.');
+  const used = [...data.products,...data.cycles,...data.opokas].some(row=>['matWax','matMetal','matProc','matGalv','matBlk','matPack','matEnergy','matMass','matWater'].some(k=>row[k]!=null && String(row[k])===String(id)));
+  if(used || (data.individual_orders||[]).some(o=>o.status!=='done' && o.materials?.some(r=>String(r.materialId)===String(id)))) return alert('Материал используется в нормативах или открытом заказе.');
   if (!confirm("Удалить материал?")) return;
   markDeleted(data, "materials", id);
   save();
@@ -78,30 +83,8 @@ function topUp(id) {
     return;
   }
 
-  const v = window.prompt(`Сколько добавить "${m.name}" на склад? (Текущий: ${m.infinite ? '∞' : m.stock})`);
-
-  if (v === null || v.trim() === "") return;
-
-  const amount = Number(v.trim().replace(',', '.'));
-
-  if (!Number.isFinite(amount) || amount <= 0) {
-    return showToast("❌ Количество для пополнения должно быть больше нуля", "error");
-  }
-  if (Math.abs(amount - RusichAccounting.roundQuantity(amount, 3)) > 1e-9 ||
-      !Number.isFinite(Number(m.stock)) || Number(m.stock) < 0) {
-    return showToast('Проверьте остаток и количество. Допустимо до трёх знаков после запятой.', 'error');
-  }
-
-  if (m.infinite) return showToast("Материал отмечен как безлимитный; его остаток не меняется", "info");
-
-  m.stock = RusichAccounting.roundQuantity((+m.stock || 0) + amount, 3);
-  m.lastAddedQty = amount;
-
-  m.updatedAt = new Date().toISOString();
-
-  save();
-  renderMaterials();
-  showToast(`✅ Добавлено ${amount} ${m.unit} (${m.name})`, "success");
+  if(m.infinite) return showToast('Безлимитный материал не требует пополнения','info');
+  openLedger('receipt',String(m.id));
 }
 
 function renderMaterials() {
@@ -237,6 +220,8 @@ function addProduct() {
   save(); renderProducts(); renderBatchProductSelect();
 }
 function delProduct(id) {
+  if (data.batches.some(b=>!b.finished && String(b.productId)===String(id)) || data.stock.some(r=>String(r.productId)===String(id))) return alert('Изделие есть на складе или в производстве.');
+
   if (!confirm("Удалить изделие?")) return;
   markDeleted(data, "products", id); save(); renderProducts(); renderBatchProductSelect();
 }

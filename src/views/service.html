@@ -33,6 +33,7 @@
         <div id="material_new_appearance"></div>
       </div>
       <div class="card">
+        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px"><button class="action" onclick="openLedger('journal')">Журнал движений</button><button class="action" onclick="openLedger('receipt')">Приход</button><button class="action master-hidden" onclick="openLedger('manual')">Списание</button><button class="action master-hidden" onclick="openLedger('count')">Инвентаризация</button></div>
         <div id="materials_summary" class="summary" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin-bottom:16px;"></div>
         <div style="overflow-x:auto;">
           <table>
@@ -88,6 +89,7 @@
     <div id="stock" class="tab">
       <div class="card">
         <h3>Склад готовой продукции</h3>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px"><button class="action" onclick="openLedger('journal')">Журнал движений</button><button class="action" onclick="openLedger('lots')">Партии и затраты</button><button class="action master-hidden" onclick="openLedger('opening_lot')">Оприходовать партию</button><button class="action master-hidden" onclick="openLedger('goods')">Инвентаризация</button></div>
         <div id="stock_summary" class="summary" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:16px;"></div>
         <div style="overflow-x:auto;">
           <table>

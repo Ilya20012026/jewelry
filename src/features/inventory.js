@@ -1,7 +1,7 @@
 function renderStock() {
   const grouped = {};
   (data.stock || []).forEach(s => {
-    const key = s.productId != null ? `id:${s.productId}` : `name:${s.productName}`;
+    const key = `lot:${s.id}`;
     if (!grouped[key]) {
       grouped[key] = { ...s, remaining: 0, totalCost: 0, batchIds: [], stockRows: [] };
     }
@@ -11,7 +11,7 @@ function renderStock() {
     grouped[key].stockRows.push(s);
   });
 
-  const groupedItems = Object.values(grouped);
+  const groupedItems = Object.values(grouped).sort((a,b)=>String(a.receivedAt || '').localeCompare(String(b.receivedAt || '')));
   const lowItems = groupedItems.filter(item => item.stockRows.some(row => RusichAccounting.isLowRelativeToBaseline(row.remaining, row.lastReceiptQty)));
   const totalUnits = groupedItems.reduce((sum, item) => sum + (+item.remaining || 0), 0);
   const totalValue = RusichAccounting.sumMoney(groupedItems.map(item => item.totalCost)) || 0;
@@ -30,7 +30,7 @@ function renderStock() {
     return `<article class="workspace-entity ${low ? 'is-low' : ''}">
       <div class="entity-heading">
         ${product?.photo ? `<img class="entity-thumbnail" src="${escapeHtml(product.photo)}" alt="" loading="lazy">` : '<span class="entity-symbol">◇</span>'}
-        <div><h4>${escapeHtml(item.productName)}</h4><small>${escapeHtml(product?.article || 'Готовая продукция')}</small></div>
+        <div><h4>${escapeHtml(item.productName)}</h4><small>${escapeHtml(product?.article || 'Готовая продукция')} · партия ${escapeHtml(String(item.batchId))}</small></div>
       </div>
       <div class="entity-value">${fmt(item.remaining, 0)} <small>шт.</small></div>
       <div class="entity-meta"><span>Стоимость остатка</span><b>${fmt(item.totalCost)} ₽</b></div>
@@ -54,7 +54,7 @@ function renderStock() {
       <td>${fmt(s.totalCost)} ₽</td>
           <td>
       <button class="action warn" onclick="openWriteOff('${s.id}')">Списать</button>
-      <button class="action danger master-hidden" onclick="delStock('${s.id}')">×</button>
+      <button class="action" data-ref="${escapeHtml(String(s.batchId))}" onclick="openLedger('journal',this.dataset.ref)">История</button>
     </td>
     </tr>`;
   }).join("") : '<tr><td colspan="6" class="hint" style="text-align:center;padding:24px;">На складе пока нет готовых изделий</td></tr>';
@@ -62,12 +62,8 @@ function renderStock() {
 }
 
 function delStock(id) {
-  if (!confirm("Удалить позицию со склада без записи в архив операций? Для отражения списания используйте кнопку «Списать».")) return;
-  markDeleted(data, "stock", id);
-  save();
-  renderStock();
-  if (typeof renderSupplies === 'function') renderSupplies();
-  showToast("Позиция удалена", "success");
+  showToast('Прямое удаление остатка отключено. Укажите причину списания.', 'warn');
+  openWriteOff(id);
 }
 
 function openWriteOff(stockId) {
@@ -75,7 +71,7 @@ function openWriteOff(stockId) {
   writeOffStockId = stockId;
   document.getElementById("writeoff_card").style.display = "block";
   document.getElementById("w_product").innerHTML = `<option value="${s.id}">${escapeHtml(s.productName)} (партия #${s.batchId}, осталось ${s.remaining} шт)</option>`;
-  document.getElementById("w_qty").value = 1; document.getElementById("w_price").value = fmt(s.costPerUnit); document.getElementById("w_result").innerHTML = "";
+  document.getElementById("w_qty").value = 1; document.getElementById("w_price").value = (+s.costPerUnit).toFixed(2); document.getElementById("w_result").innerHTML = "";
 }
 function closeWriteOff() {
   writeOffStockId = null; document.getElementById("writeoff_card").style.display = "none";
@@ -83,7 +79,10 @@ function closeWriteOff() {
 }
 function writeOff() {
   const s = data.stock.find(x => String(x.id) === String(writeOffStockId)); if (!s) return alert("Выберите изделие");
-  const qty = +document.getElementById("w_qty").value || 0; const price = +document.getElementById("w_price").value || 0;
+  const qty=Number(document.getElementById('w_qty').value);
+  const channel=document.getElementById('w_channel').value;
+  const price=['Брак','Подарок'].includes(channel)?0:Number(document.getElementById('w_price').value);
+  if (!Number.isFinite(price) || price<0 || RusichAccounting.roundMoney(price)!==price) return alert('Цена указывается до копейки.');
   if (!Number.isSafeInteger(qty) || qty <= 0) return alert("Количество изделий должно быть целым положительным числом");
   if (!Number.isFinite(+s.remaining) || qty > +s.remaining + 1e-9) return alert("Недостаточно на складе");
   const currentValue = RusichAccounting.remainingInventoryValue(s.remaining, s.costPerUnit, s.remainingValue);
@@ -100,6 +99,8 @@ function writeOff() {
     note: document.getElementById("w_note").value.trim(),
     cost: totals.cost, profit: totals.profit, updatedAt: now.toISOString()
   });
+  const operation=data.archive.at(-1);
+  RusichAccounting.movement(data,'stock',s,channel==='Брак'?'scrap':channel==='Подарок'?'gift':'sale',-qty,-totals.cost,operation.id,channel+' '+operation.note);
   s.remaining = RusichAccounting.roundQuantity(+s.remaining - qty, 3);
   s.remainingValue = RusichAccounting.roundMoney(currentValue - totals.cost);
   s.costPerUnit = s.remaining > 0 ? +(s.remainingValue / s.remaining).toFixed(6) : 0;
@@ -141,7 +142,7 @@ function renderArchive() {
     const origin = a.wbFulfillment === 'seller' ? 'WB · склад продавца' : a.wbFulfillment === 'wb' ? 'WB · склад WB (ФБО)' : a.source === 'wb_finance' ? 'WB · отчёт' : (a.batchId ? `#${a.batchId}` : '—');
     const automaticWb = a.source === 'wb_finance' || a.source === 'wb_order_feed' ||
       (!!a.wbOrderKey && ['Поставщик WB', 'Возврат WB'].includes(a.channel));
-    const deleteAction = automaticWb ? '' : `<button class="action danger master-hidden" onclick="delArchive('${escapeHtml(a.id)}')">×</button>`;
+    const deleteAction = automaticWb || a.stockItemId ? '' : `<button class="action danger master-hidden" onclick="delArchive('${escapeHtml(a.id)}')">×</button>`;
     const wbOperation = ['Поставщик WB', 'Возврат WB', 'ВБ'].includes(a.channel);
     const hasPrice = a.price != null && Number.isFinite(Number(a.price)) && (!wbOperation || Number(a.price) !== 0);
     const shipmentPrice = a.channel === 'WB FBS' && Number(a.wbPrice) > 0;
@@ -194,6 +195,7 @@ function setLegacyWbArchivePrice(id) {
   save(); renderArchive(); showToast('Цена сохранена', 'success');
 }
 function delArchive(id) {
+  if(data.archive?.some(a=>String(a.id)===String(id)&&a.stockItemId)) return showToast('Продажа связана с движением склада','warn');
   if ((data.archive || []).some(row => String(row.id) === String(id) &&
       (['wb_finance', 'wb_order_feed'].includes(row.source) || (row.wbOrderKey && ['Поставщик WB', 'Возврат WB'].includes(row.channel)))))
     return showToast('Автоматическая строка из отчёта WB защищена от ручного удаления.', 'warn');

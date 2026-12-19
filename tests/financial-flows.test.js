@@ -55,6 +55,27 @@ function loadFeature(context, filename) {
   vm.runInContext(source, context, { filename });
 }
 
+test('Отдельные партии, работа и брак при выпуске, защита от повторного выпуска',()=>{
+  const data={products:[{id:'p',name:'Кольцо'}],stock:[],tasks:[],
+    batches:['a','b','c'].map(id=>({id,productId:'p',stage:8,qty:3,stages:{8:{}},stageCosts:{1:20}}))};
+  const ctx=createAppContext(data,{reject_a:1,labour_a:5,overhead_a:2,reject_c:3});
+  loadFeature(ctx,'batches.js');
+  ctx.renderBatches=()=>{};
+  for(const id of ['a','b','c','a']) ctx.completeStageN(id,8);
+  assert.deepEqual(data.stock.map(r=>[r.batchId,r.remaining,r.remainingValue]),[['a',2,27],['b',3,20]]);
+  assert.equal(data._syncMoves.length,2);
+  assert.equal(data.batches[2].stages[8].good,0);
+  assert.equal(data.batches[2].totalCost,20);
+});
+
+test('Пересчёт партии сохраняет копейки, дробные изделия запрещены',()=>{
+  const lot={remaining:3,remainingValue:10,costPerUnit:3.333333};
+  assert.equal(accounting.countLine('stock',lot,2).total,6.67);
+  assert.equal(accounting.countLine('stock',lot,0).change,-10);
+  assert.equal(accounting.countLine('stock',lot,1.5),null);
+  assert.equal(accounting.countLine('stock',lot,''),null);
+});
+
 test('closing a group cannot receive a finished batch a second time after stock was issued', () => {
   const batch = { id: 1, groupId: 2, qty: 3, finished: true, stage: 9, stageCosts: { 1: 30 } };
   const data = { batches: [batch], groups: [{ id: 2, title: 'Группа' }], stock: [], tasks: [], employees: [] };

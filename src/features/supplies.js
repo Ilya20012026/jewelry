@@ -33,7 +33,7 @@ async function importWbFbsOrders() {
         continue;
       }
       const product = findProductByWbArticle(data.products || [], order.article);
-      const stockItem = product && (data.stock || []).find(st => String(st.productId) === String(product.id) && +st.remaining >= 1);
+      const stockItem = product && [...(data.stock || [])].sort((a,b)=>String(a.receivedAt || '').localeCompare(String(b.receivedAt || ''))).find(st => String(st.productId) === String(product.id) && +st.remaining >= 1);
       const date = order.created_at ? localDateKey(new Date(order.created_at)) : localDateKey();
       const id = uid();
       const title = `Поставка ФБС · заказ WB ${order.id}`;
@@ -146,7 +146,7 @@ async function addSupply() {
     if (!Number.isSafeInteger(qty) || qty <= 0) { invalidQuantity = true; return; }
     const stockItem = data.stock.find(s => String(s.id) === String(stockId));
     if (!stockItem) return;
-    const product = data.products.find(p => p.name === stockItem.productName);
+    const product = data.products.find(p => stockItem.productId!=null ? String(p.id)===String(stockItem.productId) : p.name===stockItem.productName);
     const article = product ? product.article : stockItem.productName;
     items.push({ stockId, qty, productName: article });
   });
@@ -656,6 +656,8 @@ function finishSupply(id) {
   const dateIso = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, "0"), String(now.getDate()).padStart(2, "0")].join("-");
   for (const [key, { stockItem }] of requestedByStock) {
     const allocation = allocations.get(key);
+    const previousValue=RusichAccounting.remainingInventoryValue(stockItem.remaining,stockItem.costPerUnit,stockItem.remainingValue);
+    RusichAccounting.movement(data,'stock',stockItem,'supply',allocation.remaining-stockItem.remaining,allocation.value-previousValue,s.id,s.title);
     stockItem.remaining = allocation.remaining;
     stockItem.remainingValue = allocation.value;
     stockItem.costPerUnit = stockItem.remaining > 0 ? +(stockItem.remainingValue / stockItem.remaining).toFixed(6) : 0;

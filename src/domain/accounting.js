@@ -139,7 +139,40 @@
     return current <= limit;
   }
 
+  function issueCost(row,qty) {
+    const direct=materialCost(qty,row.price);
+    if (direct===null || row.infinite) return direct;
+    const available=finiteNumber(row.stock);
+    if (available===null || available+1e-9<qty) return null;
+    return roundMoney(materialCost(available,row.price)-materialCost(Math.max(0,roundQuantity(available-qty,3)),row.price));
+  }
+  function movement(state, table, row, kind, delta, value, ref='', note='') {
+    const qty=roundQuantity(delta,3), amount=roundMoney(value);
+    if (qty===null || amount===null || (table==='stock' && !Number.isSafeInteger(qty))) throw Error('Некорректное движение');
+    const at=new Date().toISOString();
+    row.updatedAt=at;
+    const event={id:globalThis.crypto.randomUUID(),at,table,key:String(row.id),kind,delta:qty,value:amount,
+      label:row.name || row.productName,unit:table==='stock'?'шт':row.unit,batchId:row.batchId || null,
+      infinite:!!row.infinite,ref:String(ref || ''),note:String(note || '').slice(0,500)};
+    (state._syncMoves ||= []).push(event);
+    return event;
+  }
+  function countLine(table,row,entered) {
+    const qty=finiteNumber(entered), stock=table==='stock';
+    const old=finiteNumber(stock?row.remaining:row.stock);
+    if (qty===null || qty<0 || old===null || old<0 || row.infinite ||
+        (stock?!Number.isSafeInteger(qty):roundQuantity(qty,3)!==qty)) return null;
+    const unit=finiteNumber(stock?row.costPerUnit:row.price);
+    if (unit===null || unit<0) return null;
+    const before=remainingInventoryValue(old,unit,stock?row.remainingValue:null);
+    if (before===null) return null;
+    const diff=roundQuantity(qty-old,3);
+    const change=stock && diff<0 ? -allocateInventoryCost(old,before,-diff) : stock ? roundMoney(diff*unit) : roundMoney(materialCost(qty,unit)-before);
+    return {old,qty,diff,change,total:roundMoney(before+change)};
+  }
+
   return Object.freeze({
+    issueCost, movement, countLine,
     roundMoney,
     roundQuantity,
     materialCost,

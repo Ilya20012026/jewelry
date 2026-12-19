@@ -337,6 +337,7 @@ function conflictDraft(review) {
   const affected=new Set(issues.map(x=>x.t));
   if (issues.some(x=>ATOMIC_TABLES.has(x.t))) {
     for (const t of ATOMIC_TABLES) affected.add(t);
+    draft._syncMoves=[];
   }
   let pending=0;
   for (const t of affected) {
@@ -381,6 +382,7 @@ function planSync(local, cloud, markers, downloadOnly) {
   const base = local._syncBase || {};
   const next = { ...local, _syncBase: {}, deleted: {} };
   const writes = {}, atomic = [], conflicts = [], initial = [];
+  const moves=local._syncMoves || [];
   for (const t of TABLES) {
     if (t.startsWith('wb_')) continue;
     if (t==='contractors' || t==='contractor_categories') {
@@ -411,7 +413,12 @@ function planSync(local, cloud, markers, downloadOnly) {
     writes[t] = [];
     for (const id of new Set([...rows.keys(),...remote.keys(),...localDeleted])) {
       const current = rows.get(id), server = remote.get(id), old = before.get(id);
-      const pending = current && !syncEqual(current,old);
+      const tracked=moves.some(e=>e.table===t && e.key===id);
+      const pending = current && (tracked || !syncEqual(current,old));
+      if (tracked && (deleted.has(id) || (!old && server))) {
+        conflicts.push({t,id,reason:'движение требует сверки'});
+        continue;
+      }
       if (['employees','settings'].includes(t) && typeof getCurrentUser === 'function' && getCurrentUser()?.role !== 'admin') {
         if (server && !deleted.has(id)) { next[t].push(server); next._syncBase[t].push(server); }
         continue;
@@ -440,7 +447,7 @@ function planSync(local, cloud, markers, downloadOnly) {
         if (!downloadOnly && !server.is_read) atomic.push({table:t,id,before:server,after:merged});
         continue;
       }
-      if (authoritative || !pending || syncEqual(current,server)) {
+      if (authoritative || !pending || (!tracked && syncEqual(current,server))) {
         if (server) next[t].push(server);
         continue;
       }
@@ -493,6 +500,11 @@ function planSync(local, cloud, markers, downloadOnly) {
     err.issues=conflicts;
     throw err;
   }
+  if (!downloadOnly) for(const e of moves) {
+    const op=atomic.find(x=>x.table===e.table && x.id===e.key);
+    if (!op) throw Error('Движение без изменения остатка. Проверьте '+e.label);
+    (op.moves ||= []).push(e);
+  }
   return {next,writes,atomic,initial};
 }
 
@@ -540,6 +552,8 @@ async function flushOutbox(live,sb,user) {
     const i = live[t]?.findIndex(r=>String(r.id)===op.id) ?? -1;
     if (i>=0 && syncEqual(syncCopy(syncRow(t,live[t][i])),op.after)) live[t][i]=row;
   }
+  const recorded=new Set(ops.flatMap(op=>(op.moves || []).map(e=>e.id)));
+  if (recorded.size) live._syncMoves=(live._syncMoves || []).filter(e=>!recorded.has(e.id));
   delete live._syncOutbox;
   await saveData(live);
   return accepted;

@@ -116,11 +116,13 @@ function createBatch() {
 }
 
 function deleteBatch(id) {
-  if (!confirm("Удалить партию?")) return;
+  const row=data.batches.find(b=>String(b.id)===String(id));
+  if (!row || row.finished || +row.stage!==1 || Object.keys(row.stageCosts || {}).length) return alert('Начатая партия содержит историю производства. Удаление недоступно.');
+  if (!confirm("Удалить незапущенную партию?")) return;
   markDeleted(data, "batches", id); save(); renderBatches();
 }
 
-function writeOffMaterial(matId, qty, strict = false) {
+function writeOffMaterial(matId, qty, strict = true, batch=null) {
   const m = matById(matId);
   if (!m) {
     showToast("Материал не найден. Обновите справочники и повторите действие.", "error");
@@ -134,7 +136,7 @@ function writeOffMaterial(matId, qty, strict = false) {
     showToast('Проверьте остаток и количество материала. Точность списания составляет 0,001 единицы.', 'error');
     return null;
   }
-  const cost = RusichAccounting.materialCost(quantity, m.price);
+  const cost = RusichAccounting.issueCost(m,quantity);
   if (cost === null) {
     showToast(`Некорректное количество или цена материала "${m.name}". Списание отменено.`, "error");
     return null;
@@ -152,6 +154,13 @@ function writeOffMaterial(matId, qty, strict = false) {
     m.updatedAt = new Date().toISOString();
     if (typeof renderMaterials === 'function') renderMaterials();
   }
+  if (quantity>0) {
+    const event=RusichAccounting.movement(data,'materials',m,'production',-quantity,-cost,batch?.id,'Этап '+(batch?.stage || ''));
+    if (batch) {
+      const stage=batch.stages[batch.stage] ||= {};
+      (stage.consumption ||= []).push({id:m.id,name:m.name,qty:quantity,unit:m.unit,price:+m.price,cost,movement:event.id});
+    }
+  }
   // The caller saves the completed stage together with its material changes.
   return cost;
 }
@@ -161,7 +170,7 @@ function validateMaterialConsumption(consumptions) {
   for (const entry of consumptions) {
     const material = matById(entry.id);
     const quantity = Number(entry.qty);
-    if (!material || !Number.isFinite(quantity) || quantity < 0 || RusichAccounting.materialCost(quantity, material.price) === null) {
+    if (!material || !Number.isFinite(quantity) || quantity < 0 || RusichAccounting.roundQuantity(quantity,3)!==quantity || RusichAccounting.materialCost(quantity, material.price) === null) {
       showToast("Проверьте материалы, количество и цену. Списание отменено.", "error");
       return false;
     }
@@ -179,13 +188,13 @@ function validateMaterialConsumption(consumptions) {
   return true;
 }
 
-function findStockForProduct(productId, productName) {
-  const stock = data.stock || [];
-  const identified = stock.find(item => item.productId != null && String(item.productId) === String(productId));
-  if (identified) return identified;
-  return stock.find(item => item.productId == null && item.productName === productName);
+function closeProductionStep(batch,number) {
+  const step = batch.stages[number] ||= {};
+  const user = getCurrentUser();
+  Object.assign(step,{done:true,completedAt:new Date().toISOString(),operator:user?.name || '',operatorId:user?.id || null});
+  batch.updatedAt=step.completedAt;
+  batch.totalCost=RusichAccounting.sumMoney(Object.values(batch.stageCosts || {}));
 }
-
 function stockContainsBatch(stockItem, batchId) {
   return String(stockItem.batchId == null ? "" : stockItem.batchId)
     .split(",")
@@ -206,14 +215,14 @@ function completeStage1(bid) {
   if (used <= 0) return alert("Укажите вес воска");
   if (!waxId) return alert("Выберите воск");
 
-  const cost = writeOffMaterial(waxId, used, true);
+  const cost = writeOffMaterial(waxId, used, true, b);
   if (cost === null) return;
 
   b.stages[1].waxUsed = used;
   b.stages[1].waxId = waxId;
   b.stages[1].done = true;
   b.stageCosts[1] = cost;
-  b.stage = 2;
+  closeProductionStep(b,1); b.stage = 2;
   save();
   renderBatches();
 }
@@ -235,13 +244,13 @@ function completeStage2(bid) {
     { id: matWaterId, qty: opoka.water },
   ])) return;
 
-  const c1 = writeOffMaterial(matMassId, opoka.mass, true); if (c1 === null) return;
-  const c2 = writeOffMaterial(matWaterId, opoka.water, true); if (c2 === null) return;
+  const c1 = writeOffMaterial(matMassId, opoka.mass, true, b); if (c1 === null) return;
+  const c2 = writeOffMaterial(matWaterId, opoka.water, true, b); if (c2 === null) return;
 
   b.stages[2].opokaId = opokaId;
   b.stages[2].done = true;
-  b.stageCosts[2] = c1 + c2;
-  b.stage = 3;
+  b.stageCosts[2] = RusichAccounting.sumMoney([c1,c2]);
+  closeProductionStep(b,2); b.stage = 3;
   save();
   renderBatches();
 }
@@ -253,10 +262,10 @@ function completeStage3(bid) {
   const cycleId = document.getElementById("s3_"+bid).value;
   const cycle = data.cycles.find(c => String(c.id) === String(cycleId));
   if (!cycle) return alert("Выберите цикл");
-  const kwh = cycle.hours * cycle.kw;
-  const cost = writeOffMaterial(cycle.matEnergy, kwh, true);
+  const kwh = RusichAccounting.roundQuantity(cycle.hours * cycle.kw,3);
+  const cost = writeOffMaterial(cycle.matEnergy, kwh, true, b);
   if (cost === null) return;
-  b.stages[3].cycleId = cycleId; b.stages[3].done = true; b.stageCosts[3] = cost; b.stage = 4; save(); renderBatches();
+  b.stages[3].cycleId = cycleId; b.stages[3].done = true; b.stageCosts[3] = cost; closeProductionStep(b,3); b.stage = 4; save(); renderBatches();
 }
 
 function completeStage4(bid) {
@@ -273,12 +282,13 @@ function completeStage4(bid) {
   if (ret > used) return alert("Возврат не может быть больше, чем использовано");
   if (!matMetalId) return alert("Выберите металл");
 
-  const consumed = used - ret;
+  if (![used,ret].every(n=>Number.isFinite(n) && RusichAccounting.roundQuantity(n,3)===n)) return alert('Вес указывается с точностью до 0,001.');
+  const consumed = RusichAccounting.roundQuantity(used-ret,3);
   const metal = matById(matMetalId);
   if (!metal) return alert("Выбранный металл не найден. Обновите справочник.");
-  const cost = RusichAccounting.materialCost(consumed, metal.price);
+  const cost = RusichAccounting.issueCost(metal,consumed);
   if (cost === null) return alert("Проверьте цену металла. Списание отменено.");
-  const debitResult = writeOffMaterial(matMetalId, used, true);
+  const debitResult = writeOffMaterial(matMetalId, used, true, b);
   if (debitResult === null) return;
 
   b.stages[4].metalUsed = used;
@@ -290,7 +300,10 @@ function completeStage4(bid) {
     metal.updatedAt = new Date().toISOString();
   }
 
+  if(ret>0) RusichAccounting.movement(data,'materials',metal,'return',ret,RusichAccounting.roundMoney(debitResult-cost),b.id,'Возврат после литья');
+  b.stages[4].net=consumed;
   b.stageCosts[4] = cost;
+  closeProductionStep(b,4);
   b.stage = 5;
   save();
   renderBatches();
@@ -310,8 +323,9 @@ function completeStageN(bid, stageNum) {
   if (stageNum === 5) {
     let matId = p.matProc;
     let qtyPerUnit = p.normProc;
-    const qty = qtyPerUnit * b.qty;
-    const cost = matId ? writeOffMaterial(matId, qty, true) : 0;
+    const qty = RusichAccounting.roundQuantity(Number(qtyPerUnit || 0)*b.qty,3);
+    if(qty===null || qty<0 || (qty>0 && !matId)) return alert('Проверьте норму и материал этапа в карточке изделия.');
+    const cost = matId ? writeOffMaterial(matId, qty, true, b) : 0;
     if (cost === null) return;
 
     b.stageCosts[stageNum] = cost;
@@ -329,8 +343,9 @@ function completeStageN(bid, stageNum) {
   else if (stageNum === 6) {
     let matId = p.matGalv;
     let qtyPerUnit = p.normGalv;
-    const qty = qtyPerUnit * b.qty;
-    const cost = matId ? writeOffMaterial(matId, qty, true) : 0;
+    const qty = RusichAccounting.roundQuantity(Number(qtyPerUnit || 0)*b.qty,3);
+    if(qty===null || qty<0 || (qty>0 && !matId)) return alert('Проверьте норму и материал этапа в карточке изделия.');
+    const cost = matId ? writeOffMaterial(matId, qty, true, b) : 0;
     if (cost === null) return;
 
     b.stageCosts[stageNum] = cost;
@@ -341,8 +356,9 @@ function completeStageN(bid, stageNum) {
   else if (stageNum === 7) {
     let matId = p.matBlk;
     let qtyPerUnit = p.normBlk;
-    const qty = qtyPerUnit * b.qty;
-    const cost = matId ? writeOffMaterial(matId, qty, true) : 0;
+    const qty = RusichAccounting.roundQuantity(Number(qtyPerUnit || 0)*b.qty,3);
+    if(qty===null || qty<0 || (qty>0 && !matId)) return alert('Проверьте норму и материал этапа в карточке изделия.');
+    const cost = matId ? writeOffMaterial(matId, qty, true, b) : 0;
     if (cost === null) return;
 
     b.stageCosts[stageNum] = cost;
@@ -360,38 +376,30 @@ function completeStageN(bid, stageNum) {
   else if (stageNum === 8) {
     let matId = p.matPack;
     let qtyPerUnit = p.normPack;
-    const qty = qtyPerUnit * b.qty;
-    const existingStock = findStockForProduct(p.id, p.name);
-    if (existingStock && RusichAccounting.remainingInventoryValue(existingStock.remaining, existingStock.costPerUnit, existingStock.remainingValue) === null) {
-      return alert("В складской записи повреждена себестоимость. Этап упаковки не списан.");
+    const qty = RusichAccounting.roundQuantity(Number(qtyPerUnit || 0)*b.qty,3);
+    if(qty===null || qty<0 || (qty>0 && !matId)) return alert('Проверьте норму и материал этапа в карточке изделия.');
+    if(data.stock.some(row=>stockContainsBatch(row,b.id))) return alert('Партия уже оприходована.');
+    const field=key=>Number(document.getElementById(key+'_'+bid)?.value || 0);
+    const rejected=field('reject'), labour=field('labour'), overhead=field('overhead');
+    const good=+b.qty-rejected;
+    if(!Number.isSafeInteger(rejected) || rejected<0 || good<0) return alert('Проверьте количество брака.');
+    if(![labour,overhead,...Object.values(b.stageCosts)].every(n=>n!=null && Number.isFinite(+n) && +n>=0 && RusichAccounting.roundMoney(n)===+n)) return alert('Проверьте расходы. Допускаются суммы до копейки.');
+    const packQty=RusichAccounting.roundQuantity(Number(qtyPerUnit || 0)*good,3);
+    if(rejected && !confirm('Годных изделий: '+good+'. Брак: '+rejected+'. Завершить партию?')) return;
+    const cost=packQty>0 ? writeOffMaterial(matId,packQty,true,b) : 0;
+    if(cost===null) return;
+    Object.assign(b.stageCosts,{8:cost,labour,overhead});
+    Object.assign(b.stages[8],{good,rejected,labour,overhead});
+    b.stage=9;
+    b.finished=true;
+    b.finishedAt=new Date().toLocaleString();
+    closeProductionStep(b,8);
+    if(good>0) {
+      const lot={id:'lot:'+b.id,batchId:String(b.id),productId:String(p.id),productName:p.name,remaining:good,
+        lastReceiptQty:good,remainingValue:b.totalCost,costPerUnit:+(b.totalCost/good).toFixed(6),receivedAt:b.updatedAt};
+      data.stock.push(lot);
+      RusichAccounting.movement(data,'stock',lot,'output',good,b.totalCost,b.id,'Выпуск из производства');
     }
-    const cost = matId ? writeOffMaterial(matId, qty, true) : 0;
-    if (cost === null) return;
-
-    b.stageCosts[stageNum] = cost;
-    b.stages[stageNum].done = true;
-    b.stage = 9;
-    b.finished = true;
-    b.finishedAt = new Date().toLocaleString();
-    b.totalCost = RusichAccounting.sumMoney(Object.values(b.stageCosts)) || 0;
-
-    const newCostPerUnit = +(b.totalCost / b.qty).toFixed(6);
-
-    if (existingStock) {
-      const receipt = RusichAccounting.receiveInventory(
-        existingStock.remaining, existingStock.costPerUnit, existingStock.remainingValue, b.qty, b.totalCost
-      );
-      if (!receipt) return alert("Не удалось пересчитать стоимость остатка. Проверьте складскую запись.");
-      existingStock.costPerUnit = receipt.costPerUnit;
-      existingStock.remaining = receipt.remaining;
-      existingStock.remainingValue = receipt.remainingValue;
-      existingStock.lastReceiptQty = b.qty;
-      existingStock.batchId = existingStock.batchId + ", " + b.id;
-      existingStock.updatedAt = new Date().toISOString();
-    } else {
-      data.stock.push({ id: uid()+"_"+b.id, batchId: b.id, productId: b.productId, productName: p.name, remaining: b.qty, lastReceiptQty: b.qty, remainingValue: b.totalCost, costPerUnit: newCostPerUnit });
-    }
-
     if (b.groupId) {
       const groupBatches = data.batches.filter(x => String(x.groupId) === String(b.groupId));
       const allDone = groupBatches.every(x => x.finished);
@@ -399,7 +407,7 @@ function completeStageN(bid, stageNum) {
       if (allDone) {
         const group = data.groups.find(g => String(g.id) === String(b.groupId));
         if (group) {
-           const calTask = data.tasks.find(t => t.type === "production_task" && t.title.includes(group.title));
+           const calTask = data.tasks.find(t => b.calTaskId ? String(t.id)===String(b.calTaskId) : t.type==="production_task" && t.title===group.title);
            if (calTask) {
              calTask.done = true;
              calTask.updatedAt = new Date().toISOString();
@@ -408,8 +416,8 @@ function completeStageN(bid, stageNum) {
         }
       }
     } else {
-      if (data.tasks && b.calTaskId) {
-        const calTask = data.tasks.find(t => String(t.id) === String(b.calTaskId));
+      if (data.tasks && (b.calTaskId || b.fromTaskId)) {
+        const calTask = data.tasks.find(t => String(t.id) === String(b.calTaskId || b.fromTaskId));
         if (calTask) {
           calTask.done = true;
           calTask.updatedAt = new Date().toISOString();
@@ -420,6 +428,7 @@ function completeStageN(bid, stageNum) {
     return alert("Неизвестный этап: " + stageNum);
   }
 
+  if(stageNum!==8) closeProductionStep(b,stageNum);
   // Уведомление руководителям о завершении этапа
   if (currentUser && currentUser.role !== 'admin') {
     const admins = (data.employees || []).filter(e => e.role === 'admin');
@@ -448,12 +457,7 @@ function completeStageN(bid, stageNum) {
     });
   }
 
-  // Принудительная отправка в облако
-  if (typeof pushAll === 'function') {
-    pushAll(data).catch(e => console.warn("Синхронизация отложена:", e.message));
-  }
-
-  save();
+  save(true);
   renderBatches();
   if (b.finished) renderStock();
   renderCalendar();
@@ -480,7 +484,7 @@ function calcTheoreticalMetal(bid) {
 
 function renderBatchCard(b) {
   if (typeof renderAllMaterialSelects === 'function') renderAllMaterialSelects();
-  const p = data.products.find(x => x.id === b.productId); if (!p) return "";
+  const p = data.products.find(x => String(x.id) === String(b.productId)); if (!p) return "";
   const s = b.stages; const st = b.stage;
   const photoHtml = (p && p.photo) ? `<img src="${p.photo}" alt="" style="width:60px;height:60px;object-fit:cover;object-position:center;background:#292930;border-radius:4px;flex-shrink:0;cursor:pointer;" onclick="window.open('${p.photo}','_blank')">` : "";
 
@@ -639,13 +643,17 @@ function renderBatchCard(b) {
   // Этап 8: Упаковка
   if (st > 7.5 && s[7].done && !s[8].done) {
     html += `<div class="stage ${st===8?'active':''}"><div class="stage-title">8. Упаковка ${st===8?'<span class="badge badge-active">активен</span>':''}</div><div class="stage-info">Норма расхода применится автоматически.</div>`;
-    if (st === 8) html += `<div class="row"><button class="action ok" onclick="completeStageN(${b.id}, 8)">Этап завершён</button></div>`;
+    if (st === 8) html += `<div class="ru-fields">
+      <label>Брак, шт<input type="number" min="0" max="${b.qty}" step="1" value="0" id="reject_${b.id}"></label>
+      <label>Работа за партию, ₽<input type="number" min="0" step="0.01" value="0" id="labour_${b.id}"></label>
+      <label>Прочие расходы, ₽<input type="number" min="0" step="0.01" value="0" id="overhead_${b.id}"></label>
+      </div><div class="hint">Упаковка рассчитывается на годные изделия. Затраты распределяются на весь годный выпуск.</div><div class="row"><button class="action ok" onclick="completeStageN(${b.id}, 8)">Этап завершён</button></div>`;
     html += `</div>`;
   } else if (s[8].done) {
     html += `<div class="stage done"><div class="stage-title">8. Упаковка <span class="badge badge-done">завершён</span></div><div class="stage-info">Стоимость: ${fmt(b.stageCosts[8])} ₽</div></div>`;
   }
 
-  html += `<div class="stage-info"><b>Себестоимость партии: ${fmt(Object.values(b.stageCosts).reduce((a,x)=>a+x,0))} ₽</b></div></div>`;
+  html += `<div class="stage-info"><b>Себестоимость партии: ${fmt(RusichAccounting.sumMoney(Object.values(b.stageCosts)))} ₽</b></div></div>`;
   return html;
 }
 
@@ -687,7 +695,7 @@ function finishGroup(groupId) {
   });
 
   // 2. Гасим задачу в календаре
-  const calTask = data.tasks.find(t => t.type === "production_task" && t.title.includes(group.title));
+  const calTask = data.tasks.find(t => groupBatches.some(row=>row.calTaskId && String(row.calTaskId)===String(t.id)) || (t.type==="production_task" && t.title===group.title));
   if (calTask) {
     calTask.done = true;
     calTask.updatedAt = new Date().toISOString();
@@ -774,7 +782,10 @@ function renderBatches() {
     </summary>
     <div style="margin-top:16px; font-size:13px; color:rgba(255,255,255,0.7);">
       <div style="margin-bottom:12px; padding-bottom:12px; border-bottom:1px solid rgba(255,255,255,0.05);">
-        <div><b>Себестоимость:</b> ${fmt(b.totalCost)} ₽ (${fmt(b.totalCost/b.qty)} ₽/шт)</div>
+        <div><b>Себестоимость:</b> ${fmt(b.totalCost)} ₽ · ${(b.stages[8]?.good ?? b.qty)>0 ? fmt(b.totalCost/(b.stages[8]?.good ?? b.qty))+' ₽/шт' : 'вся партия в браке'}
+        <div>Годные: ${b.stages[8]?.good ?? b.qty} шт · Брак: ${b.stages[8]?.rejected ?? 0} шт</div>
+        <div>Работа: ${fmt(b.stageCosts.labour || 0)} ₽ · Прочие: ${fmt(b.stageCosts.overhead || 0)} ₽</div>
+        <button class="action" data-ref="${escapeHtml(String(b.id))}" onclick="openLedger('journal',this.dataset.ref)">Движения партии</button></div>
         <div><b>Ответственный:</b> ${escapeHtml(b.responsible) || "—"}</div>
         <div><b>Завершено:</b> ${b.finishedAt || "—"}</div>
       </div>
