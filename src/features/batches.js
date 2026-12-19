@@ -1,3 +1,54 @@
+// Lock the per-piece specification at launch, not the current stock or prices.
+function batchRecipe(product) {
+  const keys=['normWax','normProc','normGalv','normBlk','normPack','matWax','matMetal','matProc','matGalv','matBlk','matPack'];
+  return Object.fromEntries(keys.map(key=>[key,product[key]??null]));
+}
+function batchRecipeError(product,qty) {
+  if(!product) return 'Изделие не найдено. Обновите список.';
+  if(!Number.isSafeInteger(+qty)||+qty<=0) return 'Проверьте количество изделий.';
+  for(const [suffix,label] of [['Wax','воск'],['Proc','обработка'],['Galv','гальваника'],['Blk','чернение'],['Pack','упаковка']]) {
+    const n=Number(product['norm'+suffix]??0);
+    if(n===0) continue;
+    if(n<0 || RusichAccounting.roundQuantity(n,3)!==n || !matById(product['mat'+suffix])) {
+      return product.name+' — проверьте материал и норму в карточке изделия ('+label+').';
+    }
+  }
+  return '';
+}
+function batchProduct(b) {
+  const p=data.products.find(x=>String(x.id)===String(b.productId));
+  return p && {...p,...b.stages?.[1]?.recipe};
+}
+function stageOptions(type,id) {
+  const rows=data.materials.filter(m=>m.type===type);
+  return '<option value="">Выберите материал</option>'+rows.map(m=>'<option value="'+escapeHtml(m.id)+'" '+(String(m.id)===String(id)?'selected':'')+'>'+escapeHtml(m.name)+' · '+(m.infinite?'∞':escapeHtml(m.stock))+' '+escapeHtml(m.unit)+'</option>').join('');
+}
+function chooseFlask(id) {
+  const o=data.opokas.find(r=>String(r.id)===document.getElementById('s2_opoka_'+id).value);
+  for(const [field,key] of [['mass','matMass'],['water','matWater']]) document.getElementById('s2_mat_'+field+'_'+id).value=o?.[key]??'';
+}
+function stageMaterial(id,type) {
+  const m=matById(id);
+  if(!m || (m.type && m.type!==type)) return false;
+  const unit=String(m.unit||'').toLowerCase().replace(/[. ·*]/g,'');
+  return !unit||({wax:['г','g'],metal:['г','g'],water:['г','g','мл','ml'],formomass:['г','g'],energy:['квч','квтч','kwh']}[type]||[]).includes(unit);
+}
+function batchPlan(product,count,stage=1) {
+  if(!product||!Number.isSafeInteger(+count)||count<1) return '';
+  const lines=[];
+  const balance=new Map();
+  for(const [step,key,title] of [[1,'Wax','Воск'],[5,'Proc','Обработка'],[6,'Galv','Гальваника'],[7,'Blk','Чернение'],[8,'Pack','Упаковка']]){
+    if(stage>step) continue;
+    const qty=RusichAccounting.roundQuantity((+product['norm'+key]||0)*count,3);
+    if(!qty) continue;
+    const m=matById(product['mat'+key]);
+    if(!m){lines.push('<div class="plan-short">'+title+' · выберите материал</div>');continue}
+    const left=RusichAccounting.roundQuantity((balance.get(m.id)??Number(m.stock))-qty,3);
+    balance.set(m.id,left);
+    lines.push('<div class="'+(!m.infinite&&left<0?'plan-short':'')+'"><span>'+title+' · '+escapeHtml(m.name)+'</span><b>'+qty+' '+escapeHtml(m.unit)+' · '+fmt(RusichAccounting.materialCost(qty,m.price))+' ₽</b>'+(!m.infinite&&left<0?'<small>Не хватает '+(-left)+' '+escapeHtml(m.unit)+'</small>':'')+'</div>');
+  }
+  return lines.length?'<div class="batch-plan"><strong>План по нормам · '+count+' шт.</strong>'+lines.join('')+'<small>Воск и металл списываются по факту. Упаковка — только на годные изделия.</small></div>':'';
+}
 function renderBatchProductSelect() {
   const selects = document.querySelectorAll(".batch-product");
   const optionsHTML = data.products.map(p => `<option value="${p.id}">${escapeHtml(p.name)}${p.article ? " ("+escapeHtml(p.article)+")" : ""}</option>`).join("");
@@ -56,7 +107,7 @@ function createBatch() {
   const dateEnd = document.getElementById("b_date_end").value || null;
   const note = document.getElementById("b_note").value.trim();
 
-  recordProduction({title,responsible,dateStart,dateEnd,note,items,batchType:document.getElementById("b_type")?.value});
+  try { recordProduction({title,responsible,dateStart,dateEnd,note,items,batchType:document.getElementById("b_type")?.value}); } catch(e) { return alert(e.message); }
   showToast("Создано задание: " + items.length + " партий", "success");
 
   document.getElementById("b_title").value = ""; document.getElementById("b_date_start").value = ""; document.getElementById("b_date_end").value = ""; document.getElementById("b_note").value = "";
@@ -67,6 +118,10 @@ function createBatch() {
 }
 
 function recordProduction({title,responsible,dateStart,dateEnd,note='',items,batchType='restock'}) {
+  for(const item of items) {
+    const error=batchRecipeError(data.products.find(p=>String(p.id)===String(item.productId)),item.qty);
+    if(error) throw Error(error);
+  }
   let calTaskId = null;
   if (dateStart) {
     calTaskId = uid();
@@ -98,6 +153,7 @@ function recordProduction({title,responsible,dateStart,dateEnd,note='',items,bat
 
   items.forEach(item => {
     const batch = { ...commonBatch(), productId: item.productId, productName: item.productName, qty: item.qty, groupId };
+    batch.stages[1].recipe=batchRecipe(data.products.find(p=>String(p.id)===String(item.productId)));
     data.batches.push(batch);
   });
 
@@ -211,19 +267,20 @@ function completeStage1(bid) {
   if (!b) return alert("Партия не найдена. Обновите страницу (F5).");
   if (+b.stage !== 1) return alert("Этот этап уже выполнен или недоступен.");
 
-  const p = data.products.find(x => String(x.id) === String(b.productId));
+  const p = batchProduct(b);
   if (!p) return alert("Изделие удалено. Удалите партию и создайте заново.");
 
   const waxId = document.getElementById("s1_wax_"+bid).value;
   const used = +document.getElementById("s1_"+bid).value || 0;
   if (used <= 0) return alert("Укажите вес воска");
-  if (!waxId) return alert("Выберите воск");
+  if (!stageMaterial(waxId,'wax')) return alert('Выберите воск в граммах.');
 
   const cost = writeOffMaterial(waxId, used, true, b);
   if (cost === null) return;
 
   b.stages[1].waxUsed = used;
   b.stages[1].waxId = waxId;
+  b.stages[1].waxDensity = Number(matById(waxId).density)||0;
   b.stages[1].done = true;
   b.stageCosts[1] = cost;
   closeProductionStep(b,1); b.stage = 2;
@@ -243,15 +300,21 @@ function completeStage2(bid) {
   const matMassId = document.getElementById("s2_mat_mass_"+bid).value;
   const matWaterId = document.getElementById("s2_mat_water_"+bid).value;
 
+  if(!stageMaterial(matMassId,'formomass')||!stageMaterial(matWaterId,'water')||String(matMassId)===String(matWaterId)) return alert('Проверьте формомассу и воду. Нужны разные позиции в г и мл (для воды допускаются г).');
+  if(!(opoka.mass>0&&opoka.water>0)) return alert('Проверьте нормы опоки.');
+  const units=Number(document.getElementById('flasks_'+bid)?.value??1);
+  if(!Number.isSafeInteger(units)||units<=0) return alert('Введите целое число опок.');
+  const mass=RusichAccounting.roundQuantity(opoka.mass*units,3),water=RusichAccounting.roundQuantity(opoka.water*units,3);
+  if(!(mass>0&&water>0)) return alert('Проверьте расход формомассы и воды.');
   if (!validateMaterialConsumption([
-    { id: matMassId, qty: opoka.mass },
-    { id: matWaterId, qty: opoka.water },
+    { id: matMassId, qty: mass },
+    { id: matWaterId, qty: water },
   ])) return;
 
-  const c1 = writeOffMaterial(matMassId, opoka.mass, true, b); if (c1 === null) return;
-  const c2 = writeOffMaterial(matWaterId, opoka.water, true, b); if (c2 === null) return;
+  const c1 = writeOffMaterial(matMassId, mass, true, b); if (c1 === null) return;
+  const c2 = writeOffMaterial(matWaterId, water, true, b); if (c2 === null) return;
 
-  b.stages[2].opokaId = opokaId;
+  Object.assign(b.stages[2],{opokaId,opokaName:opoka.name,units,gatingWeight:RusichAccounting.roundQuantity(Number(opoka.gating_weight||0)*units,3),matMassId,matWaterId});
   b.stages[2].done = true;
   b.stageCosts[2] = RusichAccounting.sumMoney([c1,c2]);
   closeProductionStep(b,2); b.stage = 3;
@@ -266,9 +329,13 @@ function completeStage3(bid) {
   const cycleId = document.getElementById("s3_"+bid).value;
   const cycle = data.cycles.find(c => String(c.id) === String(cycleId));
   if (!cycle) return alert("Выберите цикл");
-  const kwh = RusichAccounting.roundQuantity(cycle.hours * cycle.kw,3);
+  const cycles=Number(document.getElementById('cycles_'+bid)?.value??1);
+  if(!Number.isSafeInteger(cycles)||cycles<1) return alert('Введите целое число циклов.');
+  const kwh = RusichAccounting.roundQuantity(cycle.hours * cycle.kw * cycles,3);
+  if(!(cycle.hours>0&&cycle.kw>0&&kwh>0)||!stageMaterial(cycle.matEnergy,'energy')) return alert('Проверьте длительность, мощность и электроэнергию в кВт·ч.');
   const cost = writeOffMaterial(cycle.matEnergy, kwh, true, b);
   if (cost === null) return;
+  Object.assign(b.stages[3],{cycleName:cycle.name,kwh,cycles});
   b.stages[3].cycleId = cycleId; b.stages[3].done = true; b.stageCosts[3] = cost; closeProductionStep(b,3); b.stage = 4; save(); renderBatches();
 }
 
@@ -284,7 +351,7 @@ function completeStage4(bid) {
   if (used <= 0) return alert("Укажите использованный металл");
   if (ret < 0) return alert("Возврат не может быть отрицательным");
   if (ret > used) return alert("Возврат не может быть больше, чем использовано");
-  if (!matMetalId) return alert("Выберите металл");
+  if (!stageMaterial(matMetalId,'metal')) return alert("Выберите металл");
 
   if (![used,ret].every(n=>Number.isFinite(n) && RusichAccounting.roundQuantity(n,3)===n)) return alert('Вес указывается с точностью до 0,001.');
   const consumed = RusichAccounting.roundQuantity(used-ret,3);
@@ -305,6 +372,8 @@ function completeStage4(bid) {
   }
 
   if(ret>0) RusichAccounting.movement(data,'materials',metal,'return',ret,RusichAccounting.roundMoney(debitResult-cost),b.id,'Возврат после литья');
+  const issued=b.stages[4].consumption?.at(-1);
+  if(issued) Object.assign(issued,{issued:used,returned:ret,qty:consumed,cost});
   b.stages[4].net=consumed;
   b.stageCosts[4] = cost;
   closeProductionStep(b,4);
@@ -318,7 +387,7 @@ function completeStageN(bid, stageNum) {
   if (!b) return alert("Партия не найдена. Обновите страницу (F5).");
   if (+b.stage !== +stageNum) return alert("Этот этап уже выполнен или недоступен.");
   if (!Number.isSafeInteger(+b.qty) || +b.qty <= 0) return alert("В партии должно быть целое положительное количество изделий.");
-  const p = data.products.find(x => String(x.id) === String(b.productId));
+  const p = batchProduct(b);
   if (!p) return alert("Изделие удалено. Удалите партию и создайте заново.");
 
   const currentUser = getCurrentUser();
@@ -329,7 +398,7 @@ function completeStageN(bid, stageNum) {
     let qtyPerUnit = p.normProc;
     const qty = RusichAccounting.roundQuantity(Number(qtyPerUnit || 0)*b.qty,3);
     if(qty===null || qty<0 || (qty>0 && !matId)) return alert('Проверьте норму и материал этапа в карточке изделия.');
-    const cost = matId ? writeOffMaterial(matId, qty, true, b) : 0;
+    const cost = qty>0 ? writeOffMaterial(matId, qty, true, b) : 0;
     if (cost === null) return;
 
     b.stageCosts[stageNum] = cost;
@@ -349,7 +418,7 @@ function completeStageN(bid, stageNum) {
     let qtyPerUnit = p.normGalv;
     const qty = RusichAccounting.roundQuantity(Number(qtyPerUnit || 0)*b.qty,3);
     if(qty===null || qty<0 || (qty>0 && !matId)) return alert('Проверьте норму и материал этапа в карточке изделия.');
-    const cost = matId ? writeOffMaterial(matId, qty, true, b) : 0;
+    const cost = qty>0 ? writeOffMaterial(matId, qty, true, b) : 0;
     if (cost === null) return;
 
     b.stageCosts[stageNum] = cost;
@@ -362,7 +431,7 @@ function completeStageN(bid, stageNum) {
     let qtyPerUnit = p.normBlk;
     const qty = RusichAccounting.roundQuantity(Number(qtyPerUnit || 0)*b.qty,3);
     if(qty===null || qty<0 || (qty>0 && !matId)) return alert('Проверьте норму и материал этапа в карточке изделия.');
-    const cost = matId ? writeOffMaterial(matId, qty, true, b) : 0;
+    const cost = qty>0 ? writeOffMaterial(matId, qty, true, b) : 0;
     if (cost === null) return;
 
     b.stageCosts[stageNum] = cost;
@@ -390,6 +459,7 @@ function completeStageN(bid, stageNum) {
     if(![labour,overhead,...Object.values(b.stageCosts)].every(n=>n!=null && Number.isFinite(+n) && +n>=0 && RusichAccounting.roundMoney(n)===+n)) return alert('Проверьте расходы. Допускаются суммы до копейки.');
     const packQty=RusichAccounting.roundQuantity(Number(qtyPerUnit || 0)*good,3);
     if(rejected && !confirm('Годных изделий: '+good+'. Брак: '+rejected+'. Завершить партию?')) return;
+    if(packQty===null) return alert("Проверьте количество упаковки.");
     const cost=packQty>0 ? writeOffMaterial(matId,packQty,true,b) : 0;
     if(cost===null) return;
     Object.assign(b.stageCosts,{8:cost,labour,overhead});
@@ -467,28 +537,32 @@ function completeStageN(bid, stageNum) {
   renderCalendar();
 }
 
+function estimateCastingWeight(waxGrams,waxDensity,metalDensity) {
+  return waxGrams * metalDensity / (waxDensity>0?waxDensity:1);
+}
 function calcTheoreticalMetal(bid) {
   const b = data.batches.find(x => String(x.id) === String(bid));
   if (!b) return;
 
   const opoka = data.opokas.find(o => String(o.id) === String(b.stages[2].opokaId));
-  const gatingWeight = opoka && opoka.gating_weight != null ? +opoka.gating_weight : 0;
+  const gatingWeight = Number(b.stages[2].gatingWeight??opoka?.gating_weight??0);
   const totalWax = (+b.stages[1].waxUsed || 0) + gatingWeight;
 
   const metalId = document.getElementById("s4_mat_metal_"+bid).value;
   const metal = data.materials.find(m => String(m.id) === String(metalId));
 
   if (metal && metal.density > 0) {
-    const theoretical = totalWax * metal.density;
-    document.getElementById("s4_theoretical_"+bid).textContent = `≈ ${fmt(theoretical, 3)} г`;
+    const density=b.stages[1].waxDensity??matById(b.stages[1].waxId)?.density;
+    const theoretical=estimateCastingWeight(totalWax,density,metal.density);
+    document.getElementById("s4_theoretical_"+bid).textContent = `≈ ${fmt(theoretical, 3)} г`+(density>0?'':' · принято 1 г/см³ для воска');
   } else {
     document.getElementById("s4_theoretical_"+bid).textContent = `(плотность не указана)`;
   }
 }
 
 function renderBatchCard(b) {
-  if (typeof renderAllMaterialSelects === 'function') renderAllMaterialSelects();
-  const p = data.products.find(x => String(x.id) === String(b.productId)); if (!p) return "";
+
+  const p = batchProduct(b); if (!p) return "";
   const s = b.stages; const st = b.stage;
   const photoHtml = (p && p.photo) ? `<img src="${p.photo}" alt="" style="width:60px;height:60px;object-fit:cover;object-position:center;background:#292930;border-radius:4px;flex-shrink:0;cursor:pointer;" onclick="window.open('${p.photo}','_blank')">` : "";
 
@@ -518,6 +592,8 @@ function renderBatchCard(b) {
    </div>
  </div>
     ${progressHtml}
+    <div class="batch-summary"><b>Затраты · ${fmt(b.totalCost||0)} ₽</b><span>${s[1].recipe?'Нормы на дату запуска':'Текущие нормы изделия'}</span></div>
+    ${batchPlan(p,+b.qty,+st)}
     <div class="stage-info">Создана: ${escapeHtml(b.created)}${b.responsible ? " • Ответственный: " + escapeHtml(b.responsible) : ""}</div>`;
 
   if (!s[1].done) {
@@ -525,7 +601,7 @@ function renderBatchCard(b) {
     html += `<div class="stage ${st===1?'active':''}"><div class="stage-title">1. Создание восковок ${st===1?'<span class="badge badge-active">активен</span>':''}</div><div class="stage-info">Норма: ${fmt(norm,3)} г воска. Выберите воск и введите вес:</div>`;
     if (st === 1) {
       html += `<div class="row">
-        <select id="s1_wax_${b.id}">${data.materials.filter(m => m.type === 'wax').map(m => `<option value="${m.id}">${escapeHtml(m.name)}</option>`).join("")}</select>
+        <select id="s1_wax_${b.id}">${stageOptions("wax",p.matWax)}</select>
         <input id="s1_${b.id}" type="number" step="0.001" placeholder="Вес воска, г">
         <input type="file" id="s1_photo_${b.id}" accept="image/*" style="display:none" onchange="uploadStagePhoto('${b.id}', 1, this)">
         <button class="action" onclick="document.getElementById('s1_photo_${b.id}').click()">📷 Фото</button>
@@ -541,31 +617,32 @@ function renderBatchCard(b) {
     html += `<div class="stage ${st===2?'active':''}"><div class="stage-title">2. Формовка ${st===2?'<span class="badge badge-active">активен</span>':''}</div><div class="stage-info">Выберите опоку и материалы:</div>`;
     if (st === 2) {
       html += `<div class="row">
-        <select id="s2_opoka_${b.id}">${data.opokas.map(o => `<option value="${o.id}">${escapeHtml(o.name)} (${o.mass} г + ${o.water} мл)</option>`).join("")}</select>
-        <select id="s2_mat_mass_${b.id}">${data.materials.filter(m => m.type === 'formomass').map(m => `<option value="${m.id}">${escapeHtml(m.name)} (Формомасса)</option>`).join("")}</select>
-        <select id="s2_mat_water_${b.id}">${data.materials.filter(m => m.type === 'water').map(m => `<option value="${m.id}">${escapeHtml(m.name)} (Вода)</option>`).join("")}</select>
+        <label>Опок, шт. <input id="flasks_${b.id}" type="number" min="1" step="1" value="1"></label>
+        <select id="s2_opoka_${b.id}" onchange="chooseFlask(${b.id})"><option value="">Выберите опоку</option>${data.opokas.map(o => `<option value="${o.id}">${escapeHtml(o.name)} (${o.mass} г + ${o.water} мл)</option>`).join("")}</select>
+        <select id="s2_mat_mass_${b.id}">${stageOptions("formomass")}</select>
+        <select id="s2_mat_water_${b.id}">${stageOptions("water")}</select>
         <button class="action ok" onclick="completeStage2(${b.id})">Этап завершён</button>
       </div>`;
     }
     html += `</div>`;
   } else if (s[2].done) {
-    const o = data.opokas.find(x => x.id === s[2].opokaId);
-    html += `<div class="stage done"><div class="stage-title">2. Формовка <span class="badge badge-done">завершён</span></div><div class="stage-info">Опока: ${o ? escapeHtml(o.name) : "?"} — ${fmt(b.stageCosts[2])} ₽</div></div>`;
+    const o = data.opokas.find(x => String(x.id) === String(s[2].opokaId));
+    html += `<div class="stage done"><div class="stage-title">2. Формовка <span class="badge badge-done">завершён</span></div><div class="stage-info">Опока: ${escapeHtml(s[2].opokaName||o?.name||"—")} — ${fmt(b.stageCosts[2])} ₽</div></div>`;
   }
 
   if (s[2].done && !s[3].done) {
     html += `<div class="stage ${st===3?'active':''}"><div class="stage-title">3. Прокалка ${st===3?'<span class="badge badge-active">активен</span>':''}</div><div class="stage-info">Выберите цикл:</div>`;
-    if (st === 3) html += `<div class="row"><select id="s3_${b.id}">${data.cycles.map(c => `<option value="${c.id}">${escapeHtml(c.name)} (${c.hours}ч × ${c.kw}кВт = ${fmt(c.hours*c.kw)} кВт·ч)</option>`).join("")}</select><button class="action ok" onclick="completeStage3(${b.id})">Этап завершён</button></div>`;
+    if (st === 3) html += `<div class="row"><label>Циклов <input id="cycles_${b.id}" type="number" min="1" step="1" value="1"></label><select id="s3_${b.id}"><option value="">Выберите цикл</option>${data.cycles.map(c => `<option value="${c.id}">${escapeHtml(c.name)} (${c.hours}ч × ${c.kw}кВт = ${fmt(c.hours*c.kw)} кВт·ч)</option>`).join("")}</select><button class="action ok" onclick="completeStage3(${b.id})">Этап завершён</button></div>`;
     html += `</div>`;
   } else if (s[3].done) {
-    const c = data.cycles.find(x => x.id === s[3].cycleId);
-    html += `<div class="stage done"><div class="stage-title">3. Прокалка <span class="badge badge-done">завершён</span></div><div class="stage-info">Цикл: ${c ? escapeHtml(c.name) : "?"} — ${fmt(b.stageCosts[3])} ₽</div></div>`;
+    const c = data.cycles.find(x => String(x.id) === String(s[3].cycleId));
+    html += `<div class="stage done"><div class="stage-title">3. Прокалка <span class="badge badge-done">завершён</span></div><div class="stage-info">Цикл: ${escapeHtml(s[3].cycleName||c?.name||"—")} — ${fmt(b.stageCosts[3])} ₽</div></div>`;
   }
 
   if (s[3].done && !s[4].done) {
     const opoka = data.opokas.find(o => String(o.id) === String(s[2].opokaId));
-    const gatingWeight = opoka ? (opoka.gating_weight || 0) : 0;
-    const totalWax = (s[1].waxUsed || 0) + gatingWeight;
+    const gatingWeight = Number(s[2].gatingWeight??opoka?.gating_weight??0);
+    const totalWax = Number(s[1].waxUsed || 0) + gatingWeight;
 
     html += `<div class="stage ${st===4?'active':''}"><div class="stage-title">4. Литьё ${st===4?'<span class="badge badge-active">активен</span>':''}</div>`;
     html += `<div class="stage-info">Вес воска с литником: <b>${fmt(totalWax,3)} г</b></div>`;
@@ -573,7 +650,7 @@ function renderBatchCard(b) {
 
     if (st === 4) {
       html += `<div class="row">
-        <select id="s4_mat_metal_${b.id}" onchange="calcTheoreticalMetal(${b.id})">${data.materials.filter(m => m.type === 'metal').map(m => `<option value="${m.id}">${escapeHtml(m.name)}</option>`).join("")}</select>
+        <select id="s4_mat_metal_${b.id}" onchange="calcTheoreticalMetal(${b.id})">${stageOptions("metal",p.matMetal)}</select>
         <span id="s4_theoretical_${b.id}" style="font-weight:600; color:#2b6cb0;"></span>
         <input id="s4_used_${b.id}" type="number" step="0.001" placeholder="Факт. использовано, г">
         <input id="s4_ret_${b.id}" type="number" step="0.001" placeholder="Возврат, г" value="0">
@@ -764,6 +841,7 @@ function renderBatches() {
 
   noGroup.forEach(b => { html += renderBatchCard(b); });
   document.getElementById("active_batches").innerHTML = html || `<p class="hint">Нет активных партий</p>`;
+  for(const b of data.batches) if(+b.stage===4&&document.getElementById('s4_mat_metal_'+b.id)) calcTheoreticalMetal(b.id);
 
   const doneGroups = {};
   done.forEach(b => {

@@ -312,6 +312,7 @@ function toggleTaskDone(id, dateStr = null) {
   if (_calSelectedDay) renderDayTasks(_calSelectedDay);
 }
 
+const invalidScheduledRecipes=new Map();
 function checkScheduledTasks() {
   if (!data.tasks || !data.batches) return;
   const now = new Date();
@@ -327,6 +328,13 @@ function checkScheduledTasks() {
 
     const product = data.products.find(p => String(p.id) === String(task.product_id));
     if (!product) continue;
+    const problem=typeof batchRecipeError==='function' && batchRecipeError(product,task.qty);
+    if(problem) {
+      if(invalidScheduledRecipes.get(task.id)!==problem) showToast('Партия по плану не запущена. '+problem,'error');
+      invalidScheduledRecipes.set(task.id,problem);
+      continue;
+    }
+    invalidScheduledRecipes.delete(task.id);
 
     const batch = {
       id: uid(), productId: product.id, productName: product.name, qty: task.qty,
@@ -334,6 +342,7 @@ function checkScheduledTasks() {
       stages: { 1:{done:false,waxUsed:null}, 2:{done:false,opokaId:null}, 3:{done:false,cycleId:null}, 4:{done:false,metalUsed:null,metalReturned:null}, 5:{done:false}, 6:{done:false}, 7:{done:false}, 8:{done:false} },
       stageCosts: {}, totalCost: 0, fromTaskId: task.id,
     };
+    if(typeof batchRecipe==='function') batch.stages[1].recipe=batchRecipe(product);
     data.batches.push(batch);
     task.batch_created = true; task.batch_id = batch.id; task.updatedAt = new Date().toISOString();
     created++;

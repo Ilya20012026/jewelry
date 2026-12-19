@@ -153,6 +153,13 @@ async function addSupply() {
 
   if (invalidQuantity) return alert("Количество изделий в поставке должно быть целым положительным числом");
   if (items.length === 0) return alert("Добавьте хотя бы одно изделие из списка");
+  const requested=new Map();
+  for(const item of items) {
+    const stock=data.stock.find(s=>String(s.id)===String(item.stockId));
+    const need=(requested.get(item.stockId)||0)+item.qty;
+    if(!stock||!(Number(stock.remaining)>=need)) return alert('Недостаточно готовых изделий в партии. Требуется '+need+' шт.');
+    requested.set(item.stockId,need);
+  }
 
   recordSupply({title,date,counterparty,responsible,items,pdf:_pendingSupplyPdf});
   document.getElementById("sup_title").value = "";
@@ -653,7 +660,8 @@ function finishSupply(id) {
     allocations.set(key, allocation);
   }
 
-  if (!confirm("Завершить поставку? Товары будут списаны со склада готовой продукции.")) return;
+  const details=[...requestedByStock.values()].map(({stockItem:r,qty})=>r.productName+' · '+r.batchId+' · '+r.remaining+' → '+(r.remaining-qty)+' шт.');
+  if (!confirm(['Списать со склада готовой продукции?',...details,'Себестоимость · '+RusichAccounting.sumMoney(archiveItems.map(i=>i.cost))+' ₽'].join('\n'))) return;
 
   const now = new Date();
   const dateIso = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, "0"), String(now.getDate()).padStart(2, "0")].join("-");

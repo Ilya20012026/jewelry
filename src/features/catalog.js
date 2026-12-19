@@ -67,7 +67,7 @@ function delMaterial(id) {
     return;
   }
   if (!m.infinite && +m.stock!==0) return alert('Сначала спишите или пересчитайте остаток с указанием причины.');
-  const used = [...data.products,...data.cycles,...data.opokas].some(row=>['matWax','matMetal','matProc','matGalv','matBlk','matPack','matEnergy','matMass','matWater'].some(k=>row[k]!=null && String(row[k])===String(id)));
+  const used = [...data.products,...data.cycles,...data.opokas,...data.batches.filter(b=>!b.finished).map(b=>b.stages?.[1]?.recipe||{})].some(row=>['matWax','matMetal','matProc','matGalv','matBlk','matPack','matEnergy','matMass','matWater'].some(k=>row[k]!=null && String(row[k])===String(id)));
   if(used || (data.individual_orders||[]).some(o=>o.status!=='done' && o.materials?.some(r=>String(r.materialId)===String(id)))) return alert('Материал используется в нормативах или открытом заказе.');
   if (!confirm("Удалить материал?")) return;
   markDeleted(data, "materials", id);
@@ -153,9 +153,15 @@ function setMaterialMinStock(id, rawValue) {
 
 function fillSelect(id) {
   const sel = document.getElementById(id); if (!sel) return;
-  const v = sel.value;
-  sel.innerHTML = data.materials.map(m => `<option value="${m.id}">${escapeHtml(m.name)}${m.brand ? " / "+escapeHtml(m.brand) : ""}</option>`).join("");
-  if (v) sel.value = v;
+  const v=sel.value;
+  const type={n_wax_mat:'wax',n_metal_mat:'metal',o_mass_mat_sel:'formomass',o_water_mat_sel:'water',c_energy_mat:'energy'}[id.replace(/^edit_/,'')];
+  sel.innerHTML='<option value="">Выберите материал</option>'+data.materials.filter(m=>!type||m.type===type).map(m=>'<option value="'+escapeHtml(m.id)+'">'+escapeHtml(m.name)+' · '+escapeHtml(m.unit)+'</option>').join('');
+  if(v) sel.value=v;
+  const unit=sel.closest('tr')?.cells[2];
+  if(unit&&id.includes('n_')&&!id.includes('metal')){
+    sel.onchange=()=>{unit.textContent=matById(sel.value)?.unit||'—'};
+    sel.onchange();
+  }
 }
 
 
@@ -203,20 +209,79 @@ async function uploadProductPhoto(input) {
   } catch (e) { console.error("Ошибка загрузки фото:", e); statusEl.textContent = "❌ Ошибка: " + e.message; statusEl.style.color = "#c53030"; }
 }
 
+function readProductSpec(prefix) {
+  const spec={};
+  for(const [key,title] of [['wax','Восковки'],['proc','Обработка'],['galv','Гальваника'],['blk','Чернение'],['pack','Упаковка'],['metal','Литьё']]){
+    const suffix=key[0].toUpperCase()+key.slice(1);
+    const id=document.getElementById(prefix+'n_'+key+'_mat').value;
+    const m=id?matById(id):null;
+    const input=document.getElementById(prefix+'n_'+key);
+    const qty=Number(input?.value||0);
+    if(input?.validity?.badInput||qty<0||RusichAccounting.roundQuantity(qty,3)!==qty||qty>0&&!m){
+      alert(title+' — укажите материал и неотрицательную норму с точностью до 0,001.');return null;
+    }
+    if(m&&['wax','metal'].includes(key)&&!stageMaterial(m.id,key)){alert(title+' — нужен материал в граммах.');return null}
+    if(key!=='metal') spec['norm'+suffix]=qty;
+    spec['mat'+suffix]=m?.id??null;
+  }
+  return spec;
+}
+function saveReference(kind) {
+  const cycle=kind==='c', list=cycle?data.cycles:data.opokas;
+  const field=id=>document.getElementById(kind+'_'+id);
+  const name=field('name').value.trim(), id=field('name').dataset.editId;
+  if(!name) return alert('Введите название');
+  const val=k=>field(k).validity?.badInput?NaN:Number(field(k).value);
+  const precise=n=>Number.isFinite(n)&&n>=0&&RusichAccounting.roundQuantity(n,3)===n;
+  let record;
+  if(cycle) {
+    const hours=val('hours'),kw=val('kw'),matEnergy=matById(field('energy_mat').value)?.id;
+    if(![hours,kw].every(n=>Number.isFinite(n)&&n>0)||!(RusichAccounting.roundQuantity(hours*kw,3)>0)||!stageMaterial(matEnergy,'energy')) return alert('Укажите часы, мощность и электроэнергию в кВт·ч.');
+    record={name,hours,kw,matEnergy};
+  } else {
+    const mass=val('mass'),water=val('water'),gating_weight=val('gating');
+    const matMass=matById(field('mass_mat_sel').value)?.id,matWater=matById(field('water_mat_sel').value)?.id;
+    if(![mass,water,gating_weight].every(precise)||!mass||!water||!stageMaterial(matMass,'formomass')||!stageMaterial(matWater,'water')||matMass===matWater)
+      return alert('Выберите формомассу и воду. Проверьте количества и вес литника.');
+    record={name,mass,water,gating_weight,matMass,matWater};
+  }
+  const old=list.find(r=>String(r.id)===id);
+  if(id&&!old) return alert('Запись удалена. Обновите справочник.');
+  if(old) Object.assign(old,record,{updatedAt:new Date().toISOString()});
+  else list.push({id:uid(),...record});
+  editReference(kind);
+  save();renderCycles();renderOpokas();renderBatches();
+  showToast('Справочник сохранён','success');
+}
+function editReference(kind,r){
+  const cycle=kind==='c';
+  const name=document.getElementById(kind+'_name');
+  const form=name.closest('.row');
+  name.dataset.editId=r?String(r.id):'';
+  const keys=cycle?{name:'name',hours:'hours',kw:'kw',energy_mat:'matEnergy'}:{name:'name',mass:'mass',water:'water',gating:'gating_weight',mass_mat_sel:'matMass',water_mat_sel:'matWater'};
+  for(const [key,prop] of Object.entries(keys)) document.getElementById(kind+'_'+key).value=r?.[prop]??'';
+  form.querySelector('button').textContent=r?'Сохранить':'Добавить';
+  form.querySelector('.ref-cancel')?.remove();
+  if(r) {
+    const button=document.createElement('button');button.className='action ref-cancel';button.textContent='Отмена';
+    button.onclick=()=>editReference(kind);form.append(button);
+    name.closest('details').open=true;name.focus();name.scrollIntoView({block:'center'});
+  }
+  name.dispatchEvent(new Event('input',{bubbles:true}));
+}
 function addProduct() {
   const name = document.getElementById("p_name").value.trim();
   if (!name) return alert("Введите название");
-  const normIds = ["n_wax", "n_proc", "n_galv", "n_blk", "n_pack"];
-  const norms = normIds.map(id => Number(document.getElementById(id).value || 0));
-  if (norms.some(value => !Number.isFinite(value) || value < 0)) return alert("Нормы расхода должны быть неотрицательными числами");
+  const spec=readProductSpec(''); if(!spec) return;
   data.products.push({
     id: uid(), article: document.getElementById("p_article").value.trim(), name, category: document.getElementById("p_cat").value.trim(), photo: _pendingPhotoUrl || null,
-    normWax: norms[0], normProc: norms[1], normGalv: norms[2], normBlk: norms[3], normPack: norms[4],
-    matWax: +document.getElementById("n_wax_mat").value || null, matProc: +document.getElementById("n_proc_mat").value || null, matGalv: +document.getElementById("n_galv_mat").value || null, matBlk: +document.getElementById("n_blk_mat").value || null, matPack: +document.getElementById("n_pack_mat").value || null, matMetal: +document.getElementById("n_metal_mat").value || null,
+    ...spec
   });
+  document.querySelectorAll('#products [id^="n_"]').forEach(el=>el.value='');
   ["p_article","p_name","p_cat"].forEach(id => document.getElementById(id).value = "");
   _pendingPhotoUrl = null; const previewEl = document.getElementById("p_photo_preview"); if (previewEl) { previewEl.src = ""; previewEl.style.display = "none"; }
   const statusEl = document.getElementById("p_photo_status"); if (statusEl) statusEl.textContent = "";
+  document.getElementById('p_photo_file').value='';
   save(); renderProducts(); renderBatchProductSelect();
 }
 function delProduct(id) {
@@ -241,18 +306,11 @@ function editProduct(id) {
   document.getElementById('edit_n_blk').value = p.normBlk || '';
   document.getElementById('edit_n_pack').value = p.normPack || '';
 
-  const fillSelect = (selectId, selectedValue) => {
-    const sel = document.getElementById(selectId);
-    sel.innerHTML = '<option value="">— Не выбрано —</option>' + data.materials.map(m => `<option value="${m.id}">${escapeHtml(m.name)}</option>`).join("");
-    if (selectedValue) sel.value = selectedValue;
-  };
-
-  fillSelect('edit_n_wax_mat', p.matWax);
-  fillSelect('edit_n_proc_mat', p.matProc);
-  fillSelect('edit_n_galv_mat', p.matGalv);
-  fillSelect('edit_n_blk_mat', p.matBlk);
-  fillSelect('edit_n_pack_mat', p.matPack);
-  fillSelect('edit_n_metal_mat', p.matMetal);
+  for(const key of ['Wax','Proc','Galv','Blk','Pack','Metal']) {
+    const id='edit_n_'+key.toLowerCase()+'_mat';
+    fillSelect(id);document.getElementById(id).value=p['mat'+key]??'';
+    document.getElementById(id).onchange?.();
+  }
 
   document.getElementById('product_modal').style.display = 'flex';
 }
@@ -270,27 +328,12 @@ function saveProductFromModal() {
   const name = document.getElementById('edit_p_name').value.trim();
   if (!name) return alert("Введите название");
 
-  const normIds = ['edit_n_wax', 'edit_n_proc', 'edit_n_galv', 'edit_n_blk', 'edit_n_pack'];
-  const norms = normIds.map(fieldId => Number(document.getElementById(fieldId).value || 0));
-  if (norms.some(value => !Number.isFinite(value) || value < 0)) return alert("Нормы расхода должны быть неотрицательными числами");
-
+  const spec=readProductSpec('edit_'); if(!spec) return;
   p.article = document.getElementById('edit_p_article').value.trim();
   p.name = name;
   p.category = document.getElementById('edit_p_cat').value.trim();
 
-  p.normWax = norms[0];
-  p.normProc = norms[1];
-  p.normGalv = norms[2];
-  p.normBlk = norms[3];
-  p.normPack = norms[4];
-
-  p.matWax = +document.getElementById('edit_n_wax_mat').value || null;
-  p.matProc = +document.getElementById('edit_n_proc_mat').value || null;
-  p.matGalv = +document.getElementById('edit_n_galv_mat').value || null;
-  p.matBlk = +document.getElementById('edit_n_blk_mat').value || null;
-  p.matPack = +document.getElementById('edit_n_pack_mat').value || null;
-  p.matMetal = +document.getElementById('edit_n_metal_mat').value || null;
-
+  Object.assign(p,spec);
   p.updatedAt = new Date().toISOString();
   save();
   renderProducts();
@@ -329,37 +372,10 @@ function renderProducts() {
 }
 
 /* Справочники */
-function addCycle() {
-  const name = document.getElementById("c_name").value.trim(); if (!name) return alert("Введите название");
-  const hours = Number(document.getElementById("c_hours").value || 0);
-  const kw = Number(document.getElementById("c_kw").value || 0);
-  if (!Number.isFinite(hours) || hours < 0 || !Number.isFinite(kw) || kw < 0) return alert("Время и мощность должны быть неотрицательными числами");
-  data.cycles.push({ id: uid(), name, hours, kw, matEnergy: +document.getElementById("c_energy_mat").value || null });
-  ["c_name","c_hours","c_kw"].forEach(id => document.getElementById(id).value = "");
-  save(); renderCycles();
-}
+function addCycle() {saveReference('c')}
 function delCycle(id) { markDeleted(data, "cycles", id); save(); renderCycles(); }
 
-function editCycle(id) {
-  const c = data.cycles.find(x => String(x.id) === String(id));
-  if (!c) return;
-  const newName = prompt("Название цикла:", c.name);
-  if (newName === null) return;
-  const newHours = prompt("Время (ч):", c.hours);
-  if (newHours === null) return;
-  const newKw = prompt("Мощность (кВт):", c.kw);
-  if (newKw === null) return;
-  const hours = Number(newHours.replace(',', '.'));
-  const kw = Number(newKw.replace(',', '.'));
-  if (!Number.isFinite(hours) || hours < 0 || !Number.isFinite(kw) || kw < 0) return alert("Время и мощность должны быть неотрицательными числами");
-
-  c.name = newName.trim() || c.name;
-  c.hours = hours;
-  c.kw = kw;
-  c.updatedAt = new Date().toISOString();
-  save(); renderCycles();
-  showToast("✅ Цикл обновлён", "success");
-}
+function editCycle(id) {editReference('c',data.cycles.find(c=>String(c.id)===String(id)))}
 function renderCycles() {
   document.getElementById("c_table").innerHTML = data.cycles.map(c => {
     const m = matById(c.matEnergy); const kwh = c.hours * c.kw;
@@ -370,65 +386,10 @@ function renderCycles() {
     </td></tr>`;
   }).join("");
 }
-function addOpoka() {
-  const name = document.getElementById("o_name").value.trim();
-  if (!name) return alert("Введите название");
-  const mass = Number(document.getElementById("o_mass").value || 0);
-  const water = Number(document.getElementById("o_water").value || 0);
-  const gatingWeight = Number(document.getElementById("o_gating").value || 0);
-  if ([mass, water, gatingWeight].some(value => !Number.isFinite(value) || value < 0)) return alert("Масса, вода и вес литника должны быть неотрицательными числами");
-
-  data.opokas.push({
-    id: uid(),
-    name,
-    mass,
-    water,
-    matMass: +document.getElementById("o_mass_mat_sel").value || null,
-    matWater: +document.getElementById("o_water_mat_sel").value || null,
-    gating_weight: gatingWeight
-  });
-
-  ["o_name","o_mass","o_water","o_gating"].forEach(id => {
-    const el = document.getElementById(id);
-    if (el) el.value = "";
-  });
-
-  save();
-  renderOpokas();
-}
+function addOpoka() {saveReference('o')}
 function delOpoka(id) { markDeleted(data, "opokas", id); save(); renderOpokas(); }
 
-function editOpoka(id) {
-  const o = data.opokas.find(x => String(x.id) === String(id));
-  if (!o) return;
-
-  const newName = prompt("Название опоки:", o.name);
-  if (newName === null) return;
-
-  const newMass = prompt("Формомасса (г):", o.mass);
-  if (newMass === null) return;
-
-  const newWater = prompt("Вода (мл):", o.water);
-  if (newWater === null) return;
-
-  const newGating = prompt("Вес литника (г):", o.gating_weight || 0);
-  if (newGating === null) return;
-
-  const mass = Number(newMass.replace(',', '.'));
-  const water = Number(newWater.replace(',', '.'));
-  const gatingWeight = Number(newGating.replace(',', '.'));
-  if ([mass, water, gatingWeight].some(value => !Number.isFinite(value) || value < 0)) return alert("Масса, вода и вес литника должны быть неотрицательными числами");
-
-  o.name = newName.trim() || o.name;
-  o.mass = mass;
-  o.water = water;
-  o.gating_weight = gatingWeight;
-  o.updatedAt = new Date().toISOString();
-
-  save();
-  renderOpokas();
-  showToast("✅ Опока обновлена", "success");
-}
+function editOpoka(id) {editReference('o',data.opokas.find(o=>String(o.id)===String(id)))}
 function renderOpokas() {
   document.getElementById("o_table").innerHTML = data.opokas.map(o => {
     const mm = matById(o.matMass);

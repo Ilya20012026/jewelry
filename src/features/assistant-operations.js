@@ -147,7 +147,7 @@
     ['flask_edit','refs','Изменить опоку',/^измени.*опок/,'opokas',r=>editOpoka(r.id)],
     ['shift_employee','shift_settings','Настроить смену сотрудника',/^(измени|настрой).*смен.*сотрудник/,'employees',r=>openShiftSettingsModal(r.id)],
     ['shift_hours','shift_settings','Настроить рабочие часы',/^(измени|настрой).*(рабочие часы|график|смен)/,'',()=>renderShiftSettings()],
-    ['chat_people','chat','Участники и управление чатом',/^(измени|убери|удали).*(участник|из чата)/,'chats',r=>{openChat(r.id);const bar=byId('chat_participants_bar');if(bar?.tagName==='DETAILS') bar.open=true}],
+    ['chat_people','chat','Участники и управление чатом',/^(измени|убери|удали).*(участник|из чата)/,'chats',r=>{openChat(r.id);openChatPeople()}],
     ['chat_delete','chat','Управление удалением чата',/^удали.*чат/,'chats',r=>{openChat(r.id);requestChatDestruction('delete')}],
     ['video','video','Открыть видеоконференцию',/^(создай|начни|открой).*видеоконференц/,'',()=>{}],
     ['import','backup','Восстановить из файла',/^(импортируй|восстанови).*копи/,'',()=>importData()],

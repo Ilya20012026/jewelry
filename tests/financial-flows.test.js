@@ -228,3 +228,37 @@ test('manual product issue rejects fractional jewelry units', () => {
   assert.equal(context.data.archive.length, 0);
   assert.match(context.alerts[0], /целым положительным/);
 });
+
+test('Партия сохраняет нормы, учитывает две опоки, два цикла, возврат, брак и отгрузку без повторного списания',()=>{
+  const product={id:7,name:'Крест',normWax:1,matWax:1,matProc:6,normProc:0.1,matPack:7,normPack:1};
+  const materials=['wax','formomass','water','energy','metal','consumable','packaging'].map((type,i)=>({
+    id:i+1,type,name:type,unit:['г','г','г','кв.ч','г','г','Шт.'][i],price:1,stock:100
+  }));
+  const data={materials,products:[product],batches:[],groups:[],tasks:[],employees:[],stock:[],archive:[],supplies:[],chats:[],
+    opokas:[{id:1,mass:10,water:3,gating_weight:1}],cycles:[{id:1,kw:2,hours:3,matEnergy:4}]};
+  const c=createAppContext(data);
+  loadFeature(c,'batches.js');loadFeature(c,'supplies.js');
+  c.renderBatches=c.renderSupplies=()=>{};
+  assert.equal(c.estimateCastingWeight(4.5,0.9,10),50);
+  assert.equal(c.estimateCastingWeight(5,0,10),50);
+  assert.throws(()=>c.recordProduction({dateStart:'2026-12-19',items:[{productId:7,qty:3},{productId:8,qty:1}]}),/не найдено/);
+  assert.equal(data.tasks.length+data.batches.length+data.groups.length,0);
+  c.recordProduction({title:'Тест',items:[{productId:7,productName:'Крест',qty:3}]});
+  const b=data.batches[0],id=b.id;
+  product.normProc=10;
+  for(const [k,v] of Object.entries({s1_wax:1,s1:3,s2_opoka:1,s2_mat_mass:2,s2_mat_water:3,flasks:2,s3:1,cycles:2,s4_mat_metal:5,s4_used:10,s4_ret:2,reject:1,labour:8,overhead:1})) c.formFields[k+'_'+id]=String(v);
+  for(const n of [1,2,3,4]) c['completeStage'+n](id);
+  for(const n of [5,5.5,6,7,7.5,8]) c.completeStageN(id,n);
+  assert.equal(b.finished,true,JSON.stringify([c.alerts,c.toasts]));
+  assert.deepEqual(materials.map(r=>r.stock),[97,80,94,88,92,99.7,98]);
+  assert.equal(b.stages[4].consumption[0].qty,8);
+  assert.equal(b.totalCost,60.3);
+  assert.equal(data.stock[0].remaining,2);
+  data.supplies.push({id:'s',items:[{stockId:data.stock[0].id,qty:1}],status:'sent'});
+  c.finishSupply('s');c.finishSupply('s');
+  assert.equal(data.stock[0].remaining,1);
+  assert.equal(data.stock[0].remainingValue,30.15);
+  assert.equal(data.archive.length,1);
+  assert.equal(data.archive[0].cost,30.15);
+  assert.deepEqual(materials.map(r=>r.stock),[97,80,94,88,92,99.7,98]);
+});

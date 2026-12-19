@@ -309,7 +309,11 @@ function openChat(chatId) {
   const chat = (data.chats || []).find(c => String(c.id) === String(chatId));
   if (!chat) return alert("Чат не найден");
   if (!canOpenWorkspaceChat(chat, user)) return showToast('Нет доступа к этому чату', 'warn');
-  if (String(_currentChatId) !== String(chatId)) cancelChatReply();
+  if (String(_currentChatId) !== String(chatId)) {
+    cancelChatReply();
+    if (typeof cancelVoice==='function') cancelVoice(true);
+    document.getElementById('chat_people_dialog')?.close?.();
+  }
   const list = document.getElementById('chats_list');
   if (list?.getClientRects().length) _chatListScrollTop = list.scrollTop;
   if (_pendingChatFile?.chatId && String(_pendingChatFile.chatId) !== String(chatId)) {
@@ -368,6 +372,8 @@ function openChatLinkedWork() {
 }
 
 function closeChatWindow() {
+  if(typeof cancelVoice==='function') cancelVoice(true);
+  document.getElementById('chat_people_dialog')?.close?.();
   cancelChatReply();
   _currentChatId = null;
   document.getElementById('company-chat')?.classList.remove('has-active-chat');
@@ -463,6 +469,7 @@ function renderChatMessages(chatId) {
 
   let lastDay = '';
   const messageById = new Map(messages.map(message => [String(message.id), message]));
+  const playing=new Map(Array.from(el.querySelectorAll('audio[data-voice]'),a=>[a.dataset.voice,a]));
   el.innerHTML = messages.map(m => {
     const isOwn = String(m.sender_id) === myId;
     const messageDate = m.created_at ? new Date(m.created_at) : null;
@@ -474,7 +481,8 @@ function renderChatMessages(chatId) {
     let fileHtml = "";
     if (m.file_url) {
       const isImage = (m.file_type || "").startsWith("image/") || /\.(jpg|jpeg|png|gif|webp)$/i.test(m.file_name || "");
-      if (isImage) fileHtml = `<div class="chat-message-file"><img src="${escapeHtml(m.file_url)}" onclick="window.open(this.src,'_blank','noopener')" alt="${escapeHtml(m.file_name || 'Изображение')}" loading="lazy"></div>`;
+      if (m.file_url.includes('#voice-v1.')) fileHtml = '<button type="button" class="voice-play" data-id="'+escapeHtml(String(m.id))+'" onclick="playVoice(this)">▶ '+escapeHtml(m.file_name || 'Голосовое')+'</button>';
+      else if (isImage) fileHtml = `<div class="chat-message-file"><img src="${escapeHtml(m.file_url)}" onclick="window.open(this.src,'_blank','noopener')" alt="${escapeHtml(m.file_name || 'Изображение')}" loading="lazy"></div>`;
       else fileHtml = `<a class="chat-message-attachment" href="${escapeHtml(m.file_url)}" target="_blank" rel="noopener noreferrer"><span aria-hidden="true">📎</span><span>${escapeHtml(m.file_name || "Файл")}</span></a>`;
     }
     const senderEmp = (data.employees || []).find(emp => String(emp.id) === String(m.sender_id));
@@ -491,6 +499,10 @@ function renderChatMessages(chatId) {
         ${quote}${m.text ? `<div class="chat-message-text">${escapeHtml(m.text)}</div>` : ""}${fileHtml}
         <button type="button" class="chat-message-reply" data-message-id="${escapeHtml(m.id)}" onclick="startChatReply(this.dataset.messageId)">Ответить</button></article>`;
   }).join("");
+  if(playing.size) for(const button of el.querySelectorAll('.voice-play')) {
+    const audio=playing.get(button.dataset.id);
+    if(audio) button.replaceWith(audio);
+  }
   el.scrollTop = el.scrollHeight;
   if (String(_currentChatId) === String(chatId)) markChatRead(chatId, messages);
 }
@@ -602,101 +614,98 @@ async function uploadChatFile(input) {
   } catch (e) { console.error("Ошибка загрузки:", e); statusEl.textContent = "❌ Ошибка: " + e.message; statusEl.style.color = "#c53030"; }
 }
 
+let changingMember = false;
+function openChatPeople() {
+  document.getElementById('chat_people_search').value='';
+  document.getElementById('chat_people_status').textContent='';
+  renderChatParticipants(_currentChatId);
+  document.getElementById('chat_people_dialog').showModal();
+}
 function renderChatParticipants(chatId) {
-  const listEl = document.getElementById("chat_participants_list"); const selectEl = document.getElementById("chat_add_participant");
-  if (!listEl || !selectEl) return;
-  const user = getCurrentUser(); const isAdmin = user && user.role === "admin";
-  const chat = (data.chats || []).find(c => String(c.id) === String(chatId));
-  const isSystemChat = chat && (chat.type === "announcements" || chat.type === "general");
-  const participants = (data.chat_participants || []).filter(p => String(p.chat_id) === String(chatId)).map(p => { const emp = (data.employees || []).find(e => String(e.id) === String(p.employee_id)); return { ...p, name: emp ? emp.name : "Неизвестный" }; });
-  if (participants.length === 0) listEl.innerHTML = `<span style="font-size:13px;color:#888;">пока никого</span>`;
-  else listEl.innerHTML = participants.map(p => {
-    const emp = (data.employees || []).find(e => String(e.id) === String(p.employee_id));
-    const avatarHtml = emp ? getAvatarHtml(emp, 24) : getAvatarHtml({id: p.employee_id, name: p.name}, 24);
-    return `<span class="chat-participant-chip" style="display:inline-flex;align-items:center;gap:4px;">
-      ${avatarHtml}
-      ${escapeHtml(p.name)}
-      ${isAdmin && String(chat?.responsible_id || '') !== String(p.employee_id) ? `<button onclick="removeChatParticipant('${p.chat_id}', '${p.employee_id}')">×</button>` : ''}
-    </span>`;
-  }).join("");
-
-  if (isAdmin && !isSystemChat) {
-    const participantIds = new Set(participants.map(p => String(p.employee_id)));
-    const available = (data.employees || []).filter(e => !participantIds.has(String(e.id)));
-    selectEl.style.display = "inline-block";
-    selectEl.innerHTML = `<option value="">— Добавить —</option>` + available.map(e => `<option value="${e.id}">${escapeHtml(e.name)}</option>`).join("");
-    document.querySelector("#chat_participants_bar button").style.display = "inline-block";
-  } else { selectEl.style.display = "none"; document.querySelector("#chat_participants_bar button").style.display = "none"; }
+  const chat = data.chats.find(c=>String(c.id)===String(chatId));
+  const user = getCurrentUser();
+  if (!canOpenWorkspaceChat(chat,user)) return;
+  const system = systemChatRank(chat)<2;
+  const manage = !system && user.role==='admin';
+  const members = new Set((data.chat_participants||[]).filter(p=>String(p.chat_id)===String(chatId)).map(p=>String(p.employee_id)));
+  const list = document.getElementById('chat_participants_list');
+  const search = document.getElementById('chat_people_search').value.trim().toLowerCase();
+  const select = document.getElementById('chat_add_participant');
+  select.replaceChildren(new Option('',''));
+  list.replaceChildren();
+  document.getElementById('chat_people_title').textContent=chat.title || 'Участники';
+  document.getElementById('chat_people_open').textContent=system?'Все сотрудники':'Участники · '+members.size+(manage?' ＋':'');
+  if(system) document.getElementById('chat_people_status').textContent='Этот чат доступен всем сотрудникам.';
+  const employees = (data.employees||[]).slice().sort((a,b)=>String(a.name).localeCompare(String(b.name),'ru'));
+  for(const present of manage?[false,true]:[true]) {
+    const group=employees.filter(e=>(system||members.has(String(e.id)))===present);
+    if(!present) for(const e of group) select.add(new Option(e.name,String(e.id)));
+    const visible=group.filter(e=>String(e.name).toLowerCase().includes(search));
+    if(!visible.length) continue;
+    const label=document.createElement('p');
+    label.textContent=present?'В чате':'Добавить в чат';
+    list.append(label);
+    for(const e of visible) {
+      const row=document.createElement('div');
+      row.className='people-row';
+      row.textContent=e.name;
+      if(manage && (!present || String(chat.responsible_id)!==String(e.id))) {
+        const button=document.createElement('button');
+        button.type='button';
+        button.disabled=changingMember;
+        button.textContent=present?'Убрать':'Добавить';
+        button.onclick=()=>present?removeChatParticipant(chatId,e.id):addChatParticipant(e.id);
+        row.append(button);
+      }
+      list.append(row);
+    }
+  }
+  if(!list.children.length) list.textContent='Сотрудники не найдены';
 }
 
-async function addChatParticipant() {
-  const chatId = _currentChatId; if (!chatId) return;
-  const selectEl = document.getElementById("chat_add_participant"); const empId = selectEl.value;
-  if (!empId) return alert("Выберите сотрудника");
-
-  data.chat_participants = data.chat_participants || [];
-  const exists = data.chat_participants.find(p => String(p.chat_id) === String(chatId) && String(p.employee_id) === String(empId));
-  if (exists) return alert("Уже добавлен");
-  const taskChat = (data.chats || []).find(c => String(c.id) === String(chatId) && c.type === 'task');
-  if (taskChat) {
-    const user = getCurrentUser();
-    try {
-      const sb = await initCloud();
-      if (!sb || user.role !== 'admin') throw new Error('Нет доступа к серверу');
-      const { data: result, error } = await sb.rpc('rusich_invite_task_chat_member', {
-        p_chat: String(chatId), p_employee: String(empId)
-      });
-      if (error || !result?.ok) throw new Error('Не удалось подтвердить приглашение');
-    } catch (error) { showToast(error.message, 'error'); return; }
-  }
-
-  const currentChat = (data.chats || []).find(c=>String(c.id)===String(chatId));
-  if (currentChat?.type==='custom') {
-    try {
-      const client=await initCloud();
-      const {data:ok,error}=await client.rpc('rusich_restore_chat_member',{p_chat:String(chatId),p_member:String(empId)});
-      if (error || !ok) throw Error(error?.message || 'Восстановление не подтверждено');
-    } catch (e) { showToast('Не удалось добавить участника: '+e.message,'error'); return; }
-  }
-  const newParticipant = { chat_id: chatId, employee_id: empId };
-  clearDeleted(data, 'chat_participants', chatParticipantKey(chatId, empId));
-  if (!data.chat_participants.some(row=>syncRowKey('chat_participants',row)===chatParticipantKey(chatId,empId))) data.chat_participants.push(newParticipant);
-
-  // Уведомление новому участнику
-  const currentUser = getCurrentUser();
-  if (String(newParticipant.employee_id) !== String(currentUser.id)) {
-    const chat = (data.chats || []).find(c => String(c.id) === String(chatId));
-    const emp = (data.employees || []).find(e => String(e.id) === String(newParticipant.employee_id));
-    if (chat && emp) {
-      addNotification(
-        emp.id,
-        'chat_added',
-        'Вас добавили в чат',
-        `Вас добавили в чат "${chat.title}"`,
-        `chat:${chatId}`
-      );
-    }
-  }
-
-  // Сохраняем локально
-  save();
+async function addChatParticipant(id) {
+  const chatId=_currentChatId, user=getCurrentUser();
+  const chat=data.chats.find(c=>String(c.id)===String(chatId));
+  const empId=String(id??document.getElementById('chat_add_participant').value);
+  const emp=data.employees.find(e=>String(e.id)===empId);
+  if(changingMember || !emp || !chat || systemChatRank(chat)<2 || user?.role!=='admin') return;
+  const key=chatParticipantKey(chatId,empId);
+  const exists=()=>data.chat_participants.some(p=>chatParticipantKey(p.chat_id,p.employee_id)===key);
+  data.chat_participants ||= [];
+  if(exists()) return;
+  const status=document.getElementById('chat_people_status');
+  changingMember=true;
   renderChatParticipants(chatId);
-
-  if (currentChat?.type==='custom' || taskChat) {
-    showToast('Участник добавлен в облаке','success');
-    return;
-  }
-  // Other chat types retain their existing membership operation.
+  status.textContent='Добавляем…';
   try {
-    const sb = await initCloud();
-    if (sb) {
-      const { error } = await sb.from('chat_participants').upsert(newParticipant, { onConflict: 'chat_id,employee_id' });
-      if (error) throw error;
-      showToast("✅ Участник добавлен и отправлен в облако", "success");
+    if(typeof syncTail!=='undefined') await syncTail;
+    const sb=await initCloud();
+    if(!sb || getCurrentUser()?.id!==user.id) throw Error();
+    const row={chat_id:chatId,employee_id:empId};
+    if(chat.type==='custom') {
+      const result=await sb.rpc('rusich_restore_chat_member',{p_chat:String(chatId),p_member:empId});
+      if(result.error || !result.data) throw Error();
+    } else {
+      const result=chat.type==='task'
+        ? await sb.rpc('rusich_invite_task_chat_member',{p_chat:String(chatId),p_employee:empId})
+        : await sb.from('chat_participants').upsert(row,{onConflict:'chat_id,employee_id'});
+      if(result.error || (chat.type==='task' && !result.data?.ok)) throw Error();
+      const cleared=await sb.from('deleted').delete().eq('table_name','chat_participants').eq('id',key);
+      if(cleared.error) throw Error();
     }
-  } catch (e) {
-    console.error("Ошибка добавления участника:", e);
-    showToast("Участник сохранён локально; облачная отправка повторится при синхронизации.", "warn");
+    if(getCurrentUser()?.id!==user.id) return;
+    clearDeleted(data,'chat_participants',key);
+    if(!exists()) data.chat_participants.push(row);
+    if(empId!==String(user.id)) addNotification(emp.id,'chat_added','Вас добавили в чат','Вас добавили в чат «'+chat.title+'»','chat:'+chatId);
+    await save();
+    if(chatId===_currentChatId) status.textContent='В чат добавлен сотрудник — '+emp.name;
+  } catch {
+    const message='Сервер не подтвердил добавление. Обновите чат и повторите.';
+    if(chatId===_currentChatId) status.textContent=message;
+    showToast(message,'error');
+  } finally {
+    changingMember=false;
+    if(_currentChatId) renderChatParticipants(_currentChatId);
   }
 }
 
@@ -705,7 +714,8 @@ function removeChatParticipant(chatId, empId) {
   if (getCurrentUser()?.role !== 'admin' || String(chat?.responsible_id || '') === String(empId)) return;
   if (!confirm("Убрать участника из чата?")) return;
   markDeleted(data, 'chat_participants', chatParticipantKey(chatId, empId));
-  save(); renderChatParticipants(chatId);
+  document.getElementById('chat_people_status').textContent='';
+  save(true); renderChatParticipants(chatId);
 }
 
 /* ============================================================

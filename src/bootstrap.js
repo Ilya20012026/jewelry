@@ -21,6 +21,7 @@
     'src/features/ai-assistant.js',
     'src/features/live-video.js',
     'src/features/chat-workspace.js',
+    'src/features/voice-messages.js',
     'src/features/chats.js',
     'src/features/boards.js',
     'src/features/notifications.js',
@@ -41,6 +42,7 @@
     'src/features/shifts.js',
     'src/features/marketplace-details.js',
     'src/features/supplies.js',
+    'src/features/production-preview.js',
     'src/features/shift-actions.js',
     'src/features/startup.js',
   ];

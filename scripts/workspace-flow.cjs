@@ -2,7 +2,7 @@
 const {chromium}=require('playwright');
 const fs=require('node:fs'),assert=require('node:assert/strict');
 (async()=>{
- const browser=await chromium.launch({channel:'msedge',headless:true});
+ const browser=await chromium.launch({channel:'msedge',headless:true,args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
  try {
  for(const width of [320,390,768,1280]){
   const context=await browser.newContext({viewport:{width,height:width===320?640:844},isMobile:width<500,hasTouch:width<800,serviceWorkers:'block'});
@@ -29,7 +29,7 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
       return {data:{ok:true,preferences:window.saved||{pins:[],folders:[]}}};
     }});
   });
-  for(const name of ['workspace-sections','boards','chat-workspace','chats']) await p.addScriptTag({path:'src/features/'+name+'.js'});
+  for(const name of ['workspace-sections','boards','chat-workspace','chats','voice-messages']) await p.addScriptTag({path:'src/features/'+name+'.js'});
   await p.evaluate(()=>renderBoards());
   const layout=await p.evaluate(()=>{
     const card=document.querySelector('.kanban-task');
@@ -45,7 +45,7 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
   await p.evaluate(()=>{
     document.getElementById('company-boards').classList.remove('active');
     document.getElementById('company-chat').classList.add('active');
-    window.markChatRead=window.renderChatParticipants=()=>{};
+    window.markChatRead=()=>{};
     renderChats();
   });
   await p.click('.chat-folder-manage');
@@ -124,6 +124,50 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
   await p.click('.chat-ai-insert');
   assert.equal(await p.inputValue('#chat_input'),'@Помощник ');
   assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+  await p.evaluate(()=>{
+    data.chats.find(c=>c.id==='a').type='custom';
+    data.chats.find(c=>c.id==='b').type='task';
+    data.employees=[{id:2,name:'Иван Петров'}];
+    window.chatParticipantKey=(a,b)=>JSON.stringify([String(a),String(b)]);
+    window.clearDeleted=window.addNotification=()=>{};
+    window.markDeleted=(d,t,k)=>{d[t]=d[t].filter(r=>chatParticipantKey(r.chat_id,r.employee_id)!==k)};
+    window.confirm=()=>true;
+    window.SUPABASE_URL=location.origin;
+    window.initCloud=async()=>({
+      rpc:async method=>({data:method==='rusich_restore_chat_member'?true:{ok:true}}),
+      from:()=>({upsert:async()=>({}),delete:()=>({eq:()=>({eq:(_,key)=>{window.cleared=key;return {}}})})}),
+      storage:{from:()=>({upload:async(path,bytes)=>{window.cipher=bytes;return {}},
+        getPublicUrl:path=>({data:{publicUrl:location.origin+'/storage/v1/object/public/chat-files/'+path}})})}
+    });
+    window.fetch=async url=>new Response(String(url).includes('#')?null:window.cipher);
+  });
+  for(const chat of ['b','a']){
+    await p.evaluate(chat=>openChat(chat),chat);
+    await p.click('#chat_people_open');
+    await p.fill('#chat_people_search','петр');
+    const control=p.locator('#chat_participants_list button');
+    await control.click();
+    assert.equal(await control.innerText(),'Убрать');
+    await control.click();
+    assert.equal(await control.innerText(),'Добавить');
+    await control.click();
+    await p.click('#chat_people_dialog button:has-text("Готово")');
+    assert.equal(await p.evaluate(chat=>data.chat_participants.filter(r=>r.chat_id===chat&&r.employee_id==='2').length,chat),1);
+  }
+  assert.equal(await p.evaluate(()=>window.cleared),'["b","2"]');
+  for(const action of ['cancel','send']){
+    await p.click('#chat_voice_start');
+    await p.waitForSelector('#voice_stop');
+    await p.waitForTimeout(500);
+    await p.click('#voice_stop');
+    await p.waitForSelector('#voice_send');
+    assert.equal(await p.evaluate(()=>voiceDraft.stream.getTracks()[0].readyState),'ended');
+    await p.click('#voice_'+action);
+    await p.waitForSelector('#voice_dialog',{state:'hidden'});
+    if(action==='cancel') assert.equal(await p.locator('.voice-play').count(),0);
+  }
+  await p.click('.voice-play');
+  await p.waitForFunction(()=>document.querySelector('#chat_messages audio')?.readyState>=2);
   assert.deepEqual(errors,[]);
   console.log('PASS '+width+'px');
   await context.close();

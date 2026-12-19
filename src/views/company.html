@@ -157,9 +157,7 @@
             <header class="messenger-conversation-header">
               <button class="action messenger-back" onclick="closeChatWindow()" aria-label="Назад к чатам">←</button>
               <div class="messenger-conversation-title"><h3 id="chat_title"></h3><div id="chat_participants_bar" class="messenger-participants">
-                <span id="chat_participants_list"></span>
-                <select id="chat_add_participant" class="master-hidden" aria-label="Добавить участника"><option value="">Добавить участника…</option></select>
-                <button class="action master-hidden" onclick="addChatParticipant()">＋</button>
+                <button type="button" id="chat_people_open" onclick="openChatPeople()">Участники</button>
               </div></div>
               <button id="chat_linked_task" type="button" class="action chat-header-action" onclick="openChatLinkedWork()" hidden>К задаче</button>
               <button class="action master-hidden chat-header-action" onclick="requestChatDestruction('clear')" title="Очистить сообщения" aria-label="Очистить сообщения">Очистить</button>
@@ -173,12 +171,30 @@
               <button class="action messenger-attach" onclick="document.getElementById('chat_file').click()" title="Прикрепить файл" aria-label="Прикрепить файл">＋</button>
               <button type="button" class="action chat-ai-insert" onclick="insertChatAssistant()" aria-label="Позвать помощника" disabled>@</button>
               <textarea id="chat_input" placeholder="Сообщение…" rows="1" aria-label="Текст сообщения" oninput="refreshAssistantHint();this.style.height='auto'; this.style.height=Math.min(this.scrollHeight,144)+'px';"></textarea>
+              <button type="button" class="action" onclick="startVoice()" id="chat_voice_start" aria-label="Записать голосовое" title="Записать голосовое"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3"/></svg></button>
               <button id="chat_send_btn" class="action ok messenger-send" onclick="sendMessage()" aria-label="Отправить сообщение">➤</button>
             </div>
             <div id="chat_file_status" class="messenger-file-status" aria-live="polite"></div>
           </div>
         </section>
       </div>
+      <dialog id="chat_people_dialog" class="chat-workspace-dialog" aria-label="Участники">
+        <div class="people-row"><strong id="chat_people_title"></strong><button type="button" onclick="this.closest('dialog').close()">Готово</button></div>
+        <input id="chat_people_search" type="search" placeholder="Поиск по имени" aria-label="Поиск сотрудников" oninput="renderChatParticipants(_currentChatId)">
+        <select id="chat_add_participant" hidden aria-label="Выбор сотрудника"></select>
+        <p id="chat_people_status" role="status"></p>
+        <div id="chat_participants_list"></div>
+      </dialog>
+      <dialog id="voice_dialog" class="chat-workspace-dialog" aria-label="Голосовое сообщение" oncancel="event.preventDefault();cancelVoice()">
+        <strong id="voice_title"></strong>
+        <p id="voice_status" role="status"></p>
+        <audio id="voice_preview" controls hidden></audio>
+        <div class="people-row">
+          <button type="button" id="voice_cancel" onclick="cancelVoice()">Отмена</button>
+          <button type="button" id="voice_stop" onclick="stopVoice()" hidden>Завершить</button>
+          <button type="button" id="voice_send" onclick="sendVoice()" hidden>Отправить</button>
+        </div>
+      </dialog>
       <dialog id="chat_folders_dialog" class="chat-workspace-dialog" aria-labelledby="folder_title">
         <div class="folder-heading">
           <h3 id="folder_title">Мои папки</h3>
