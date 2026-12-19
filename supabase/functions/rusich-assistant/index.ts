@@ -404,6 +404,10 @@ async function latestWbStock() {
   if(result.truncated) throw Error("partial_data");
   return {rows:result.rows,date:last.date};
 }
+function openingWord(count:number) {
+  const form=new Intl.PluralRules("ru").select(count);
+  return form==="one"?"открытие":form==="few"?"открытия":"открытий";
+}
 async function wbAnswer(q:string,previous:string) {
   const skuPattern=/(?:^|[^а-яёa-z0-9])([а-яёa-z]{1,5}\s*[-‑–—]\s*\d{1,8})(?![а-яёa-z0-9])/gi;
   const codes=[...q.matchAll(skuPattern)].map(m=>articleKey(m[1]));
@@ -447,8 +451,12 @@ async function wbAnswer(q:string,previous:string) {
     if(!rows.length) lines.push("В воронке за этот период нет данных.");
     else if(id || !opens) {
       const opensCount=total(rows,"open_count"), orders=total(rows,"order_count");
-      lines.push("Заказов "+(orders??"—")+", выкупов "+(total(rows,"buyout_count")??"—")+", отмен "+(total(rows,"cancel_count")??"—")+".\nОткрытий "+(opensCount??"—")+", добавлений в корзину "+(total(rows,"cart_count")??"—")+"."+
-       (opensCount && orders!=null?" Из открытий в заказ — "+(orders*100/opensCount).toLocaleString("ru-RU",{maximumFractionDigits:2})+"%.":"")+coverage(rows,days));
+      const rate=opensCount && orders!=null?(orders*100/opensCount).toLocaleString("ru-RU",{maximumFractionDigits:2})+"%":"";
+      const explanation=opensCount && orders!=null && orders>0 && orders<=opensCount/2 ?
+        "\nВ среднем один заказ на "+Math.round(opensCount/orders)+" "+openingWord(Math.round(opensCount/orders))+" ("+rate+").":
+        opensCount && orders===0?"\nКарточки открывали, но заказов за этот период не было.":
+        rate?"\nОтношение заказов к открытиям — "+rate+".":"";
+      lines.push("Заказов "+(orders??"—")+", выкупов "+(total(rows,"buyout_count")??"—")+", отмен "+(total(rows,"cancel_count")??"—")+".\nОткрытий "+(opensCount??"—")+", добавлений в корзину "+(total(rows,"cart_count")??"—")+"."+explanation+coverage(rows,days));
     } else {
       const groups=new Map<string,any[]>();
       for(const row of rows) {
@@ -460,7 +468,7 @@ async function wbAnswer(q:string,previous:string) {
         .filter(x=>x.n!==null && x.n>0).sort((a,b)=>Number(b.n)-Number(a.n)).slice(0,5);
       const missing=cards.filter(c=>!groups.has(String(c.nm_id))).length;
       lines.push((top.length?"Чаще всего открывали\n"+shortList(top.map(x=>x.name+" — "+x.n+coverage(x.part,days))):"Нет подтверждённых открытий.")+
-        (missing?"\nБез статистики открытий — "+missing+" карточек.":""));
+        (missing?"\nКарточек без статистики открытий — "+missing+".":""));
     }
     sources.push("WB · Воронка продаж");
   }
@@ -482,7 +490,7 @@ async function wbAnswer(q:string,previous:string) {
       lines.push(label+(low?(/меньше|менее/.test(q)?", меньше ":", до ")+limit+" шт.":"")+"\n"+
         (inStock.length?shortList(inStock.map((x:any)=>x.code+" — "+x.n+" шт."),10):"")+
         (zeros.length?(inStock.length?"\n":"")+"Нет в наличии — "+zeros.map((x:any)=>x.code).slice(0,10).join(", ")+(zeros.length>10?" и ещё "+(zeros.length-10):"")+".":"")+
-        (!chosen.length?"Таких позиций нет.":"")+(missing>0?"\nНет данных по "+missing+" карточкам.":""));
+        (!chosen.length?"Таких позиций нет.":"")+(missing>0?"\nКарточек без данных об остатках — "+missing+".":""));
     }
     sources.push("WB · Остатки продавца и WB");
   }

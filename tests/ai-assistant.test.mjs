@@ -41,7 +41,7 @@ test('Открытия и остатки используют разные вы�
   assert.match(r.answer,/К-002 — 315/);
   assert.match(r.answer,/П-002 — 2 шт/);
   assert.match(r.answer,/до 5 шт/);
-  assert.match(r.answer,/Нет данных по 1/);
+  assert.match(r.answer,/без данных об остатках — 1/);
   assert.doesNotMatch(r.answer,/К-002 — 14|материал|\*\*|rank_products/);
   assert.ok(!r.queried.includes('materials'));
 });
@@ -54,6 +54,7 @@ test('Артикул в двух алфавитах, без подмены за�
     },[{role:'user',content:'Какие товары открывали с 01.12.2026 по 19.12.2026?'}]);
     assert.match(r.answer,/Заказов 3, выкупов 1, отмен 1/);
     assert.match(r.answer,/0,95%/);
+    assert.match(r.answer,/один заказ на 105 открытий/);
     assert.match(r.answer,/за 1 из 19/);
   }
 });
