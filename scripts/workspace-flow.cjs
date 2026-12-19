@@ -12,7 +12,7 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
   const html='<meta name="viewport" content="width=device-width, initial-scale=1"><div id="app_main">'+fs.readFileSync('src/views/company.html','utf8')+'</div>';
   await context.route('**/*',r=>r.fulfill({contentType:'text/html;charset=utf-8',body:html}));
   await p.goto('https://rusich.test');
-  for(const path of ['src/styles.css','src/workspace.css']) await p.addStyleTag({path});
+  for(const path of ['src/styles.css','src/workspace.css','src/ai-assistant.css']) await p.addStyleTag({path});
   await p.evaluate(()=>{
     document.body.className='is-admin';
     document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
@@ -45,7 +45,7 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
   await p.evaluate(()=>{
     document.getElementById('company-boards').classList.remove('active');
     document.getElementById('company-chat').classList.add('active');
-    window.renderChatMessages=window.markChatRead=window.renderChatParticipants=()=>{};
+    window.markChatRead=window.renderChatParticipants=()=>{};
     renderChats();
   });
   await p.click('.chat-folder-manage');
@@ -96,6 +96,33 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
   await p.locator('#chat_folder_members label').first().locator('input').uncheck();
   await p.getByRole('button',{name:'Отмена',exact:true}).click();
   assert.equal(await p.locator('#chats_list .chat-item').count(),2);
+  assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+  await p.evaluate(()=>{
+    window.getAvatarHtml=()=>'';
+    window.saveData=async()=>{};
+    const cloud=window.initCloud;
+    window.initCloud=async()=>({...await cloud(),from:()=>({upsert:async()=>({})})});
+    window.rusichTeamName=async()=>'Мастер Плюс';
+    window.askRusichChat=id=>new Promise(resolve=>{window.finishQuestion=()=>resolve({message:{
+      id:'ai_'+id,chat_id:'a',sender_id:'rusich_ai',sender_name:'Мастер Плюс',text:'Ответ получен',reply_to:id,created_at:new Date().toISOString()
+    }})});
+    openChat('a');
+  });
+  await p.fill('#chat_input','@Ма');
+  await p.click('#chat_assistant_hint');
+  assert.equal(await p.inputValue('#chat_input'),'@Мастер Плюс ');
+  await p.fill('#chat_input','@Мастер Плюс как перенести чат?');
+  await p.click('#chat_send_btn');
+  await p.waitForFunction(()=>!!window.finishQuestion);
+  await p.evaluate(()=>{openChat('b');window.finishQuestion()});
+  await p.waitForFunction(()=>data.messages.some(m=>m.sender_id==='rusich_ai'));
+  assert.doesNotMatch(await p.locator('#chat_messages').innerText(),/Ответ получен/);
+  await p.evaluate(()=>openChat('a'));
+  await p.locator('.chat-ai-answer').waitFor();
+  assert.match(await p.locator('.chat-ai-answer .chat-message-quote').innerText(),/как перенести чат/);
+  await p.evaluate(()=>{window.rusichTeamName=async()=>'Помощник';return loadChatAssistantName()});
+  await p.click('.chat-ai-insert');
+  assert.equal(await p.inputValue('#chat_input'),'@Помощник ');
   assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
   assert.deepEqual(errors,[]);
   console.log('PASS '+width+'px');

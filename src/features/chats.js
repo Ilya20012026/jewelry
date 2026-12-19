@@ -331,6 +331,7 @@ function openChat(chatId) {
   const chatWindow = document.getElementById('chat_window');
   if (chatWindow) chatWindow.style.display = '';
   _currentChatId = String(chatId);
+  if(typeof loadChatAssistantName==='function') void loadChatAssistantName();
   document.getElementById('company-chat')?.classList.add('has-active-chat');
   const emptyState = document.getElementById('chat_empty_state');
   const activeView = document.getElementById('chat_active_view');
@@ -385,6 +386,75 @@ function closeChatWindow() {
 }
 
 
+function assistantAddress(name) {
+  const clean=name.trim().replace(/^@+/,"").trim().replace(/\s+/g," ")||"Помощник";
+  const escaped=clean.replace(/[.*+?^\x24{}()|[\]\\]/g,"\\$&").replace(/\s+/g,"\\s+");
+  return {name:clean,tag:new RegExp("(?:^|\\s)@"+escaped+"(?=$|[\\s,.:;!?])","iu")};
+}
+let chatAssistant=assistantAddress("Помощник");
+let assistantNameRevision=0;
+function setChatAssistantName(name) {
+  assistantNameRevision++;
+  chatAssistant=assistantAddress(name);
+  const input=document.getElementById('chat_input'),btn=document.querySelector('.chat-ai-insert');
+  if(input) input.placeholder='Сообщение или @'+chatAssistant.name+'…';
+  if(btn) {
+    btn.disabled=false;
+    btn.title='Спросить @'+chatAssistant.name+' в этом чате';
+    btn.setAttribute('aria-label',btn.title);
+  }
+  refreshAssistantHint();
+}
+async function loadChatAssistantName(){
+  if(!window.rusichTeamName) return;
+  const rev=++assistantNameRevision;
+  try {
+    const name=await window.rusichTeamName();
+    if(name&&rev===assistantNameRevision) setChatAssistantName(name);
+  } catch { /* Sending an ordinary chat message must not depend on AI availability. */ }
+}
+function refreshAssistantHint() {
+  const hint=document.getElementById('chat_assistant_hint'),input=document.getElementById('chat_input');
+  if(!hint||!input) return;
+  const part=input.value.match(/(?:^|\s)@([^@\n]*)$/)?.[1];
+  hint.hidden=part===undefined||!chatAssistant.name.toLowerCase().startsWith(part.toLowerCase());
+  hint.textContent='@'+chatAssistant.name+' · ответ увидит весь чат';
+}
+const pendingAssistant=new Set();
+function insertChatAssistant() {
+  const field=document.getElementById('chat_input');
+  if(!chatAssistant.tag.test(field.value)) {
+    const part=field.value.match(/(?:^|\s)@([^@\n]*)$/)?.[1];
+    const tag='@'+chatAssistant.name+' ';
+    field.value=part!==undefined&&chatAssistant.name.toLowerCase().startsWith(part.toLowerCase())?
+      field.value.slice(0,-part.length-1)+tag:tag+field.value;
+  }
+  field.dispatchEvent(new Event('input'));
+  field.focus();field.setSelectionRange(field.value.length,field.value.length);
+}
+async function askChatAssistant(id) {
+  const user=getCurrentUser();
+  const msg=data.messages?.find(m=>m.id===id);
+  if(!user||!msg||String(msg.sender_id)!==String(user.id)||!chatAssistant.tag.test(msg.text)||pendingAssistant.has(id)) return;
+  const chatId=String(msg.chat_id);
+  const same=()=>String(getCurrentUser()?.id)===String(user.id)&&data.messages?.some(m=>m.id===id&&String(m.chat_id)===chatId);
+  pendingAssistant.add(id);
+  try {
+    if(chatId===String(_currentChatId)) renderChatMessages(chatId);
+    const {message}=await window.askRusichChat(id);
+    if(!same()||!message||message.id!=='ai_'+id||message.reply_to!==id||String(message.chat_id)!==chatId||message.sender_id!=='rusich_ai') return;
+    if(!data.messages.some(m=>m.id===message.id)) {
+      data.messages.push(message);
+      await saveData(data);
+    }
+    if(same()) renderChats();
+  } catch(e) {
+    if(same()) showToast('Нет ответа от @'+chatAssistant.name+'. '+e.message,'warn');
+  } finally {
+    pendingAssistant.delete(id);
+    if(same()&&chatId===String(_currentChatId)) renderChatMessages(chatId);
+  }
+}
 function renderChatMessages(chatId) {
   const el = document.getElementById("chat_messages"); if (!el) return;
   const user = getCurrentUser(); const myId = user ? String(user.id) : null;
@@ -411,7 +481,12 @@ function renderChatMessages(chatId) {
     const avatarHtml = senderEmp ? getAvatarHtml(senderEmp, 28) : getAvatarHtml({id: m.sender_id, name: m.sender_name || "—"}, 28);
     const replied = m.reply_to && messageById.get(String(m.reply_to));
     const quote = replied ? `<div class="chat-message-quote"><b>${escapeHtml(replied.sender_name || 'Сотрудник')}</b><span>${escapeHtml((replied.text || replied.file_name || 'Вложение').slice(0, 120))}</span></div>` : '';
-    return `${divider}<article class="chat-message ${isOwn ? 'own' : ''}">
+    const waiting=isOwn&&chatAssistant.tag.test(m.text||'')&&!messageById.has('ai_'+m.id);
+    const retry=waiting?(pendingAssistant.has(m.id)?'<small class="chat-ai-status">'+escapeHtml(chatAssistant.name)+' готовит ответ…</small>':
+      '<button class="chat-message-reply" type="button" data-id="'+escapeHtml(m.id)+'" onclick="askChatAssistant(this.dataset.id)">Повторить вопрос для @'+escapeHtml(chatAssistant.name)+'</button>'):'';
+    const bot=m.sender_id==='rusich_ai'&&m.id==='ai_'+m.reply_to;
+    return `${divider}<article class="chat-message ${isOwn ? 'own' : bot ? 'chat-ai-answer' : ''}">
+        ${retry}
         <div class="chat-message-header">${avatarHtml}<span class="chat-message-sender">${escapeHtml(m.sender_name || "—")}</span><time class="chat-message-time">${timeStr}</time></div>
         ${quote}${m.text ? `<div class="chat-message-text">${escapeHtml(m.text)}</div>` : ""}${fileHtml}
         <button type="button" class="chat-message-reply" data-message-id="${escapeHtml(m.id)}" onclick="startChatReply(this.dataset.messageId)">Ответить</button></article>`;
@@ -448,8 +523,13 @@ async function sendMessage() {
   input.value = "";
   input.style.height = "auto";
   _pendingChatFile = null; document.getElementById("chat_file_status").textContent = "";
+  refreshAssistantHint();
   try {
-    if (await persistChatMessage(msg)) showToast('Сообщение отправлено', 'success');
+    if(/(?:^|\s)@/.test(text)) await loadChatAssistantName();
+    if (await persistChatMessage(msg)) {
+      showToast('Сообщение отправлено', 'success');
+      if(chatAssistant.tag.test(msg.text||'')) void askChatAssistant(msg.id);
+    }
     else showToast('Сообщение сохранено на устройстве и будет отправлено после восстановления связи', 'warn');
   } catch (e) {
     showToast('Не удалось подтвердить сохранение. Проверьте чат перед повтором.', 'error');
@@ -468,7 +548,7 @@ async function persistChatMessage(msg) {
   const mentionedNames = new Set();
 
   while (msg.text && (match = mentionRegex.exec(msg.text)) !== null) {
-    mentionedNames.add(match[1]);
+    if(!chatAssistant.tag.test(msg.text.slice(match.index))) mentionedNames.add(match[1]);
   }
 
   // Ищем сотрудников по упомянутым именам

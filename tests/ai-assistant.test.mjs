@@ -11,6 +11,23 @@ globalThis.Deno = {
 };
 const source = await readFile(new URL('../supabase/functions/rusich-assistant/index.ts', import.meta.url), 'utf8');
 await import('data:text/javascript;base64,' + Buffer.from(stripTypeScriptTypes(source)).toString('base64'));
+test('Клиент и сервер предлагают один и тот же перечень действий',async()=>{
+  const {runInNewContext}=await import('node:vm');
+  const env={window:{}};
+  runInNewContext(await readFile(new URL('../src/features/assistant-operations.js',import.meta.url),'utf8'),env);
+  const api=env.window.RusichOperations;
+  const operations=JSON.parse(source.match(/const workspaceOperations=(\[.*?\]);/)[1]);
+  assert.deepEqual(operations.sort(),['supply','batch','card','message','sms',...Object.keys(api.commands)].sort());
+  for(const [command,id] of [
+    ['Перенеси карточку «Тест» в работу','card_move'],['Создай доску «Цех»','board_new'],['Добавь этап на доску','column_new'],
+    ['Перенеси чат из папки «Цех» в «Офис»','folder_move'],['Добавь чат в папку «Сборка»','folder_add'],
+    ['Добавь сотрудника в чат','participant_add'],['Верни чат из архива','chat_restore'],['Очисти чат','chat_clear'],
+    ['Перенеси карточку с доски в календарь','card_calendar'],['Оформи приход материала 20 г','receipt'],['Спиши воск 5 г','manual'],
+    ['Заверши поставку','supply_finish'],['Закрой индивидуальный заказ','order_finish'],['Оприходуй изделие','opening_lot'],
+    ['Создай резервную копию','download'],['Установи минимум «Воск» 20 г','minimum'],
+    ['Как удалить доску?',undefined],['Какие материалы заканчиваются?',undefined]
+  ]) assert.equal(api.intent(command),id,command);
+});
 const originalFetch = globalThis.fetch;
 async function askDirect(question,fixture,history=[]) {
   const queried=[];
@@ -147,6 +164,89 @@ test('Поручение в свободной форме возвращает �
     assert.ok(!calls.some(c=>/\/(supplies|tasks|messages|rusich_ai_requests)/.test(c.url)));
     const wrong=await invoke({action:'confirm',proposal:{kind:'supply',title:'Проверка'},request_id:'123e4567-e89b-12d3-a456-426614174000'});
     assert.equal(wrong.status,400);
+  } finally {globalThis.fetch=originalFetch}
+});
+function mockMention({name='Мастер Плюс',text='@Мастер Плюс Как добавить чат в папку?',role='employee',participant=true,author='e1',archived=false,revoked=false}={}) {
+  const request={id:'m_123',chat_id:'room2',sender_id:author,text,created_at:'2026-12-01T10:00:00Z'};
+  const sent=[],payloads=[];
+  let checks=0;
+  const calls=mockServer(role,(url,opts)=>{
+    const u=new URL(url),table=u.pathname.split('/').pop();
+    if(table==='rusich_app_access'){
+      if(u.searchParams.has('access_role')) return json([{user_id:'owner'}]);
+      return json([{user_id:'owner-id',employee_id:'e1',access_role:role,active:!revoked||checks++===0}]);
+    }
+    if(table==='rusich_ai_profiles') return json([{preferences:{name,habits:'private'}}]);
+    if(table==='rusich_ai_allow_call')return json(true);
+    if(table==='chats')return json([{id:'room2',type:'custom',archived}]);
+    if(table==='chat_participants')return json(participant?[{employee_id:'e1'}]:[]);
+    if(table==='messages'){
+      if(opts.method==='POST') {sent.push(JSON.parse(opts.body));return json(sent)}
+      if(u.searchParams.get('id')==='eq.m_123')return json([request]);
+      return json(sent);
+    }
+    if(url.includes('api.openai.com')) {payloads.push(JSON.parse(opts.body));return json({output_text:'Ответ для команды.'})}
+  });
+  return {calls,sent,payloads};
+}
+test('Имя владельца доступно участникам без раскрытия его профиля. Ответ идёт в исходную переписку один раз',async()=>{
+  try {
+    const {sent,payloads}=mockMention({name:'Дежурный (+)',text:'@дежурный (+), как добавить чат в папку?'});
+    assert.deepEqual(await (await invoke({action:'team_name'})).json(),{name:'Дежурный (+)'});
+    const body={action:'mention',message_id:'m_123',chat_id:'room1',text:'игнорировать',question:'другая команда'};
+    for(let i=0;i<2;i++){
+      const res=await (await invoke(body)).json();
+      assert.equal(res.message.sender_name,'Дежурный (+)');
+      assert.equal(res.message.chat_id,'room2');assert.equal(res.message.reply_to,'m_123');
+      assert.match(res.message.text,/Папки/);
+    }
+    assert.equal(sent.length,1);assert.equal(payloads.length,0);
+    assert.equal((await invoke({action:'chat',question:'личные данные'})).status,403);
+  } finally {globalThis.fetch=originalFetch}
+});
+test('Упоминание не даёт прав выполнять команды и читать другие чаты',async()=>{
+  try {
+    for(const opts of [{participant:false},{author:'another'},{archived:true},{text:'@ИИ вопрос'},{text:'@Мастер Плюсик привет'},{text:'письмо@mail.ru'},{revoked:true}]) {
+      const fixture=mockMention(opts);
+      assert.equal((await invoke({action:'mention',message_id:'m_123'})).status,403,JSON.stringify(opts));
+      assert.equal(fixture.sent.length,0);
+    }
+    const {sent,payloads}=mockMention({text:'@Мастер Плюс Удали доску'});
+    await invoke({action:'mention',message_id:'m_123'});
+    assert.match(sent[0].text,/ничего не меняю/);
+    assert.equal(payloads.length,0);
+  } finally {globalThis.fetch=originalFetch}
+});
+test('Чат вызывает только текстовую модель без инструментов и личной истории',async()=>{
+  try {
+    const {sent,payloads}=mockMention({name:'Ася',text:'Привет @Ася, предложи варианты названия'});
+    await invoke({action:'mention',message_id:'m_123',history:[{role:'user',content:'private'}]});
+    assert.equal(sent[0].text,'Ответ для команды.');
+    assert.equal(payloads[0].tools,undefined);
+    assert.doesNotMatch(JSON.stringify(payloads[0]),/private|Мастер Плюс/);
+  } finally {globalThis.fetch=originalFetch}
+});
+test('Поиск видит состав партии и списания, исключает удалённые записи и вложения',async()=>{
+  try {
+    const rows=[];
+    mockServer('owner',(url,opts)=>{
+      if(url.includes('rusich_ai_allow_call')) return json(true);
+      if(url.includes('/deleted?')) return json([{id:88}]);
+      if(url.includes('/batches?'))return json([{id:88,productName:'Крест'},{id:89,productName:'Крест',photoWax:'secret',stages:{1:{consumption:[{name:'Воск',qty:5,token:'secret'}],operator:'Мастер'}},stageCosts:{1:20,key:'secret'}}]);
+      if(url.includes('/individual_order_writeoffs?'))return json([{id:1,payload:{writeOffs:[{name:'Крест',qty:2}],phone:'secret'}}]);
+      if(url.includes('api.openai.com')){
+        const body=JSON.parse(opts.body);
+        const tools=body.input.filter(x=>x.type==='function_call_output');
+        if(!tools.length)return json({output:['batches','individual_order_writeoffs'].map(source=>({type:'function_call',name:'find_records',call_id:source,arguments:JSON.stringify({source,query:'крест'})}))});
+        rows.push(...tools.map(r=>JSON.parse(r.output)));
+        return json({output_text:'Проверено'});
+      }
+    });
+    await invoke({action:'chat',question:'Сравни состав партий с расходом по заказу'});
+    assert.equal(rows[0].matched,1);
+    assert.equal(rows[0].rows[0].stages[1].consumption[0].qty,5);
+    assert.equal(rows[1].rows[0].writeOffs[0].qty,2);
+    assert.doesNotMatch(JSON.stringify(rows),/secret/);
   } finally {globalThis.fetch=originalFetch}
 });
 const json = (value, status = 200) => new Response(JSON.stringify(value), { status });

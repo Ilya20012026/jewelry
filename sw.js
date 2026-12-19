@@ -1,4 +1,4 @@
-const CACHE_NAME = 'jewelry-v59';
+const CACHE_NAME = 'jewelry-v60';
 const FILES_TO_CACHE = [
   './',
   './index.html',
@@ -22,6 +22,7 @@ const FILES_TO_CACHE = [
   './src/features/calendar.js',
   './src/features/chats.js',
   './src/features/mobile-push.js',
+  './src/features/assistant-operations.js',
   './src/features/ai-assistant.js',
   './src/features/live-video.js',
   './src/features/chat-workspace.js',

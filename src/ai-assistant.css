@@ -4,6 +4,11 @@
   color: #fff; background: #922637; box-shadow: 0 5px 24px #0008;
   font: 600 14px var(--font-body, sans-serif); cursor: pointer;
 }
+.messenger-composer .action.chat-ai-insert {flex-basis:36px;background:#57232e;color:#ffe1e7;font-size:16px}
+.chat-ai-hint:not([hidden]) {display:block;text-align:left;background:#49212d;color:#ffe1e7;border:1px solid #824052;border-radius:10px;padding:10px;margin:2px 8px;overflow-wrap:anywhere}
+.chat-message.chat-ai-answer {border:1px solid #9a4657}
+.chat-ai-answer .chat-message-sender,.chat-ai-status {color:#eb9eae}
+.chat-ai-status {display:block;font-size:12px}
 body:has(.messenger-composer:focus-within) .ai-launcher {display:none}
 @media(max-width:900px) {
   body:has(#main-company.active #company-chat.active.has-active-chat) .ai-launcher {display:none}
@@ -46,6 +51,14 @@ body:has(#main-company.active #company-boards.active) .ai-launcher {bottom:6px;p
 .ai-item + .ai-item {margin-top:8px}
 .ai-editor .ai-warning {color:#ffb6b9;margin:0;overflow-wrap:anywhere}
 .ai-editor .ai-warning:empty {display:none}
+.ai-commands input {box-sizing:border-box;width:100%;font-size:16px;position:sticky;top:0;z-index:1}
+.ai-command-list {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(204px,100%),1fr));gap:7px;margin:12px 0}
+.ai-command-list strong {grid-column:1/-1;color:#ebc0c6;padding-top:10px}
+.ai-command-list button {text-align:left;min-height:44px;white-space:normal;overflow-wrap:anywhere}
+.ai-review:not(:empty) {padding:12px;border:1px solid #914354;border-radius:12px;background:#302128}
+.ai-review p {margin:6px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.ai-dialog .ai-tabs {padding:10px;gap:6px}
+.ai-dialog .ai-tabs button {font-size:13px;padding:8px;flex:auto}
 .ai-actions {display:flex;flex-wrap:wrap;gap:8px}
 .ai-actions button {flex:auto;min-height:44px}
 .ai-actions button[type=submit] {background:#922637;color:#fff}

@@ -1,5 +1,5 @@
-function addBoard() {
-  const title = document.getElementById("board_title").value.trim();
+function addBoard(draft) {
+  const title = typeof draft==='string'?draft.trim():document.getElementById("board_title").value.trim();
   if (!title) return alert("Введите название доски");
   data.boards = data.boards || [];
   data.columns = data.columns || [];
@@ -9,7 +9,7 @@ function addBoard() {
   ["К выполнению", "В работе", "Готово"].forEach(name => {
     data.columns.push({ id: uid(), board_id: boardId, name, createdAt: now, updatedAt: now });
   });
-  document.getElementById("board_title").value = "";
+  if(typeof draft!=='string') document.getElementById("board_title").value = "";
   save(); renderBoards(); showToast("✅ Доска создана", "success");
 }
 
@@ -126,8 +126,8 @@ function renderColumns(boardId, visibleTasks = data.board_tasks || []) {
   }).join("");
 }
 
-function addColumn(boardId) {
-  const name = prompt("Название колонки (например, 'Новые заказы'):");
+function addColumn(boardId,draft) {
+  const name = draft??prompt("Название колонки (например, 'Новые заказы'):");
   if (!name || !name.trim()) return;
   data.columns = data.columns || [];
   data.columns.push({ id: uid(), board_id: boardId, name: name.trim(), updatedAt: new Date().toISOString() });
@@ -136,20 +136,20 @@ function addColumn(boardId) {
   column?.scrollIntoView({block:'nearest',inline:'end'});
 }
 
-function renameBoard(boardId) {
+function renameBoard(boardId,draft) {
   const board = (data.boards || []).find(item => String(item.id) === String(boardId));
   if (!board) return;
-  const title = prompt("Название доски:", board.title || "");
+  const title = draft??prompt("Название доски:", board.title || "");
   if (!title || !title.trim()) return;
   board.title = title.trim().slice(0, 100);
   board.updatedAt = new Date().toISOString();
   save(); renderBoards();
 }
 
-function renameColumn(columnId) {
+function renameColumn(columnId,draft) {
   const column = (data.columns || []).find(item => String(item.id) === String(columnId));
   if (!column) return;
-  const name = prompt("Название этапа:", column.name || "");
+  const name = draft??prompt("Название этапа:", column.name || "");
   if (!name || !name.trim()) return;
   column.name = name.trim().slice(0, 60);
   column.updatedAt = new Date().toISOString();

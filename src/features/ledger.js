@@ -1,4 +1,4 @@
-async function openLedger(mode, key='') {
+async function openLedger(mode, key='', draft=null) {
   const A=RusichAccounting, esc=escapeHtml;
   const titles={journal:'Журнал движений',receipt:'Приход материалов',manual:'Списание материалов',
     count:'Пересчёт материалов',goods:'Пересчёт изделий',opening_lot:'Оприходование изделий',lots:'Партии и затраты'};
@@ -71,6 +71,13 @@ async function openLedger(mode, key='') {
     <p><input name="doc" placeholder="Номер документа" maxlength="100" ${add?'required':''}></p>
     <p><input name="note" placeholder="Основание операции" maxlength="500" required></p>
     <button class="action">Провести</button><p role="alert"></p></form>`;
+  if(draft&&key&&!count) {
+    if(!list.some(row=>String(row.id)===key)) {body.textContent='Позиция больше недоступна.';return}
+    find('[name=qty]').value=draft.qty;
+    find('[name=note]').value=draft.note||'';
+    find('[name=doc]').value=draft.doc||'';
+    if(find('[name=price]')) find('[name=price]').value=draft.price??'';
+  }
   find('form').onsubmit=async e=>{
     e.preventDefault();
     const f=new FormData(e.target),note=f.get('note').trim(),doc=f.get('doc').trim();

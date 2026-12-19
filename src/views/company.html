@@ -167,10 +167,12 @@
             </header>
             <div id="chat_messages" class="messenger-messages" aria-live="polite"></div>
             <div id="chat_reply_preview" class="chat-reply-preview" hidden><span id="chat_reply_text"></span><button type="button" class="chat-list-action" onclick="cancelChatReply()" aria-label="Отменить ответ">×</button></div>
+            <button type="button" class="chat-ai-hint" id="chat_assistant_hint" hidden onclick="insertChatAssistant()"></button>
             <div class="messenger-composer">
               <input id="chat_file" type="file" style="display:none" onchange="uploadChatFile(this)">
               <button class="action messenger-attach" onclick="document.getElementById('chat_file').click()" title="Прикрепить файл" aria-label="Прикрепить файл">＋</button>
-              <textarea id="chat_input" placeholder="Написать сообщение… · Enter — отправить, Shift+Enter — новая строка" rows="1" aria-label="Текст сообщения" oninput="this.style.height='auto'; this.style.height=Math.min(this.scrollHeight,144)+'px';"></textarea>
+              <button type="button" class="action chat-ai-insert" onclick="insertChatAssistant()" aria-label="Позвать помощника" disabled>@</button>
+              <textarea id="chat_input" placeholder="Сообщение…" rows="1" aria-label="Текст сообщения" oninput="refreshAssistantHint();this.style.height='auto'; this.style.height=Math.min(this.scrollHeight,144)+'px';"></textarea>
               <button id="chat_send_btn" class="action ok messenger-send" onclick="sendMessage()" aria-label="Отправить сообщение">➤</button>
             </div>
             <div id="chat_file_status" class="messenger-file-status" aria-live="polite"></div>
