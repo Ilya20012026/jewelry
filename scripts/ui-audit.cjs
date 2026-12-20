@@ -99,7 +99,7 @@ const server = http.createServer((req, res) => {
         box.querySelector('summary').click();
         box.querySelector('.custom-access').click();
         const inputs=box.querySelectorAll('fieldset input');
-        if(inputs.length!==24) throw Error('Expected 18 routes, WB and AI, got '+inputs.length);
+        if(inputs.length!==25) throw Error('Expected 19 routes, WB and AI, got '+inputs.length);
         for(const input of inputs) input.checked=['stock','ai'].includes(input.value);
         document.getElementById('edit_emp_job').value='Менеджер по продажам';
         await saveEmployeeFromModal();
@@ -120,6 +120,7 @@ const server = http.createServer((req, res) => {
         applyRoleRestrictions(owner);
         showMain('company');showCompanyTab('calendar');
       });
+      await require('./workspace-audit.cjs')(page,viewport.width);
       await page.evaluate(()=>openLedger('goods'));
       const revision=page.locator('dialog.goods-revision');
       await revision.locator('[data-i="0"]').fill('3');
@@ -137,7 +138,7 @@ const server = http.createServer((req, res) => {
         await page.screenshot({ path: path.join(process.env.UI_AUDIT_SCREENSHOTS, 'workspace-' + viewport.width + '.png') });
       }
       const routes = page.locator('.workspace-route');
-      assert.equal(await routes.count(),18);
+      assert.equal(await routes.count(),19);
       for (let i = 0; i < await routes.count(); i++) {
         if (viewport.width <= 900) await page.locator('#navigation_toggle').click();
         const button = routes.nth(i);
@@ -330,6 +331,17 @@ const server = http.createServer((req, res) => {
       await page.locator('#chat_input').fill('Проверка отправки в изолированной среде');
       await page.locator('#chat_send_btn').click();
       await page.waitForFunction(() => document.getElementById('chat_messages').textContent.includes('Проверка отправки в изолированной среде'));
+      await page.evaluate(()=>{
+        window.pinClient=window.initCloud;
+        window.initCloud=async()=>({rpc:async(name,args)=>({data:args.pin?[args.msg_id]:[]})});
+      });
+      await page.locator('#chat_messages .pin-toggle').last().click();
+      await page.locator('#chat_pins:not([hidden])').waitFor();
+      await page.locator('#chat_pins button').first().click();
+      if(process.env.DOCS_PREVIEW)await page.locator('.messenger-shell').screenshot({path:process.env.DOCS_PREVIEW+'/chat-'+viewport.width+'.png'});
+      await page.locator('#chat_pins button').last().click();
+      await page.locator('#chat_pins').waitFor({state:'hidden'});
+      await page.evaluate(()=>window.initCloud=window.pinClient);
       await page.locator('#chat_messages .chat-message-reply').last().click();
       if (!(await page.locator('#chat_reply_preview').isVisible())) fail();
       await page.locator('#chat_input').fill('Ответ проверки');

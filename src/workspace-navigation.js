@@ -75,6 +75,7 @@ function syncAccessUI(user){
     set(el,tabAllowed(key,user));set(document.getElementById(key),tabAllowed(key,user));
   }
   set(document.querySelector('.ai-launcher'),tabAllowed('ai',user));
+  if(!tabAllowed('documents',user)&&typeof documentsHub!=='undefined') documentsHub.clear();
   if(!tabAllowed('chat',user)&&typeof closeChatWindow==='function' && typeof _currentChatId!=='undefined' && _currentChatId) closeChatWindow();
   if(!tabAllowed('video',user) && document.querySelector('#video_conference_dialog[open]')) window.leaveRusichConference?.();
   if(!tabAllowed('ai',user)) document.querySelector('.ai-dialog[open]')?.close();
@@ -98,6 +99,7 @@ function syncAccessUI(user){
       ['Календарь', 'company', 'calendar', 'calendar'],
       ['Доски задач', 'company', 'boards', 'board', true],
       ['Сообщения', 'company', 'chat', 'chat'],
+      ['Документация', 'company', 'documents', 'folder'],
       ['Видеоконференция', 'video', '', 'video'],
       ['Архив чатов', 'service', 'archive_chats', 'archive', true],
     ] },
@@ -125,6 +127,7 @@ function syncAccessUI(user){
   ];
   window.employeeRoutes=groups;
   const icons = {
+    folder: '<path d="M3 5h7l2 3h9v12H3z"/>',
     calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18"/>',
     board: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16m6-16v16"/>',
     chat: '<path d="M20 11a7 7 0 0 1-7 7H8l-5 3V11a8 8 0 0 1 17 0Z"/>',
@@ -151,6 +154,7 @@ function syncAccessUI(user){
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'workspace-route';
+      button.title=label;button.setAttribute('aria-label',label);
       button.dataset.main = main;
       button.dataset.tab = tab;
       button.dataset.restricted = String(!!restricted);
@@ -177,12 +181,27 @@ function syncAccessUI(user){
   }
   function setMenu(open) {
     document.body.classList.toggle('navigation-open', open);
-    toggle.setAttribute('aria-expanded', String(open));
+    toggle.setAttribute('aria-expanded', String(wide.matches?!document.body.classList.contains('nav-compact'):open));
     backdrop.hidden = !open;
     if (open) document.getElementById('navigation_close').focus();
     else if (window.matchMedia('(max-width: 900px)').matches) toggle.focus();
   }
-  toggle.addEventListener('click', () => setMenu(true));
+  const wide=window.matchMedia('(min-width:901px)');
+  function compact(value){
+    document.body.classList.toggle('nav-compact',value);
+    const expanded=wide.matches?!value:document.body.classList.contains('navigation-open');
+    toggle.setAttribute('aria-expanded',String(expanded));
+    toggle.title=wide.matches&&expanded?'Свернуть меню':'Открыть меню';
+    toggle.setAttribute('aria-label',toggle.title);
+  }
+  try{compact(localStorage.getItem('rusich.nav.compact')==='1');}catch{compact(false);}
+  wide.addEventListener('change',()=>{setMenu(false);compact(document.body.classList.contains('nav-compact'));});
+  toggle.addEventListener('click',()=>{
+    if(!wide.matches)return setMenu(true);
+    const value=!document.body.classList.contains('nav-compact');
+    compact(value);
+    try{localStorage.setItem('rusich.nav.compact',value?'1':'0');}catch{}
+  });
   document.getElementById('navigation_close').addEventListener('click', () => setMenu(false));
   backdrop.addEventListener('click', () => setMenu(false));
   document.addEventListener('keydown', event => {

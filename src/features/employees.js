@@ -412,6 +412,8 @@ function showApp() {
 } // <-- ВОТ ЭТА СКОБКА ЗАКРЫВАЕТ ФУНКЦИЮ showApp
 
 function hideApp() {
+  if(typeof documentsHub!=="undefined") documentsHub.clear();
+  if(typeof roomPins!=="undefined") roomPins.reset();
   document.getElementById("login_screen").style.display = "flex";
   document.getElementById("login_screen").classList.remove("hidden");
   document.getElementById("app_main").style.display = "none";

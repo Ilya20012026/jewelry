@@ -209,7 +209,7 @@ function renderChats() {
     const owner = c.responsible_id && (data.employees || []).find(e => String(e.id) === String(c.responsible_id));
     const typeLabel = c.type === 'announcements' ? 'Объявления' : c.type === 'general' ? 'Общий чат' : c.type === 'task' ? (owner ? 'Ответственный: ' + owner.name : 'Обсуждение задачи') : `${participantsByChat.get(String(c.id)) || 0} участников`;
     return `<div class="chat-item ${pinned ? 'pinned' : ''} ${active ? 'active' : ''} ${unread ? 'has-unread' : ''}" role="button" tabindex="0" aria-current="${active ? 'true' : 'false'}" data-chat-id="${chatId}" onclick="openChat(this.dataset.chatId)" onkeydown="if(event.target===this&&(event.key==='Enter'||event.key===' ')){event.preventDefault();openChat(this.dataset.chatId)}">
-        <span class="chat-item-avatar" aria-hidden="true">${c.type === 'announcements' ? '◈' : c.type === 'general' ? '◎' : '✉'}</span>
+        <span class="chat-item-avatar" style="--chat-hue:${system?c.type==='announcements'?345:210:160+Array.from(chatId).reduce((n,s)=>n+s.charCodeAt(0),0)%160}" aria-hidden="true">${system?'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="'+(c.type==='announcements'?'M3 9h5l12-5v16L8 15H3z M6 15l2 6h3l-2-6':'M4 4h16v13H9l-5 4z M8 9h8 M8 13h5')+'"/></svg>':escapeHtml((c.title||'Чат').trim().split(/\s+/).slice(0,2).map(w=>Array.from(w)[0]).join('').toUpperCase())}</span>
         <span class="chat-item-info">
           <span class="chat-item-heading">${pendingChatMentions(c.id,user.id).length?'<b class="mention-badge" aria-label="Вас упомянули">@</b>':''}<span class="chat-item-title">${escapeHtml(c.title || "Без названия")}</span><time class="chat-item-time">${formatChatListTime(latest?.created_at || c.updatedAt)}</time></span>
           <span class="chat-item-preview">${escapeHtml(preview)}</span>
@@ -365,6 +365,7 @@ function openChat(chatId) {
   const activeView = document.getElementById('chat_active_view');
   if (emptyState) emptyState.style.display = 'none';
   if (activeView) activeView.style.display = 'flex';
+  document.querySelector('.chat-settings')?.removeAttribute('open');
   const title = document.getElementById("chat_title");
   if (title) title.textContent = chat.title || "Без названия";
   const linked = document.getElementById('chat_linked_task');
@@ -396,6 +397,7 @@ function openChatLinkedWork() {
 }
 
 function closeChatWindow() {
+  if(typeof roomPins!=="undefined") roomPins.reset();
   switchChatDraft(null);
   if(typeof cancelVoice==='function') cancelVoice(true);
   document.getElementById('chat_people_dialog')?.close?.();
@@ -501,7 +503,8 @@ function jumpToMention(notification) {
   }
   pane.querySelector('.mention-focus')?.classList.remove('mention-focus');
   target.classList.add('mention-focus');
-  target.scrollIntoView({block:'center',behavior:'instant'});
+  if(typeof roomPins!=='undefined') roomPins.jumpTo(id);
+  else target.scrollIntoView({block:'center',behavior:'instant'});
   if(!n.is_read) markNotificationRead(n.id);
   refreshMentionJump();
   renderChats();
@@ -580,6 +583,7 @@ function renderChatMessages(chatId) {
   const el = document.getElementById("chat_messages"); if (!el) return;
   const user = getCurrentUser(); const myId = user ? String(user.id) : null;
   const messages = (data.messages || []).filter(m => String(m.chat_id) === String(chatId)).sort((a, b) => (a.created_at ? new Date(a.created_at).getTime() : 0) - (b.created_at ? new Date(b.created_at).getTime() : 0));
+  if(typeof roomPins!=="undefined") void roomPins.sync(chatId);
   refreshMentionJump();
   const keepScroll=el.dataset.room===String(chatId)&&el.scrollHeight-el.clientHeight-el.scrollTop>60;
   const previousTop=el.scrollTop;
@@ -607,7 +611,7 @@ function renderChatMessages(chatId) {
     const senderEmp = (data.employees || []).find(emp => String(emp.id) === String(m.sender_id));
     const avatarHtml = senderEmp ? getAvatarHtml(senderEmp, 28) : getAvatarHtml({id: m.sender_id, name: m.sender_name || "—"}, 28);
     const replied = m.reply_to && messageById.get(String(m.reply_to));
-    const quote = replied ? `<div class="chat-message-quote"><b>${escapeHtml(replied.sender_name || 'Сотрудник')}</b><span>${escapeHtml((replied.text || replied.file_name || 'Вложение').slice(0, 120))}</span></div>` : '';
+    const quote = replied ? `<button type="button" class="chat-message-quote" data-id="${escapeHtml(String(replied.id))}" onclick="roomPins.jumpTo(this.dataset.id)"><b>${escapeHtml(replied.sender_name || 'Сотрудник')}</b><span>${escapeHtml((replied.text || replied.file_name || 'Вложение').slice(0, 120))}</span></button>` : '';
     const waiting=isOwn&&chatAssistant.tag.test(m.text||'')&&!messageById.has('ai_'+m.id);
     const retry=waiting?(pendingAssistant.has(m.id)?'<small class="chat-ai-status">'+escapeHtml(chatAssistant.name)+' готовит ответ…</small>':
       '<button class="chat-message-reply" type="button" data-id="'+escapeHtml(m.id)+'" onclick="askChatAssistant(this.dataset.id)">Повторить вопрос для @'+escapeHtml(chatAssistant.name)+'</button>'):'';
@@ -616,8 +620,10 @@ function renderChatMessages(chatId) {
         ${retry}
         <div class="chat-message-header">${avatarHtml}<span class="chat-message-sender">${escapeHtml(senderEmp?.job_title?employeeLabel(senderEmp):m.sender_name || "—")}</span><time class="chat-message-time">${timeStr}</time></div>
         ${quote}${m.text ? `<div class="chat-message-text">${escapeHtml(m.text)}</div>` : ""}${fileHtml}
+        <button type="button" class="chat-message-reply pin-toggle" data-id="${escapeHtml(String(m.id))}" onclick="roomPins.sync(_currentChatId,this.dataset.id)">Закрепить</button>
         <button type="button" class="chat-message-reply" data-message-id="${escapeHtml(m.id)}" onclick="startChatReply(this.dataset.messageId)">Ответить</button></article>`;
   }).join("");
+  if(typeof roomPins!=="undefined") roomPins.paint();
   if(playing.size) for(const button of el.querySelectorAll('.voice-play')) {
     const audio=playing.get(button.dataset.id);
     if(audio) button.replaceWith(audio);

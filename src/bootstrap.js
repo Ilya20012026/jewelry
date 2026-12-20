@@ -22,6 +22,8 @@
     'src/features/live-video.js',
     'src/features/chat-workspace.js',
     'src/features/voice-messages.js',
+    'src/features/chat-pins.js',
+    'src/features/documents.js',
     'src/features/chats.js',
     'src/features/boards.js',
     'src/features/notifications.js',

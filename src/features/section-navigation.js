@@ -26,6 +26,7 @@ function showCompanyTab(id, btn) {
   document.getElementById("company-" + id).classList.add("active");
   if (btn) btn.classList.add("active");
 
+  if (id === "documents") void documentsHub.open();
   if (id === "employees") renderEmployees();
   if (id === "boards") renderBoards();
 
