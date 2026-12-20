@@ -50,6 +50,7 @@ const path=require('node:path');
       if(width>800){
         await page.waitForSelector('.cal-preview',{timeout:2000});
         assert.equal(await page.locator('.cal-preview div').count(),19);
+        assert.equal(await page.locator('.cal-preview header span').innerText(),'19 задач');
         await page.mouse.move(1,1);
         await page.waitForSelector('.cal-preview',{state:'detached',timeout:1500});
       }
@@ -71,7 +72,26 @@ const path=require('node:path');
       assert.equal(await day(20).evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(35, 35, 41)');
       await day(10).press('Enter');
       assert.equal(await page.locator('#day_tasks_list .stage').count(),19);
-      await page.evaluate(()=>changeMonth(1));
+      const original=await page.evaluate(()=>data.tasks);
+      await page.evaluate(()=>{
+        data.tasks=['Пополнение: Поставка 60 штук','тест','тест 2'].map((title,id)=>({
+          title,id:id+1,type:id?'task':'restock',date_start:'2026-12-21',date_end:'2026-12-27'
+        }));
+        renderCalendar();
+      });
+      const badge=day(23).locator('.cal-extra');
+      const lower=await grid.locator('.cal-period').nth(1).boundingBox();
+      assert.ok((await badge.boundingBox()).y>=lower.y+lower.height);
+      assert.equal(await badge.textContent(),'+1 задача');
+      if(width===1280){
+        await day(23).locator('.day-number').hover();
+        await page.waitForSelector('.cal-preview',{timeout:2000});
+        if(process.env.CALENDAR_PREVIEW){
+          const rect=await day(23).boundingBox();
+          await page.screenshot({clip:{x:rect.x-8,y:rect.y-8,width:rect.width+346,height:328},path:path.join(process.env.CALENDAR_PREVIEW,'calendar-detail.png')});
+        }
+      }
+      await page.evaluate(tasks=>{ data.tasks=tasks; changeMonth(1); },original);
       assert.equal(await grid.locator('.cal-period[title=next]').count(),1);
       assert.deepEqual(errors,[]);
       console.log(width,'passed');

@@ -79,6 +79,11 @@ function openCalendarDay(date) {
     panel.scrollIntoView({block:'start',behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
 }
 
+function calendarTaskNoun(n){
+  if(n%100>=11 && n%100<=14) return 'задач';
+  return n%10===1?'задача':n%10>=2 && n%10<=4?'задачи':'задач';
+}
+
 function bindCalendarPreview(grid) {
   grid.closePreview?.();
   let active, popup, timer;
@@ -101,13 +106,15 @@ function bindCalendarPreview(grid) {
     popup=document.createElement('div');
     popup.className='cal-preview';
     popup.setAttribute('role','tooltip');
-    const heading=parseLocalDateKey(date).toLocaleDateString('ru-RU',{weekday:'short',day:'numeric',month:'long'});
-    popup.innerHTML='<strong>'+heading+' · '+tasks.length+'</strong>'+tasks.map(task=>{
+    const day=parseLocalDateKey(date);
+    const heading=day.toLocaleDateString('ru-RU',{day:'numeric',month:'long'});
+    const weekday=day.toLocaleDateString('ru-RU',{weekday:'long'});
+    popup.innerHTML='<header><strong>'+heading+'</strong><span>'+tasks.length+' '+calendarTaskNoun(tasks.length)+'</span><small>'+weekday+'</small></header>'+tasks.map(task=>{
       const name=escapeHtml(task.title||task.product_name||'Без названия');
-      const short=value=>value.slice(5,10).split('-').reverse().join('.');
+      const short=value=>parseLocalDateKey(value)?.toLocaleDateString('ru-RU',{day:'numeric',month:'short'})||value;
       const range=task.date_end>task.date_start && (!task.repeat || task.repeat==='none')
-        ? '<small>'+escapeHtml(short(task.date_start)+'–'+short(task.date_end))+'</small>':'';
-      return '<div><i class="dot '+calendarMarker(task)+'"></i><span>'+name+'</span>'+range+'</div>';
+        ? '<small>'+escapeHtml((task.date_start.slice(0,7)===task.date_end.slice(0,7)?Number(task.date_start.slice(8)):short(task.date_start))+'–'+short(task.date_end))+'</small>':'';
+      return '<div><i class="dot '+calendarMarker(task)+'"></i><span>'+name+range+'</span></div>';
     }).join('');
     document.body.append(popup);
     const r=cell.getBoundingClientRect();
@@ -183,14 +190,15 @@ function renderCalendar() {
     const label=t=>escapeHtml(t.title||t.product_name||'Без названия');
     const marks=dots.map(t=>'<span class="dot '+calendarMarker(t)+'" title="'+label(t)+'"></span>').join('');
     const more=extra+hidden;
-    const noun=more%100>=11 && more%100<=14?"задач":more%10===1?"задача":more%10>=2 && more%10<=4?"задачи":"задач";
+    const noun=calendarTaskNoun(more);
     const aria=new Date(_calYear,_calMonth,i+1).toLocaleDateString('ru-RU',{day:'numeric',month:'long',year:'numeric'})+
       ', задач '+count+(more?', ещё '+more+' скрыто':'');
     html+='<div role="button" tabindex="0" style="grid-column:'+(weekday+1)+'" data-date="'+date+'" aria-label="'+aria+'" aria-pressed="'+selected+'" '+
       (today?'aria-current="date" ':'')+'class="day'+(today?' today':'')+(selected?' selected':'')+'">'+
       '<span class="day-number">'+(i+1)+'</span>'+
+      '<span class="cal-foot"><span class="dots">'+marks+'</span>'+
       (more?'<span class="cal-extra">+'+more+'<span> '+noun+'</span></span>':'')+
-      '<span class="dots">'+marks+'</span></div>';
+      '</span></div>';
 
     if(weekday===6 || i===days.length-1){
       html+=calendarPeriods(week)+'</div>';
