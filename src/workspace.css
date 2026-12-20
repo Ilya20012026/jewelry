@@ -69,12 +69,6 @@ body { background:#101013; color:#ececf1; }
 .tabs button,.main-tabs button { text-transform:none; letter-spacing:0; }
 table th { letter-spacing:.3px; }
 .card>summary h3,.card h3 { text-transform:none !important; letter-spacing:.1px !important; }
-.calendar-grid .day:not(.empty):not(.today):not(.selected) {
-  background:#232329; color:#e4e4eb; border-color:#303037;
-}
-.calendar-grid .day:not(.today):not(.selected) .day-number { color:#e4e4eb; }
-.calendar-grid .day.selected:not(.today) { background:#38212a !important; color:#fff !important; }
-.calendar-grid .day:hover:not(.empty) { transform:none; box-shadow:none; border-color:#74505a; }
 .calendar-legend { text-transform:none; letter-spacing:0; font-size:11px; }
 #app_main input:not([type=checkbox]):not([type=radio]):not([type=file]),
 #app_main select,#app_main textarea {

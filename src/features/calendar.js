@@ -30,6 +30,53 @@ function changeMonth(delta) {
   renderCalendar();
 }
 
+function calendarMarker(task) {
+  if (task.done) return 'dot-done';
+  if (task.type==='restock') return 'dot-restock';
+  if (task.type==='new_item') return 'dot-new';
+  if (task.type==='production_task') return 'dot-production';
+  if (task.type==='supply_task') return 'dot-supply';
+  return task.repeat && task.repeat!=='none' ? 'dot-regular' : 'dot-task';
+}
+
+function calendarDays(year,month,length) {
+  const days=[];
+  const maxBars=3, maxDots=3;
+  for(let d=1;d<=length;d++){
+    const date=localDateKey(new Date(year,month,d));
+    const tasks=getTasksForDay(date).sort((a,b)=>Number(!!a.done)-Number(!!b.done)||
+      String(a.date_start).localeCompare(String(b.date_start))||
+      String(b.date_end||'').localeCompare(String(a.date_end||''))||
+      String(a.id).localeCompare(String(b.id)));
+    const bars=Array(maxBars).fill(null), dots=[], waiting=[];
+    const previous=days.at(-1)?.bars;
+    for(const task of tasks){
+      // A repeated event is a separate occurrence, even if its template has an end date.
+      if ((task.repeat && task.repeat!=='none') || !(task.date_end>task.date_start)){
+        if(dots.length<maxDots) dots.push(task);
+        continue;
+      }
+      const lane=previous?.findIndex(t=>t && String(t.id)===String(task.id))??-1;
+      if(lane>=0) bars[lane]=task;
+      else waiting.push(task);
+    }
+    for(const task of waiting){
+      const lane=bars.indexOf(null);
+      if(lane<0) break;
+      bars[lane]=task;
+    }
+    days.push({date,bars,dots,count:tasks.length,extra:tasks.length-dots.length-bars.filter(Boolean).length});
+  }
+  return days;
+}
+
+function openCalendarDay(date) {
+  selectDay(date);
+  const panel=document.getElementById('day_tasks_card');
+  if(panel && panel.getBoundingClientRect().top>window.innerHeight-135)
+    panel.scrollIntoView({block:'start',behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+}
+
 function renderCalendar() {
   const title = document.getElementById("calendar_title");
   if (!title) return;
@@ -47,31 +94,42 @@ function renderCalendar() {
   ["Пн","Вт","Ср","Чт","Пт","Сб","Вс"].forEach(d => { html += `<div class="day-name">${d}</div>`; });
   for (let i = 0; i < startWeekday; i++) { html += `<div class="day empty"></div>`; }
 
-  for (let d = 1; d <= daysInMonth; d++) {
-    const dateStr = _calYear + "-" + String(_calMonth+1).padStart(2,"0") + "-" + String(d).padStart(2,"0");
-    const tasks = getTasksForDay(dateStr);
-           const dots = tasks.map(t => {
-        let cls = "dot-task";
-        if (t.done) {
-          cls = "dot-done";
-        } else {
-          if (t.type === "restock") cls = "dot-restock";
-          if (t.type === "new_item") cls = "dot-new";
-          if (t.type === "production_task") cls = "dot-production";
-          if (t.type === "supply_task") cls = "dot-supply";
-          if (t.type === "task" && t.repeat && t.repeat !== "none") cls = "dot-regular";
-        }
-        return `<span class="dot ${cls}"></span>`;
-      }).join("");
-
-    const isToday = dateStr === todayStr;
-    const isSelected = dateStr === _calSelectedDay;
-    html += `<div class="day ${isToday?'today':''} ${isSelected?'selected':''}" onclick="selectDay('${dateStr}')">
-      <div class="day-number">${d}</div>
-      <div class="dots">${dots}</div>
-    </div>`;
-  }
-  grid.innerHTML = html;
+  const days=calendarDays(_calYear,_calMonth,daysInMonth);
+  days.forEach(({date,bars,dots,count,extra},i)=>{
+    const weekday=(startWeekday+i)%7;
+    const today=date===todayStr, selected=date===_calSelectedDay;
+    const label=t=>escapeHtml(t.title||t.product_name||'Без названия');
+    const strips=bars.map((task,lane)=>{
+      if(!task) return '';
+      const adjacent=offset=>String(days[i+offset]?.bars[lane]?.id)===String(task.id);
+      const left=weekday>0 && adjacent(-1);
+      const right=weekday<6 && adjacent(1);
+      const edges=(left?' join-left':date===task.date_start?' start':' continued')+
+        (right?' join-right':date===task.date_end?' end':' continues');
+      return '<span class="cal-bar '+calendarMarker(task)+edges+'" style="--lane:'+lane+'" title="'+label(task)+'"></span>';
+    }).join('');
+    const marks=dots.map(t=>'<span class="dot '+calendarMarker(t)+'" title="'+label(t)+'"></span>').join('');
+    const aria=new Date(_calYear,_calMonth,i+1).toLocaleDateString('ru-RU',{day:'numeric',month:'long',year:'numeric'})+
+      ', задач '+count+(extra?', ещё '+extra+' скрыто':'');
+    html+='<div role="button" tabindex="0" data-date="'+date+'" aria-label="'+aria+'" aria-pressed="'+selected+'" '+
+      (today?'aria-current="date" ':'')+'class="day'+(today?' today':'')+(selected?' selected':'')+'">'+
+      '<span class="day-number">'+(i+1)+'</span>'+
+      (extra?'<span class="cal-extra" title="Ещё задач: '+extra+'">+'+(extra>99?'99…':extra)+'</span>':'')+
+      strips+'<span class="dots">'+marks+'</span></div>';
+  });
+  const focusDate=grid.contains(document.activeElement)?document.activeElement.dataset.date:null;
+  grid.innerHTML=html;
+  grid.onclick=event=>{
+    const day=event.target.closest('[data-date]');
+    if(day) openCalendarDay(day.dataset.date);
+  };
+  grid.onkeydown=event=>{
+    if(event.target.dataset.date && (event.key==='Enter'||event.key===' ')){
+      event.preventDefault();
+      openCalendarDay(event.target.dataset.date);
+    }
+  };
+  if(focusDate) grid.querySelector('[data-date="'+focusDate+'"]')?.focus({preventScroll:true});
 }
 
 function getTasksForDay(dateStr) {
@@ -146,18 +204,17 @@ function renderDayTasks(dateStr) {
 
   const tasks = getTasksForDay(dateStr);
   const [y, m, d] = dateStr.split("-");
-  title.textContent = `${d}.${m}.${y} — задачи`;
+  title.textContent = `${d}.${m}.${y} · Задачи (${tasks.length})`;
 
   if (tasks.length === 0) {
     list.innerHTML = `<p class="hint">На этот день задач нет.</p>`;
   } else {
     list.innerHTML = tasks.map(t => {
-      let typeLabel = "ЗАДАЧА", typeCls = "dot-task";
-      if (t.type === "restock")  { typeLabel = "ПОПОЛНЕНИЕ"; typeCls = "dot-restock"; }
-      if (t.type === "new_item") { typeLabel = "НОВАЯ ПОЗИЦИЯ"; typeCls = "dot-new"; }
-      if (t.type === "production_task") { typeLabel = "ПРОИЗВОДСТВО"; typeCls = "dot-production"; }
-      if (t.type === "supply_task") { typeLabel = "ПОСТАВКА"; typeCls = "dot-supply"; }
-      if (t.type === "task" && t.repeat && t.repeat !== "none") { typeCls = "dot-regular"; }
+      let typeLabel = "ЗАДАЧА";
+      if (t.type === "restock")  { typeLabel = "ПОПОЛНЕНИЕ"; }
+      if (t.type === "new_item") { typeLabel = "НОВАЯ ПОЗИЦИЯ"; }
+      if (t.type === "production_task") { typeLabel = "ПРОИЗВОДСТВО"; }
+      if (t.type === "supply_task") { typeLabel = "ПОСТАВКА"; }
       const done = t.done ? "text-decoration:line-through;opacity:0.5;" : "";
       let repeatText = "";
       if (t.repeat && t.repeat !== "none") {
@@ -183,7 +240,7 @@ function renderDayTasks(dateStr) {
       }
 
       return `<div class="stage" style="${done}">
-        <div class="stage-title"><span class="dot ${typeCls}"></span> ${typeLabel}: ${escapeHtml(t.title || t.product_name || "Без названия")}${repeatText} ${t.qty ? " × " + t.qty + " шт" : ""}</div>
+        <div class="stage-title"><span class="dot ${calendarMarker(t)}"></span> ${typeLabel}: ${escapeHtml(t.title || t.product_name || "Без названия")}${repeatText} ${t.qty ? " × " + t.qty + " шт" : ""}</div>
         <div class="stage-info">${t.date_start}${t.date_end && t.date_end !== t.date_start ? " — " + t.date_end : ""} ${t.responsible ? " • Ответственный: " + escapeHtml(t.responsible) : ""}</div>
         ${t.note ? `<div class="stage-info">💬 ${escapeHtml(t.note)}</div>` : ""}
         ${t.batch_created ? `<div class="stage-info">📦 Партия создана в производстве</div>` : ""}
