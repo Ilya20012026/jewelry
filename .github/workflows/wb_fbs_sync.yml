@@ -1,11 +1,12 @@
 name: WB FBS New Orders Sync
 
 on:
+  push:
+    branches: [main]
+    paths: ['wb_api.py', '.github/workflows/wb_fbs_sync.yml']
   schedule:
-    # Marketplace orders arrive as soon as WB assembles an FBS order.
-    # Repeated read-only imports are idempotent and let the app create the
-    # matching calendar task without waiting for a manual Actions run.
-    - cron: '*/15 * * * *'
+    # Avoid the start of the hour. History fills gaps after delayed runs.
+    - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
 
 permissions:
