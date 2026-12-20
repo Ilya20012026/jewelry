@@ -46,7 +46,9 @@ function validEndpoint(value: unknown): value is string {
     const url = new URL(value);
     const host = url.hostname;
     return url.protocol === "https:" && !url.username && !url.password && !url.port &&
-      (host === "fcm.googleapis.com" || host.endsWith(".push.apple.com") ||
+      (host === "fcm.googleapis.com" ||
+       (host === "jmt17.google.com" && /^\/fcm\/send\/[A-Za-z0-9_:\-]+$/.test(url.pathname) && !url.search && !url.hash) ||
+       host.endsWith(".push.apple.com") ||
        host === "updates.push.services.mozilla.com" || host.endsWith(".notify.windows.com"));
   } catch { return false; }
 }

@@ -44,6 +44,14 @@ test('push validates session and employee before registering, testing or revokin
   assert.equal(await call('subscribe','emp','valid',{...subscription,endpoint:'https://unknown.example/'}),400);
   assert.equal(registered,undefined);
   assert.equal(await call('test'),404);
+  const chromium = {...subscription, endpoint:'https://jmt17.google.com/fcm/send/demo:token_123'};
+  for (const endpoint of ['https://jmt17.google.com/other','https://jmt17.google.com.invalid/fcm/send/demo',
+    'https://jmt17.google.com/fcm/send/demo?route=other','http://jmt17.google.com/fcm/send/demo']) {
+    assert.equal(await call('subscribe','emp','valid',{...subscription,endpoint}),400);
+  }
+  assert.equal(await call('subscribe','emp','valid',chromium),200);
+  assert.equal(registered.endpoint,chromium.endpoint);
+  assert.equal(await call('unsubscribe','emp','valid',chromium),200);
   assert.equal(await call('subscribe'),200);
   assert.equal(registered.employee_id,'emp');
   assert.equal(await call('test'),200);
