@@ -73,7 +73,8 @@ async function initApp() {
         if (typeof _currentChatId !== 'undefined' && _currentChatId) { renderChatMessages(_currentChatId); renderChatParticipants(_currentChatId); }
         renderChats();
       }
-          if (table === 'notifications') {
+      if (table === 'notifications') {
+        renderChats();
         renderNotifications();
 
         // Показываем всплывашку, если пришло новое уведомление для нас

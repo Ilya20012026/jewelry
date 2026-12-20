@@ -90,6 +90,17 @@ const server = http.createServer((req, res) => {
       const missing = await page.evaluate(names => names.filter(n => typeof window[n] !== 'function'), names);
       console.log('Handlers', names.length, 'missing', missing);
       if (missing.length) fail();
+      await page.evaluate(()=>openLedger('goods'));
+      const revision=page.locator('dialog.goods-revision');
+      await revision.locator('[data-i="0"]').fill('3');
+      assert.match(await revision.locator('[role=status]').innerText(),/недостача −2/);
+      await revision.locator('[type=search]').fill('нет такой партии');
+      assert.equal(await revision.locator('[data-i="0"]').isVisible(),false);
+      await revision.locator('[type=search]').fill('b1');
+      assert.equal(await revision.locator('[data-i="0"]').inputValue(),'3');
+      assert.ok(await revision.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      await revision.getByRole('button',{name:'Закрыть'}).click();
+      assert.equal(await page.evaluate(()=>data.stock[0].remaining),5);
       const checks = [];
       if (process.env.UI_AUDIT_SCREENSHOTS) {
         fs.mkdirSync(process.env.UI_AUDIT_SCREENSHOTS, { recursive: true });
@@ -277,6 +288,15 @@ const server = http.createServer((req, res) => {
         await page.screenshot({ path: path.join(process.env.UI_AUDIT_SCREENSHOTS, `chat-${viewport.width}.png`) });
       }
       await page.evaluate(() => { window.initCloud = async () => ({ from: () => ({ upsert: async () => ({ error: null }) }) }); });
+      await page.evaluate(()=>{
+        data.notifications.push({id:'local-mention',type:'chat_mention',user_id:'audit-user',created_at:new Date().toISOString(),
+          link:'chat:audit-chat-20:audit-msg',title:'Упоминание',text:'Тест',is_read:false});
+        renderChats();
+      });
+      await page.locator('#chat_mention_jump').click();
+      assert.equal(await page.locator('article.mention-focus').getAttribute('data-msg'),'audit-msg');
+      await page.locator('.chat-ai-insert').click();
+      assert.match(await page.locator('#chat_input').inputValue(),/^@/);
       await page.locator('#chat_input').fill('Проверка отправки в изолированной среде');
       await page.locator('#chat_send_btn').click();
       await page.waitForFunction(() => document.getElementById('chat_messages').textContent.includes('Проверка отправки в изолированной среде'));

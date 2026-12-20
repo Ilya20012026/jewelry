@@ -70,7 +70,7 @@ function renderNotifications() {
   listEl.innerHTML = notifications.map(n => {
     const timeAgo = getTimeAgo(new Date(n.created_at));
     return `
-      <div class="notification-item ${n.is_read ? '' : 'unread'}" onclick="handleNotificationClick('${n.id}')">
+      <div class="notification-item ${n.is_read ? '' : 'unread'}" data-id="${escapeHtml(String(n.id))}" onclick="handleNotificationClick(this.dataset.id)">
         <div class="notification-title">${escapeHtml(n.title)}</div>
         <div class="notification-text">${escapeHtml(n.text)}</div>
         <div class="notification-time">${timeAgo}</div>
@@ -130,6 +130,10 @@ async function markNotificationRead(id) {
   if (!notification) return;
 
   notification.is_read = true;
+  if (notification.type==='chat_mention' && typeof refreshMentionJump==='function') {
+    refreshMentionJump();
+    renderChats();
+  }
   notification.updatedAt = new Date().toISOString();
 
   save(true);
@@ -147,6 +151,7 @@ async function markAllNotificationsRead() {
     notification.is_read = true;
     notification.updatedAt = new Date().toISOString();
   }
+  if (typeof refreshMentionJump==='function') { refreshMentionJump(); renderChats(); }
 
   save(true);
 
@@ -155,7 +160,13 @@ async function markAllNotificationsRead() {
 
 function handleNotificationClick(notifId) {
   const notification = (data.notifications || []).find(n => String(n.id) === String(notifId));
-  if (!notification) return;
+  if (!notification || String(notification.user_id)!==String(getCurrentUser()?.id)) return;
+  if(notification.type==='chat_mention' && notification.link?.startsWith('chat:') && notification.link.lastIndexOf(':')>4){
+    closeNotifications();
+    openChat(notification.link.slice(5,notification.link.lastIndexOf(':')));
+    jumpToMention(notification);
+    return;
+  }
 
   // Помечаем прочитанным
   markNotificationRead(notifId);

@@ -446,3 +446,18 @@ table th { letter-spacing:.3px; }
 #batch_return button {width:auto;min-height:44px;margin:0;padding:10px 12px;white-space:normal}
 #batch_return [hidden] {display:none!important}
 @media(max-width:500px){#batch_return button {width:100%}#active_batches .stage-title>div:has([onclick^="openBatchReturn"]) {grid-template-columns:1fr}}
+.mention-badge {flex:none;display:inline-grid;place-items:center;width:23px;height:23px;border-radius:50%;background:#a9203b;color:white;font-weight:bold}
+#chat_mention_jump:not([hidden]) {align-self:flex-end;margin:4px 10px;min-height:40px;width:auto;background:#99203a;color:white}
+#chat_person_hints:not([hidden]) {flex:none;max-height:min(24vh,180px);overflow:auto;background:var(--card);padding:4px 8px;border-top:1px solid #884957}
+#chat_person_hints button {display:block;background:transparent;color:inherit;width:100%;text-align:left;padding:10px;min-height:42px;overflow-wrap:anywhere;border:0}
+#chat_person_hints button:is(:focus,:hover) {background:#a9203b33}
+#chat_person_hints[hidden],#chat_mention_jump[hidden],.goods-revision [hidden] {display:none!important}
+#chat_messages article.mention-focus {outline:2px solid #e95c79;outline-offset:-2px;background:#a9203b24}
+.goods-revision form {display:grid;gap:8px;min-width:0}
+.goods-revision form p {margin:0;display:grid;gap:8px}
+.goods-revision input {min-width:0;width:100%;margin:0}
+.goods-revision form label {display:grid;grid-template-columns:minmax(0,1fr) 90px 94px;align-items:center;gap:8px;padding:12px;border:1px solid #8885;border-radius:12px;margin:0;overflow-wrap:anywhere}
+.goods-revision small {display:block;opacity:.8;margin-top:4px}
+.goods-revision output {text-align:right}
+.goods-revision [role=status] {font-size:14px;padding:10px;background:#b44a6022;border-radius:10px}
+@media(max-width:560px){.goods-revision form label {grid-template-columns:minmax(0,1fr) 86px}.goods-revision output{grid-column:1/-1;font-size:13px}.goods-revision h2{clear:both;padding-top:10px;font-size:19px}}

@@ -1,7 +1,7 @@
 async function openLedger(mode, key='', draft=null) {
   const A=RusichAccounting, esc=escapeHtml;
   const titles={journal:'Журнал движений',receipt:'Приход материалов',manual:'Списание материалов',
-    count:'Пересчёт материалов',goods:'Пересчёт изделий',opening_lot:'Оприходование изделий',lots:'Партии и затраты'};
+    count:'Пересчёт материалов',goods:'Ревизия готовых изделий',opening_lot:'Оприходование изделий',lots:'Партии и затраты'};
   const admin=()=>getCurrentUser()?.role==='admin';
   const restricted=['manual','count','goods','opening_lot'].includes(mode);
   if(restricted&&!admin()) return showToast('Нужны права администратора','warn');
@@ -62,6 +62,11 @@ async function openLedger(mode, key='', draft=null) {
   const count=['count','goods'].includes(mode), add=mode==='opening_lot', receipt=mode==='receipt';
   const table=add?'products':mode==='goods'?'stock':'materials';
   const list=syncCopy(data[table].filter(r=>!r.infinite));
+  if(mode==='goods'&&!list.length){
+    body.innerHTML='<p>На складе нет партий. Если при ревизии нашли изделия, оприходуйте их отдельной партией с указанием себестоимости.</p><button class="action">Оприходовать партию</button>';
+    find('button').onclick=()=>{box.close();openLedger('opening_lot')};
+    return;
+  }
   if(!list.length){body.textContent='Нет доступных позиций';return}
   const name=r=>esc(r.name||r.productName)+' · '+esc(r.batchId||r.unit||r.id);
   body.innerHTML=`<form>${count?'<p>Укажите фактические остатки. Пустые строки будут пропущены.</p>'+list.map((r,i)=>`<label style="display:block;margin:10px 0">${name(r)} · учёт ${esc(r.remaining??r.stock)} <input type="number" min="0" step="${mode==='goods'?1:0.001}" data-i="${i}" placeholder="Факт"></label>`).join(''):
@@ -71,6 +76,37 @@ async function openLedger(mode, key='', draft=null) {
     <p><input name="doc" placeholder="Номер документа" maxlength="100" ${add?'required':''}></p>
     <p><input name="note" placeholder="Основание операции" maxlength="500" required></p>
     <button class="action">Провести</button><p role="alert"></p></form>`;
+  if(mode==='goods'){
+    box.classList.add('goods-revision');
+    const form=find('form'), inputs=[...form.querySelectorAll('[data-i]')];
+    find('p').innerHTML='<input type="search" aria-label="Поиск по ревизии" placeholder="Артикул, изделие или партия"><small>Введите факт по партиям. Пустые строки не меняют склад. Ноль спишет остаток партии.</small><strong role="status"></strong>';
+    const search=find('[type=search]'), summary=find('[role=status]');
+    const rows=inputs.map((input,i)=>{
+      const r=list[i], label=input.parentElement;
+      const article=(data.products||[]).find(p=>String(p.id)===String(r.productId))?.article||'';
+      const name=[article,r.productName].filter(Boolean).join(' · ');
+      label.removeAttribute('style');
+      label.innerHTML='<span><b>'+esc(name)+'</b><small>Партия '+esc(String(r.batchId||r.id))+' · учёт '+esc(String(r.remaining))+' шт.</small></span><output></output>';
+      input.setAttribute('aria-label','Факт · '+name+' · '+(r.batchId||r.id));
+      input.inputMode='numeric';
+      label.insertBefore(input,label.lastChild);
+      return {label,input,r,out:label.lastChild};
+    });
+    function refresh(){
+      let checked=0,plus=0,minus=0;
+      const q=search.value.trim().toLowerCase();
+      for(const {label,input,r,out} of rows){
+        label.hidden=!label.firstChild.textContent.toLowerCase().includes(q);
+        const line=input.value!==''&&A.countLine('stock',r,+input.value);
+        out.textContent=input.validity.badInput?'Ошибка':!input.value?'—':!line?'Ошибка':line.diff===0?'Сходится':(line.diff>0?'+':'')+line.diff+' шт.';
+        if(line){checked++;plus+=Math.max(0,line.diff);minus+=Math.max(0,-line.diff)}
+      }
+      summary.textContent='Всего проверено '+checked+' из '+rows.length+' · излишек +'+plus+' · недостача −'+minus+' шт.';
+    }
+    form.addEventListener('input',refresh);refresh();
+    find('[name=note]').value='Ревизия готовых изделий';
+    find('button').textContent='Проверить и провести';
+  }
   if(draft&&key&&!count) {
     if(!list.some(row=>String(row.id)===key)) {body.textContent='Позиция больше недоступна.';return}
     find('[name=qty]').value=draft.qty;
@@ -102,7 +138,7 @@ async function openLedger(mode, key='', draft=null) {
       const {qty,diff,change,total}=line;
       const value=receipt?A.materialCost(q,price):change;
       if(value===null) return warn('Проверьте цену');
-      preview.push((r.name||r.productName)+' '+(diff>0?'+':'')+diff+' · '+value+' ₽');
+      preview.push((r.name||r.productName)+(mode==='goods'?' · партия '+(r.batchId||r.id)+' · '+line.old+' → '+qty+' шт.':'')+' '+(diff>0?'+':'')+diff+' · '+value+' ₽');
       actions.push(()=>{
         if(table==='stock'){
           r.remaining=qty;r.remainingValue=total;

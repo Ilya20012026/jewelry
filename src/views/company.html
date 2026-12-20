@@ -164,12 +164,14 @@
               <button class="action danger master-hidden chat-header-action" onclick="requestChatDestruction('delete')" title="Удалить чат" aria-label="Удалить чат">×</button>
             </header>
             <div id="chat_messages" class="messenger-messages" aria-live="polite"></div>
+            <button type="button" class="action" id="chat_mention_jump" hidden onclick="jumpToMention()"></button>
             <div id="chat_reply_preview" class="chat-reply-preview" hidden><span id="chat_reply_text"></span><button type="button" class="chat-list-action" onclick="cancelChatReply()" aria-label="Отменить ответ">×</button></div>
-            <button type="button" class="chat-ai-hint" id="chat_assistant_hint" hidden onclick="insertChatAssistant()"></button>
+            <div id="chat_person_hints" hidden aria-label="Участники для упоминания"></div>
+            <button type="button" class="chat-ai-hint" id="chat_assistant_hint" hidden></button>
             <div class="messenger-composer">
               <input id="chat_file" type="file" style="display:none" onchange="uploadChatFile(this)">
               <button class="action messenger-attach" onclick="document.getElementById('chat_file').click()" title="Прикрепить файл" aria-label="Прикрепить файл">＋</button>
-              <button type="button" class="action chat-ai-insert" onclick="insertChatAssistant()" aria-label="Позвать помощника" disabled>@</button>
+              <button type="button" class="action chat-ai-insert" onclick="beginChatMention()" aria-label="Отметить участника или помощника">@</button>
               <textarea id="chat_input" placeholder="Сообщение…" rows="1" aria-label="Текст сообщения" oninput="refreshAssistantHint();this.style.height='auto'; this.style.height=Math.min(this.scrollHeight,144)+'px';"></textarea>
               <button type="button" class="action" onclick="startVoice()" id="chat_voice_start" aria-label="Записать голосовое" title="Записать голосовое"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3"/></svg></button>
               <button id="chat_send_btn" class="action ok messenger-send" onclick="sendMessage()" aria-label="Отправить сообщение">➤</button>

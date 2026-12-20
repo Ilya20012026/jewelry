@@ -129,6 +129,7 @@ function formatChatListTime(value) {
 let _chatListScrollTop = 0;
 
 function renderChats() {
+  refreshMentionJump();
   const listEl = document.getElementById("chats_list");
   if (!listEl) return;
   if (listEl.getClientRects().length) _chatListScrollTop = listEl.scrollTop;
@@ -177,7 +178,7 @@ function renderChats() {
   chats = chats.filter(chat => {
     const messages = messagesByChat.get(String(chat.id)) || [];
     const unread = countUnreadChatMessages(chat.id, messages, user.id, readState);
-    if (_chatFilter === 'unread' && !unread) return false;
+    if (_chatFilter === 'unread' && !unread && !pendingChatMentions(chat.id,user.id).length) return false;
     if (_chatFilter === 'pinned' && systemChatRank(chat)===2 && !pinnedIds.has(String(chat.id))) return false;
     if (isAdmin && chatResponsibleFilter && (chat.type !== 'task' ||
       (chatResponsibleFilter === 'unassigned' ? !!chat.responsible_id : String(chat.responsible_id || '') !== chatResponsibleFilter))) return false;
@@ -210,7 +211,7 @@ function renderChats() {
     return `<div class="chat-item ${pinned ? 'pinned' : ''} ${active ? 'active' : ''} ${unread ? 'has-unread' : ''}" role="button" tabindex="0" aria-current="${active ? 'true' : 'false'}" data-chat-id="${chatId}" onclick="openChat(this.dataset.chatId)" onkeydown="if(event.target===this&&(event.key==='Enter'||event.key===' ')){event.preventDefault();openChat(this.dataset.chatId)}">
         <span class="chat-item-avatar" aria-hidden="true">${c.type === 'announcements' ? '◈' : c.type === 'general' ? '◎' : '✉'}</span>
         <span class="chat-item-info">
-          <span class="chat-item-heading"><span class="chat-item-title">${escapeHtml(c.title || "Без названия")}</span><time class="chat-item-time">${formatChatListTime(latest?.created_at || c.updatedAt)}</time></span>
+          <span class="chat-item-heading">${pendingChatMentions(c.id,user.id).length?'<b class="mention-badge" aria-label="Вас упомянули">@</b>':''}<span class="chat-item-title">${escapeHtml(c.title || "Без названия")}</span><time class="chat-item-time">${formatChatListTime(latest?.created_at || c.updatedAt)}</time></span>
           <span class="chat-item-preview">${escapeHtml(preview)}</span>
           <span class="chat-item-meta">${escapeHtml(typeLabel)}${msgCount ? ` · ${msgCount} сообщ.` : ''}</span>
         </span>
@@ -356,6 +357,7 @@ function openChat(chatId) {
   if (chatWindow) chatWindow.style.display = '';
   if (typeof switchChatDraft === 'function') switchChatDraft(chatId);
   _currentChatId = String(chatId);
+  if (typeof refreshAssistantHint==='function') refreshAssistantHint();
   if(typeof loadChatAssistantName==='function') void loadChatAssistantName();
   document.getElementById('company-chat')?.classList.add('has-active-chat');
   const emptyState = document.getElementById('chat_empty_state');
@@ -428,7 +430,7 @@ function setChatAssistantName(name) {
   if(input) input.placeholder='Сообщение или @'+chatAssistant.name+'…';
   if(btn) {
     btn.disabled=false;
-    btn.title='Спросить @'+chatAssistant.name+' в этом чате';
+    btn.title='Отметить сотрудника или позвать @'+chatAssistant.name;
     btn.setAttribute('aria-label',btn.title);
   }
   refreshAssistantHint();
@@ -441,12 +443,101 @@ async function loadChatAssistantName(){
     if(name&&rev===assistantNameRevision) setChatAssistantName(name);
   } catch { /* Sending an ordinary chat message must not depend on AI availability. */ }
 }
+function mentionPeople(chatId, senderId=getCurrentUser()?.id) {
+  const chat=(data.chats||[]).find(c=>String(c.id)===String(chatId));
+  if(!chat) return [];
+  const members=new Set((data.chat_participants||[]).filter(p=>String(p.chat_id)===String(chatId)).map(p=>String(p.employee_id)));
+  const people=(data.employees||[]).filter(e=>e.name?.trim() && (systemChatRank(chat)<2 || members.has(String(e.id))));
+  const names=people.map(e=>e.name.trim().replace(/\s+/g,' '));
+  const keys=names.map(n=>n.toLowerCase());
+  return people.map((e,i)=>{
+    const duplicate=keys.indexOf(keys[i])!==keys.lastIndexOf(keys[i]);
+    const label=names[i]+(duplicate?' ('+e.id+')':'');
+    // A name shared with the bot must not trigger both recipients.
+    return {id:e.id,label:chatAssistant.tag.test('@'+label)?'Сотрудник · '+label:label};
+  }).filter(e=>String(e.id)!==String(senderId));
+}
+function mentionTargets(msg) {
+  const text=String(msg.text||'').toLowerCase().replace(/\s+/g,' ');
+  if(!text.includes('@')) return [];
+  const choices=mentionPeople(msg.chat_id,msg.sender_id).sort((a,b)=>b.label.length-a.label.length);
+  const targets=new Set();
+  for(const match of text.matchAll(/(?:^|\s)@/g)) {
+    const tail=text.slice(match.index+match[0].length);
+    if(chatAssistant.tag.test('@'+tail)) continue;
+    const found=choices.find(({label})=>tail.startsWith(label.toLowerCase())&&/^(?:$|[\s,.:;!?])/u.test(tail.slice(label.length)));
+    if(found) targets.add(found.id);
+  }
+  return [...targets];
+}
+function pendingChatMentions(chatId,userId) {
+  const prefix='chat:'+chatId+':';
+  return (data.notifications||[]).filter(n=>n.type==='chat_mention'&&!n.is_read&&String(n.user_id)===String(userId)&&n.link?.startsWith(prefix)&&n.link.lastIndexOf(':')===prefix.length-1)
+    .sort((a,b)=>String(a.created_at).localeCompare(String(b.created_at)));
+}
+function refreshMentionJump() {
+  const button=document.getElementById('chat_mention_jump');
+  if(!button) return;
+  const pending=pendingChatMentions(_currentChatId,getCurrentUser()?.id);
+  button.hidden=!pending.length;
+  button.textContent='@  К упоминанию · '+pending.length;
+}
+function jumpToMention(notification) {
+  const user=getCurrentUser();
+  const n=notification||pendingChatMentions(_currentChatId,user?.id)[0];
+  if(!user||!n||String(n.user_id)!==String(user.id)) return;
+  const prefix='chat:'+_currentChatId+':';
+  if(!n.link?.startsWith(prefix)) return;
+  const id=n.link.slice(prefix.length);
+  const pane=document.getElementById('chat_messages');
+  const target=Array.from(pane.querySelectorAll('article[data-msg]')).find(el=>el.dataset.msg===id);
+  if(!target) {
+    if((data.messages||[]).some(m=>String(m.id)===id && String(m.chat_id)===String(_currentChatId))){
+      renderChatMessages(_currentChatId);
+      if(Array.from(pane.querySelectorAll('article[data-msg]')).some(el=>el.dataset.msg===id)) return jumpToMention(n);
+    }
+    return showToast('Сообщение ещё не загружено или удалено. Обновите чат.','warn');
+  }
+  pane.querySelector('.mention-focus')?.classList.remove('mention-focus');
+  target.classList.add('mention-focus');
+  target.scrollIntoView({block:'center',behavior:'instant'});
+  if(!n.is_read) markNotificationRead(n.id);
+  refreshMentionJump();
+  renderChats();
+}
+function beginChatMention(){
+  const input=document.getElementById('chat_input');
+  if(!mentionPeople(_currentChatId).length) return insertChatAssistant();
+  const start=input.selectionStart;
+  input.setRangeText((start&&!/\s$/.test(input.value.slice(0,start))?' ':'')+'@',start,input.selectionEnd,'end');
+  input.focus();input.dispatchEvent(new Event('input'));
+}
 function refreshAssistantHint() {
   const hint=document.getElementById('chat_assistant_hint'),input=document.getElementById('chat_input');
   if(!hint||!input) return;
-  const part=input.value.match(/(?:^|\s)@([^@\n]*)$/)?.[1];
-  hint.hidden=part===undefined||!chatAssistant.name.toLowerCase().startsWith(part.toLowerCase());
-  hint.textContent='@'+chatAssistant.name+' · ответ увидит весь чат';
+  const end=input.selectionStart??input.value.length;
+  const part=input.value.slice(0,end).match(/(?:^|\s)@([^@\n]*)$/)?.[1];
+  const menu=document.getElementById('chat_person_hints');
+  hint.hidden=true;
+  if(menu){menu.hidden=true;menu.replaceChildren();}
+  if(part===undefined||/\s$/.test(part)) return;
+  const search=part.toLowerCase();
+  hint.hidden=!chatAssistant.name.toLowerCase().startsWith(search);
+  hint.textContent='@'+chatAssistant.name+' · помощник';
+  const choose=name=>{
+    input.setRangeText('@'+name+' ',end-part.length-1,end,'end');
+    input.focus();input.dispatchEvent(new Event('input'));
+  };
+  hint.onclick=()=>choose(chatAssistant.name);
+  if(!menu) return;
+  for(const person of mentionPeople(_currentChatId)){
+    if(!person.label.toLowerCase().includes(search)) continue;
+    const option=document.createElement('button');
+    option.type='button';option.textContent='@'+person.label;
+    option.onclick=()=>choose(person.label);
+    menu.append(option);
+  }
+  menu.hidden=!menu.childElementCount;
 }
 const pendingAssistant=new Set();
 function insertChatAssistant() {
@@ -487,6 +578,10 @@ function renderChatMessages(chatId) {
   const el = document.getElementById("chat_messages"); if (!el) return;
   const user = getCurrentUser(); const myId = user ? String(user.id) : null;
   const messages = (data.messages || []).filter(m => String(m.chat_id) === String(chatId)).sort((a, b) => (a.created_at ? new Date(a.created_at).getTime() : 0) - (b.created_at ? new Date(b.created_at).getTime() : 0));
+  refreshMentionJump();
+  const keepScroll=el.dataset.room===String(chatId)&&el.scrollHeight-el.clientHeight-el.scrollTop>60;
+  const previousTop=el.scrollTop;
+  el.dataset.room=String(chatId);
   if (messages.length === 0) { el.innerHTML = `<p class="hint" style="text-align:center;">Пока нет сообщений. Напишите первым!</p>`; return; }
 
   let lastDay = '';
@@ -515,7 +610,7 @@ function renderChatMessages(chatId) {
     const retry=waiting?(pendingAssistant.has(m.id)?'<small class="chat-ai-status">'+escapeHtml(chatAssistant.name)+' готовит ответ…</small>':
       '<button class="chat-message-reply" type="button" data-id="'+escapeHtml(m.id)+'" onclick="askChatAssistant(this.dataset.id)">Повторить вопрос для @'+escapeHtml(chatAssistant.name)+'</button>'):'';
     const bot=m.sender_id==='rusich_ai'&&m.id==='ai_'+m.reply_to;
-    return `${divider}<article class="chat-message ${isOwn ? 'own' : bot ? 'chat-ai-answer' : ''}">
+    return `${divider}<article data-msg="${escapeHtml(String(m.id))}" class="chat-message ${isOwn ? 'own' : bot ? 'chat-ai-answer' : ''}">
         ${retry}
         <div class="chat-message-header">${avatarHtml}<span class="chat-message-sender">${escapeHtml(m.sender_name || "—")}</span><time class="chat-message-time">${timeStr}</time></div>
         ${quote}${m.text ? `<div class="chat-message-text">${escapeHtml(m.text)}</div>` : ""}${fileHtml}
@@ -525,7 +620,7 @@ function renderChatMessages(chatId) {
     const audio=playing.get(button.dataset.id);
     if(audio) button.replaceWith(audio);
   }
-  el.scrollTop = el.scrollHeight;
+  el.scrollTop = keepScroll ? previousTop : el.scrollHeight;
   if (String(_currentChatId) === String(chatId)) markChatRead(chatId, messages);
 }
 function startChatReply(id) {
@@ -579,33 +674,12 @@ async function sendMessage() {
 async function persistChatMessage(msg) {
   data.messages = data.messages || []; data.messages.push(msg);
 
-  // Проверяем упоминания @username
-  const mentionRegex = /@([^\s]+)/g;
-  let match;
-  const mentionedNames = new Set();
-
-  while (msg.text && (match = mentionRegex.exec(msg.text)) !== null) {
-    if(!chatAssistant.tag.test(msg.text.slice(match.index))) mentionedNames.add(match[1]);
+  const chat=(data.chats||[]).find(c=>String(c.id)===String(msg.chat_id));
+  for(const employeeId of mentionTargets(msg)){
+    await addNotification(employeeId,'chat_mention','Вас упомянули в чате',
+      (msg.sender_name||'Сотрудник')+' · '+(chat?.title||'Чат')+' · '+msg.text.slice(0,100),
+      'chat:'+msg.chat_id+':'+msg.id);
   }
-
-  // Ищем сотрудников по упомянутым именам
-  const currentUser = getCurrentUser();
-  mentionedNames.forEach(name => {
-    const emp = (data.employees || []).find(e =>
-      e.name.toLowerCase().includes(name.toLowerCase())
-    );
-    if (emp && currentUser && String(emp.id) !== String(currentUser.id)) {
-      const chat = (data.chats || []).find(c => String(c.id) === String(msg.chat_id));
-      addNotification(
-        emp.id,
-        'chat_mention',
-        'Вас упомянули в чате',
-        `Вас упомянули в чате "${chat ? chat.title : 'Без названия'}": "${msg.text.substring(0, 100)}..."`,
-        `chat:${msg.chat_id}`
-      );
-    }
-  });
-
   await saveData(data);
   if (String(_currentChatId) === String(msg.chat_id)) renderChatMessages(msg.chat_id);
   renderChats();

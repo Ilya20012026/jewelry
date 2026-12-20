@@ -168,6 +168,47 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
   }
   await p.click('.voice-play');
   await p.waitForFunction(()=>document.querySelector('#chat_messages audio')?.readyState>=2);
+  await p.addScriptTag({path:'src/features/notifications.js'});
+  await p.evaluate(()=>{
+    window.uid=()=>crypto.randomUUID();
+    data.employees.push({id:3,name:'Иван Петрович'});
+    data.notifications=[];
+    document.querySelector('#chat_input').value='';
+  });
+  await p.click('.chat-ai-insert');
+  assert.equal(await p.locator('#chat_person_hints button').count(),1);
+  await p.click('#chat_person_hints button');
+  assert.equal(await p.inputValue('#chat_input'),'@Иван Петров ');
+  await p.fill('#chat_input','@Иван Петров, проверьте @Иван Петров!');
+  await p.click('#chat_send_btn');
+  await p.waitForFunction(()=>data.notifications.length===1);
+  await p.evaluate(()=>{
+    for(let i=0;i<40;i++)data.messages.push({id:'next'+i,chat_id:'a',sender_id:1,text:'Далее '+i,created_at:new Date(Date.now()+1000+i).toISOString()});
+    window.getCurrentUser=()=>({id:2,role:'master'});
+    openChat('a');
+  });
+  assert.equal(await p.locator('.mention-badge').count(),1);
+  await p.click('#chat_mention_jump');
+  assert.match(await p.locator('article.mention-focus').innerText(),/проверьте/);
+  assert.equal(await p.locator('.mention-badge').count(),0);
+  assert.ok(await p.evaluate(()=>{
+    const rect=document.querySelector('article.mention-focus').getBoundingClientRect();
+    const pane=document.querySelector('#chat_messages').getBoundingClientRect();
+    return data.notifications[0].is_read && rect.top<pane.bottom && rect.bottom>pane.top;
+  }));
+  await p.evaluate(()=>{
+    for(const i of [5,31]) data.notifications.push({...data.notifications[0],id:'note'+i,is_read:false,
+      created_at:new Date(Date.now()+i).toISOString(),link:'chat:a:next'+i});
+    renderChats();
+  });
+  assert.match(await p.locator('#chat_mention_jump').innerText(),/2$/);
+  await p.click('#chat_mention_jump');
+  assert.equal(await p.locator('article.mention-focus').getAttribute('data-msg'),'next5');
+  assert.equal(await p.locator('.mention-badge').count(),1);
+  await p.evaluate(()=>handleNotificationClick('note31'));
+  assert.equal(await p.locator('article.mention-focus').getAttribute('data-msg'),'next31');
+  assert.equal(await p.locator('.mention-badge').count(),0);
+  assert.ok(await p.locator('#chat_mention_jump').isHidden());
   assert.deepEqual(errors,[]);
   console.log('PASS '+width+'px');
   await context.close();
