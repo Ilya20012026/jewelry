@@ -41,33 +41,36 @@ function calendarMarker(task) {
 
 function calendarDays(year,month,length) {
   const days=[];
-  const maxBars=3, maxDots=3;
+  const maxDots=3;
   for(let d=1;d<=length;d++){
     const date=localDateKey(new Date(year,month,d));
     const tasks=getTasksForDay(date).sort((a,b)=>Number(!!a.done)-Number(!!b.done)||
       String(a.date_start).localeCompare(String(b.date_start))||
       String(b.date_end||'').localeCompare(String(a.date_end||''))||
       String(a.id).localeCompare(String(b.id)));
-    const bars=Array(maxBars).fill(null), dots=[], waiting=[];
-    const previous=days.at(-1)?.bars;
+
+    const single=[], ranges=[];
     for(const task of tasks){
-      // A repeated event is a separate occurrence, even if its template has an end date.
-      if ((task.repeat && task.repeat!=='none') || !(task.date_end>task.date_start)){
-        if(dots.length<maxDots) dots.push(task);
-        continue;
-      }
-      const lane=previous?.findIndex(t=>t && String(t.id)===String(task.id))??-1;
-      if(lane>=0) bars[lane]=task;
-      else waiting.push(task);
+      if ((task.repeat && task.repeat!=='none') || !(task.date_end>task.date_start)) single.push(task);
+      else if(d===1 || date===task.date_start) ranges.push(task);
     }
-    for(const task of waiting){
-      const lane=bars.indexOf(null);
-      if(lane<0) break;
-      bars[lane]=task;
-    }
-    days.push({date,bars,dots,count:tasks.length,extra:tasks.length-dots.length-bars.filter(Boolean).length});
+    days.push({date,ranges,dots:single.slice(0,maxDots),count:tasks.length,extra:Math.max(0,single.length-maxDots)});
   }
   return days;
+}
+
+function calendarPeriods(entries) {
+  if(!entries.length) return '';
+  const short=date=>Number(date.slice(8))+' '+['янв','фев','мар','апр','мая','июн','июл','авг','сен','окт','ноя','дек'][Number(date.slice(5,7))-1];
+  const items=entries.map(({task,date})=>{
+    const from=task.date_start, to=task.date_end;
+    const period=from.slice(0,7)===to.slice(0,7)?Number(from.slice(8))+'–'+short(to):short(from)+' – '+short(to);
+    const title=escapeHtml(task.title||task.product_name||'Без названия');
+    return '<button type="button" class="cal-period" data-task="'+escapeHtml(String(task.id))+'" data-open="'+date+'" data-until="'+escapeHtml(to)+'" title="'+title+'">'+
+      '<span class="dot '+calendarMarker(task)+'"></span><b>'+escapeHtml(period)+'</b><span>'+title+'</span></button>';
+  });
+  return '<div class="cal-periods">'+items.slice(0,2).join('')+(items.length>2?
+    '<details><summary>Ещё '+(items.length-2)+'</summary>'+items.slice(2).join('')+'</details>':'')+'</div>';
 }
 
 function openCalendarDay(date) {
@@ -95,19 +98,11 @@ function renderCalendar() {
   for (let i = 0; i < startWeekday; i++) { html += `<div class="day empty"></div>`; }
 
   const days=calendarDays(_calYear,_calMonth,daysInMonth);
-  days.forEach(({date,bars,dots,count,extra},i)=>{
+  let week=[];
+  days.forEach(({date,ranges,dots,count,extra},i)=>{
     const weekday=(startWeekday+i)%7;
     const today=date===todayStr, selected=date===_calSelectedDay;
     const label=t=>escapeHtml(t.title||t.product_name||'Без названия');
-    const strips=bars.map((task,lane)=>{
-      if(!task) return '';
-      const adjacent=offset=>String(days[i+offset]?.bars[lane]?.id)===String(task.id);
-      const left=weekday>0 && adjacent(-1);
-      const right=weekday<6 && adjacent(1);
-      const edges=(left?' join-left':date===task.date_start?' start':' continued')+
-        (right?' join-right':date===task.date_end?' end':' continues');
-      return '<span class="cal-bar '+calendarMarker(task)+edges+'" style="--lane:'+lane+'" title="'+label(task)+'"></span>';
-    }).join('');
     const marks=dots.map(t=>'<span class="dot '+calendarMarker(t)+'" title="'+label(t)+'"></span>').join('');
     const aria=new Date(_calYear,_calMonth,i+1).toLocaleDateString('ru-RU',{day:'numeric',month:'long',year:'numeric'})+
       ', задач '+count+(extra?', ещё '+extra+' скрыто':'');
@@ -115,11 +110,32 @@ function renderCalendar() {
       (today?'aria-current="date" ':'')+'class="day'+(today?' today':'')+(selected?' selected':'')+'">'+
       '<span class="day-number">'+(i+1)+'</span>'+
       (extra?'<span class="cal-extra" title="Ещё задач: '+extra+'">+'+(extra>99?'99…':extra)+'</span>':'')+
-      strips+'<span class="dots">'+marks+'</span></div>';
+      '<span class="dots">'+marks+'</span></div>';
+    for(const task of ranges) week.push({task,date});
+    if(weekday===6 || i===days.length-1){
+      html+=calendarPeriods(week);
+      week=[];
+    }
   });
   const focusDate=grid.contains(document.activeElement)?document.activeElement.dataset.date:null;
   grid.innerHTML=html;
+  const preview=event=>{
+    const period=event.target.closest('.cal-period');
+    for(const cell of grid.querySelectorAll('[data-date]')){
+      cell.classList.toggle('in-period',!!period && cell.dataset.date>=period.dataset.open && cell.dataset.date<=period.dataset.until);
+    }
+  };
+  grid.onmouseover=grid.onfocusin=preview;
+  grid.onmouseleave=grid.onfocusout=()=>preview({target:grid});
   grid.onclick=event=>{
+    const period=event.target.closest('.cal-period');
+    if(period){
+      selectDay(period.dataset.open);
+      const entry=Array.from(document.querySelectorAll('#day_tasks_list [data-task]')).find(el=>el.dataset.task===period.dataset.task);
+      entry?.focus({preventScroll:true});
+      entry?.scrollIntoView({block:'center',behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+      return;
+    }
     const day=event.target.closest('[data-date]');
     if(day) openCalendarDay(day.dataset.date);
   };
@@ -239,7 +255,7 @@ function renderDayTasks(dateStr) {
           `<button class="action" onclick="toggleTaskDone('${t.id}')">↩ Вернуть</button>`;
       }
 
-      return `<div class="stage" style="${done}">
+      return `<div class="stage" tabindex="-1" data-task="${escapeHtml(String(t.id))}" style="${done}">
         <div class="stage-title"><span class="dot ${calendarMarker(t)}"></span> ${typeLabel}: ${escapeHtml(t.title || t.product_name || "Без названия")}${repeatText} ${t.qty ? " × " + t.qty + " шт" : ""}</div>
         <div class="stage-info">${t.date_start}${t.date_end && t.date_end !== t.date_start ? " — " + t.date_end : ""} ${t.responsible ? " • Ответственный: " + escapeHtml(t.responsible) : ""}</div>
         ${t.note ? `<div class="stage-info">💬 ${escapeHtml(t.note)}</div>` : ""}
