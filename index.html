@@ -10,7 +10,8 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="РУСИЧЪ v.2">
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="src/pwa.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js" defer></script>
 <link rel="stylesheet" href="src/styles.css">
 <link rel="stylesheet" href="src/workspace.css">
 </head>
@@ -42,11 +43,12 @@
     <form id="app_auth_form" onsubmit="doLogin(event)" style="display: flex; flex-direction: column; gap: 16px; text-align: left;">
       <div id="login_credentials">
         <label for="login_username" style="font-size: 10px; color: rgba(255,255,255,0.5); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 6px; display: block;">Логин</label>
-        <input id="login_username" type="text" placeholder="Ваш логин" autocomplete="username" autocapitalize="none" spellcheck="false" aria-label="Логин" required style="width: 100%; padding: 14px 16px; background: #fff; color: #09090b; border: none; border-radius: var(--r-md); font-size: 14px; font-family: var(--font-body); outline: none;">
+        <input id="login_username" type="text" enterkeyhint="next" placeholder="Ваш логин" autocomplete="username" autocapitalize="none" spellcheck="false" aria-label="Логин" required style="width: 100%; padding: 14px 16px; background: #fff; color: #09090b; border: none; border-radius: var(--r-md); font-size: 14px; font-family: var(--font-body); outline: none;">
       </div>
       <div id="login_password_wrap">
         <label for="login_password" style="font-size: 10px; color: rgba(255,255,255,0.5); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 6px; display: block;">Пароль</label>
-        <input id="login_password" type="password" placeholder="Пароль" autocomplete="current-password" aria-label="Пароль" required minlength="8" style="width: 100%; padding: 14px 16px; background: #fff; color: #09090b; border: none; border-radius: var(--r-md); font-size: 14px; font-family: var(--font-body); outline: none;">
+        <span id="login_password_count" aria-hidden="true"></span>
+        <input id="login_password" type="password" inputmode="text" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="Пароль" autocomplete="current-password" aria-label="Пароль" required minlength="8" style="width: 100%; padding: 14px 16px; background: #fff; color: #09090b; border: none; border-radius: var(--r-md); font-size: 14px; font-family: var(--font-body); outline: none;">
       </div>
       <p id="login_help" class="hint" style="margin:0; text-align:center;">Доступ выдаёт руководитель. Самостоятельная регистрация закрыта.</p>
       <div id="login_setup" hidden style="display:grid; gap:12px;">
@@ -163,6 +165,5 @@
 <script src="autosync.js"></script>
 <script src="src/workspace-navigation.js"></script>
 <script src="src/bootstrap.js"></script>
-<script src="src/pwa.js"></script>
 </body>
 </html>

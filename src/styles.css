@@ -485,6 +485,11 @@
   overflow-y:auto;
 }
 .login-screen [hidden] { display:none !important; }
+#login_password_wrap {position:relative;min-width:0}
+#login_password_count {position:absolute;top:0;right:0;font:500 11px/1.1 var(--font-body);color:#c5c5ce}
+#login_password_wrap:not(:focus-within) #login_password_count {display:none}
+#app_auth_form input {min-width:0;box-sizing:border-box;font-size:16px!important;letter-spacing:normal}
+#app_auth_form input:focus-visible {box-shadow:0 0 0 3px #ce4a62}
 
 /* Team messenger */
 .messenger-shell { display:grid;grid-template-columns:minmax(260px,330px) minmax(0,1fr);grid-template-rows:minmax(0,1fr);height:clamp(360px,calc(100dvh - 200px),860px);border:1px solid var(--border-light);border-radius:var(--r-lg);overflow:hidden;background:#101014; }

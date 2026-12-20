@@ -1,6 +1,23 @@
 // Shared, invite-only username/password authentication for the whole application.
 const RUSICH_APP_AUTH_VERSION = '20261217-auth-session';
 
+function prepareLoginPassword() {
+  const field=document.getElementById('login_password');
+  if (!field?.addEventListener) return;
+  const count=document.getElementById('login_password_count');
+  const refresh=()=>{
+    // A cached numeric PIN mask must never constrain the password field.
+    if(field.hasAttribute('maxlength')) field.removeAttribute('maxlength');
+    if(field.inputMode!=='text') field.inputMode='text';
+    if(count) count.textContent=document.activeElement===field && field.value ? 'Символов · '+Array.from(field.value).length : '';
+  };
+  field.addEventListener('focus',refresh);
+  field.addEventListener('input',refresh);
+  field.addEventListener('blur',()=>{if(count) count.textContent='';});
+  refresh();
+}
+if(typeof document!=='undefined' && document.getElementById) prepareLoginPassword();
+
 function setRusichLoginStatus(message, isError = false) {
   const status = document.getElementById('login_error');
   if (!status) return;
@@ -35,6 +52,7 @@ async function requestRusichLogin(event) {
     const username = String(document.getElementById('login_username')?.value || '').trim().normalize('NFC').toLowerCase();
     const password = String(document.getElementById('login_password')?.value || '');
     if (!username || !password) return setRusichLoginStatus('Введите логин и пароль.', true);
+    if (password.length>128) return setRusichLoginStatus('Пароль длиннее 128 символов. Проверьте введённый текст.', true);
     setRusichLoginStatus('Проверяем данные…');
     const { data, error } = await sb.functions.invoke('rusich-app-login', { body: { username, password } });
     if (error) {

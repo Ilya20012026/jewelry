@@ -1,4 +1,4 @@
-const CACHE_NAME = 'jewelry-v71';
+const CACHE_NAME = 'jewelry-v72';
 const FILES_TO_CACHE = [
   './',
   './index.html',
@@ -76,7 +76,7 @@ self.addEventListener('activate', event => {
       keys.filter(k => k.startsWith('jewelry-v') && k !== CACHE_NAME).map(k => caches.delete(k))
     ))
   );
-  self.clients.claim();
+  event.waitUntil(self.clients.claim());
 });
 
 self.addEventListener('push', event => {
@@ -123,6 +123,12 @@ self.addEventListener('notificationclick', event => {
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || url.origin !== self.location.origin) return;
+  // Use one version of the app shell for installed shortcuts and notification links.
+  const root = new URL(self.registration.scope);
+  if (event.request.mode === 'navigate' && (url.pathname === root.pathname || url.pathname === root.pathname + 'index.html')) {
+    event.respondWith(caches.match('./index.html', {cacheName:CACHE_NAME}).then(page=>page || fetch(event.request)));
+    return;
+  }
 
   event.respondWith(
     caches.match(event.request, { cacheName: CACHE_NAME }).then(cached =>
