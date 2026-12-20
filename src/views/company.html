@@ -115,8 +115,10 @@
             <div><h3>Сообщения</h3><p id="chat_list_summary" class="hint">Внутренний мессенджер команды</p></div>
             <div class="messenger-heading-actions"><button id="chat_notifications_button" type="button" class="action chat-push-button" onclick="toggleRusichPush()" aria-label="Настроить уведомления" aria-controls="rusich_push_panel" aria-expanded="false" title="Настроить уведомления"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 20a2 2 0 0 0 4 0"/></svg></button><button class="action master-hidden" onclick="toggleChatComposer()" title="Создать чат" aria-label="Создать чат" aria-controls="chat_new_form" aria-expanded="false">＋</button></div>
           </div>
+          <button type="button" class="action" id="android_push_setup" hidden onclick="toggleRusichPush()">Подключить уведомления на телефоне</button>
           <dialog id="rusich_push_panel" class="rusich-push-panel" aria-label="Настройка push-уведомлений" hidden>
             <strong>Уведомления на этом устройстве</strong>
+            <small id="rusich_push_device"></small>
             <p>Получайте сообщения, упоминания и назначения задач, даже когда приложение закрыто.</p>
             <p id="rusich_push_status" role="status" aria-live="polite"></p>
             <div class="rusich-push-actions">

@@ -12,7 +12,8 @@ test('push validates session and employee before registering, testing or revokin
   vm.runInNewContext(code, {
     URL, Response, Deno: {env:{get:k=>k}, serve:f=>{handle=f}},
     createClient:()=>({auth:{getUser:async token=>({data:{user:token==='valid'?{id:'one'}:null}})}}),
-    webpush: {setVapidDetails(){}, sendNotification:async sub=>{
+    webpush: {setVapidDetails(){}, sendNotification:async (sub,content)=>{
+      assert.equal(JSON.parse(content).testId,'af189780-f527-46c5-9168-a3ab08003df4');
       calls.push(sub.endpoint);
       if(expired) throw {statusCode:410};
     }},
@@ -31,7 +32,7 @@ test('push validates session and employee before registering, testing or revokin
   });
   const call = async (action, employeeId='emp', token='valid', sub=subscription) =>
     (await handle(new Request('https://test.local/', {method:'POST',
-      headers: token?{Authorization:'Bearer '+token}:{}, body:JSON.stringify({action,employeeId,subscription:sub})}))).status;
+      headers: token?{Authorization:'Bearer '+token}:{}, body:JSON.stringify({action,employeeId,subscription:sub,testId:'af189780-f527-46c5-9168-a3ab08003df4'})}))).status;
   assert.equal(await call('key','',null),200);
   for(const action of ['subscribe','unsubscribe','test']){
     assert.equal(await call(action,'emp',null),401);

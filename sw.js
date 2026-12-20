@@ -1,4 +1,4 @@
-const CACHE_NAME = 'jewelry-v69';
+const CACHE_NAME = 'jewelry-v70';
 const FILES_TO_CACHE = [
   './',
   './index.html',
@@ -82,11 +82,23 @@ self.addEventListener('activate', event => {
 self.addEventListener('push', event => {
   let payload = {};
   try { payload = event.data?.json() || {}; } catch (_) {}
-  event.waitUntil(self.registration.showNotification(payload.title || 'РУСИЧЪ', {
-    body: payload.body || 'Новое уведомление',
-    icon: new URL('icon-192.png', self.registration.scope).href,
-    data: { link: typeof payload.link === 'string' ? payload.link : '' }
-  }));
+  event.waitUntil((async () => {
+    let shown=false;
+    try {
+      await self.registration.showNotification(payload.title || 'РУСИЧЪ', {
+        body: payload.body || 'Новое уведомление',
+        icon: new URL('icon-192.png', self.registration.scope).href,
+        data: { link: typeof payload.link === 'string' ? payload.link : '' }
+      });
+      shown=true;
+    } finally {
+      if (payload.testId) {
+        const tabs=await self.clients.matchAll({type:'window',includeUncontrolled:true});
+        for (const tab of tabs) if (tab.url.startsWith(self.registration.scope))
+          tab.postMessage({type:'rusich-push-test',id:payload.testId,shown});
+      }
+    }
+  })());
 });
 
 self.addEventListener('notificationclick', event => {

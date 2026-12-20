@@ -21,6 +21,7 @@ const server = http.createServer((req, res) => {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     const url = 'http://127.0.0.1:' + server.address().port + '/';
+    await context.route('**/*',route=>route.request().url().startsWith(url)?route.continue():route.abort());
     await page.goto(url);
     await page.evaluate(() => navigator.serviceWorker.ready);
     await page.waitForFunction(() => !!navigator.serviceWorker.controller);
@@ -34,9 +35,13 @@ const server = http.createServer((req, res) => {
     await protocol.send('ServiceWorker.enable');
     for (let n=0; n<50 && !registrationId; n++) await new Promise(resolve=>setTimeout(resolve,50));
     if (!registrationId) throw Error('No local service worker');
+    await page.evaluate(()=>navigator.serviceWorker.addEventListener('message',e=>{
+      if(e.data?.type==='rusich-push-test')window.receipt=e.data;
+    }));
     await protocol.send('ServiceWorker.deliverPushMessage', {
-      origin:new URL(url).origin, registrationId, data:JSON.stringify({title:'РУСИЧЪ · тест',link:'chat:audit'})
+      origin:new URL(url).origin, registrationId, data:JSON.stringify({title:'РУСИЧЪ · тест',link:'chat:audit',testId:'device-test'})
     });
+    await page.waitForFunction(()=>window.receipt?.id==='device-test' && window.receipt.shown,null,{timeout:5000});
     await page.waitForFunction(async () => {
       const list = await (await navigator.serviceWorker.ready).getNotifications();
       const notification = list.find(n=>n.title==='РУСИЧЪ · тест' && n.data.link==='chat:audit');

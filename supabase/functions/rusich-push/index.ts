@@ -133,6 +133,7 @@ Deno.serve(async req => {
       try {
         await webpush.sendNotification(saved[0].subscription, JSON.stringify({
           title: "Проверка уведомлений РУСИЧЪ", body: "Тестовое push-уведомление",
+          testId: typeof input.testId === "string" && /^[a-f0-9-]{36}$/.test(input.testId) ? input.testId : undefined,
         }), { TTL: 120, timeout: 10000 });
       } catch (error) {
         const status = (error as { statusCode?: number }).statusCode || 0;

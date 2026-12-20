@@ -72,6 +72,56 @@ test('background refresh only renews a previously enabled device for its own emp
   await context.restoreRusichPush();
   assert.deepEqual(calls,['subscribe']);
 });
+test('Android subscribes directly on tap and distinguishes denied site permission from a rejected subscription',async()=>{
+  const {context,elements,manager,calls}=browser('denied');
+  context.navigator.userAgent='Android YaBrowser';
+  elements.rusich_push_retry={hidden:true};
+  elements.rusich_push_device={};
+  await context.toggleRusichPush();
+  assert.equal(elements.rusich_push_retry.hidden,false);
+  assert.match(elements.rusich_push_status.textContent,/ilya20012026.github.io/);
+  context.Notification.permission='default';
+  context.Notification.requestPermission=()=>assert.fail('second permission prompt');
+  await context.retryRusichPush();
+  const subscribe=manager.subscribe;
+  let tapped=false;
+  manager.subscribe=()=>{
+    tapped=true;
+    context.Notification.permission='granted';
+    throw new DOMException('Registration refused','NotAllowedError');
+  };
+  const result=context.saveRusichPush();
+  assert.ok(tapped);
+  await result;
+  assert.match(elements.rusich_push_status.textContent,/Разрешение уже есть/);
+  assert.match(elements.rusich_push_device.textContent,/разрешено.*нет/);
+  manager.subscribe=subscribe;
+  await context.saveRusichPush();
+  assert.deepEqual(calls,['key','subscribe']);
+  assert.match(elements.rusich_push_device.textContent,/разрешено.*есть/);
+});
+test('Android restores lost subscription even when last check was today and verifies the matching receipt',async()=>{
+  const {context,elements,calls,manager}=browser();
+  context.navigator.userAgent='Android';
+  context.window.crypto={randomUUID:()=> 'device-test'};
+  elements.android_push_setup={style:{}};
+  context.refreshRusichPushButton();
+  assert.equal(elements.android_push_setup.hidden,false);
+  await context.toggleRusichPush();
+  await context.saveRusichPush();
+  assert.equal(elements.android_push_setup.hidden,true);
+  await (await manager.getSubscription()).unsubscribe();
+  await context.restoreRusichPush();
+  assert.deepEqual(calls,['key','subscribe','key','subscribe']);
+  await context.testRusichPush();
+  context.pushTestReceipt({id:'other',shown:true});
+  assert.equal(elements.rusich_push_status.dataset.state,'busy');
+  context.pushTestReceipt({id:'device-test',shown:true});
+  assert.match(elements.rusich_push_status.textContent,/Тест получен/);
+  await context.testRusichPush();
+  context.pushTestReceipt({id:'device-test',shown:false});
+  assert.equal(elements.rusich_push_status.dataset.state,'error');
+});
 test('a stalled browser push service times out with a retryable status',async()=>{
   const {context,elements,manager}=browser();
   await context.toggleRusichPush();
