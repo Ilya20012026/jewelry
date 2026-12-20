@@ -846,7 +846,11 @@ async function runChat(owner:string,input:Record<string,any>) {
   const previous=Array.isArray(input.history)?cleanText(input.history.filter((m:any)=>m?.role==="user").at(-1)?.content,500).toLowerCase():"";
   const action=/напомн|созда[йть]|создай|поставь|добавь|исправь|пригласи|удали|назначь|перенеси|отправь|поменяй|запиши|запланируй|обнови/.test(q);
   const compose=input.action==="compose"||team;
-  if(!action&&!compose) {
+  const definition=/что (?:такое|значит|означает)|чем отлич|в чем (?:разница|отличие)|разница между|простыми словами.*что такое/.test(q)
+    && !/сколько|сравни|за вчера|за сегодня|в этом месяце|процент|по дням|\d/.test(q);
+  if (!compose && !action && definition && /заказ/.test(q) && /выкуп/.test(q) && !/возврат|отмен|сумм/.test(q))
+    return report("Заказ — покупатель оформил покупку, а выкуп — он получил и оплатил товар.",[],"");
+  if(!action&&!compose&&!definition) {
     try {
       if(/^(что заканчивается|какие остатки|что осталось|остатки)\??$/.test(q)) {
         return report("Уточните склад — материалы, готовые изделия РУСИЧЪ или товары WB?",[],"");
@@ -903,7 +907,7 @@ async function runChat(owner:string,input:Record<string,any>) {
   let messages:any[]=[...history,{role:"user",content:question}];
   const proposals:unknown[]=[]; const used=new Set<string>();
   let failed=false, retried=false;
-  const wantsRecords=!action && /сколько|какие|остат|выручк|продаж|прибыл|покажи|отчет|статистик|реклам|заказ|какой этап|у кого|кто сейчас/.test(q) &&
+  const wantsRecords=!action && !definition && /сколько|какие|остат|выручк|продаж|прибыл|покажи|отчет|статистик|реклам|заказ|какой этап|у кого|кто сейчас/.test(q) &&
     /русич|товар|заказ|производ|остат|материал|сотрудник|задач|склад|партии|партий|доск|поставк|реклам|wb|выручк|продаж|прибыл|выкуп|издели|смен[аеы]/.test(q);
   for(let round=0;round<5;round++) {
     const response=await fetch(endpoint,{method:"POST",headers:{
@@ -917,7 +921,8 @@ async function runChat(owner:string,input:Record<string,any>) {
     if(!calls.length) {
       const answer=output.filter((x:any)=>x.type==="message").flatMap((x:any)=>x.content||[])
         .filter((x:any)=>x.type==="output_text").map((x:any)=>x.text).join("\n");
-      const text=answer.trim()||cleanText(result.output_text,12000);
+      const text=(answer.trim()||cleanText(result.output_text,12000))
+        .replace(/(^|[\s,])([а-яё]{4,})\s+и\s+\2(?=[\s,.!?]|$)/giu,"$1$2");
       if(wantsRecords && !used.size && !proposals.length && /\d/.test(text)) {
         if(!retried && !failed && round<4) {
           retried=true;

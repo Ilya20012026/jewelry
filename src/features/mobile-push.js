@@ -37,6 +37,14 @@ function pushKeyBytes(key) {
   const base64 = (key + '='.repeat((4 - key.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/');
   return Uint8Array.from(atob(base64), character => character.charCodeAt(0));
 }
+async function waitForPushBrowser(promise, message) {
+  let timer;
+  try {
+    return await Promise.race([promise,new Promise((_,reject)=>{
+      timer=setTimeout(()=>reject(new Error(message)),25000);
+    })]);
+  } finally { clearTimeout(timer); }
+}
 function isRusichPushEnabled() {
   const user = getCurrentUser();
   return !!user && localStorage.getItem(RUSICH_PUSH_LOCAL) === String(user.id);
@@ -129,7 +137,7 @@ async function prepareRusichPushBrowser() {
       navigator.serviceWorker.ready,
       new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Сервис приложения не запустился. Обновите страницу.')), 10000); })
     ]).finally(() => clearTimeout(timer));
-    const subscription = await registration?.pushManager.getSubscription();
+    const subscription = await waitForPushBrowser(registration?.pushManager.getSubscription(), 'Не удалось прочитать подписку браузера. Повторите проверку.');
     const key = isRusichPushEnabled() && subscription ? null : (await rusichPushRequest({ action: 'key' })).publicKey;
     if (!employeeId || employeeId !== getCurrentUser()?.id) return;
     rusichPushPrepared = { registration, subscription, key, employeeId };
@@ -182,7 +190,8 @@ async function saveRusichPush() {
   rusichPushStatus('Подключаем уведомления…', 'busy');
   try {
     if (!enabled && Notification.permission === 'default') {
-      const permission = await Notification.requestPermission();
+      rusichPushStatus('Разрешите уведомления в запросе браузера.', 'busy');
+      const permission = await waitForPushBrowser(Notification.requestPermission(), 'Браузер ждёт разрешения. ' + rusichBrowserHint());
       if (permission !== 'granted') throw new Error('Разрешите уведомления в настройках сайта или устройства.');
     }
     if (!enabled && Notification.permission !== 'granted') throw new Error('Разрешите уведомления в настройках сайта или устройства.');
@@ -198,9 +207,14 @@ async function saveRusichPush() {
       rusichPushPrepared = null;
       await prepareRusichPushBrowser();
     } else {
-      if (!subscription) subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: pushKeyBytes(key) });
+      if (!subscription) {
+        rusichPushStatus('Разрешение получено. Регистрируем устройство в службе браузера…', 'busy');
+        subscription = await waitForPushBrowser(registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: pushKeyBytes(key) }),
+          'Разрешение есть, но браузер не выдал подписку. Повторите попытку или откройте РУСИЧЪ в отдельном браузере.');
+      }
       if (user.id !== getCurrentUser()?.id || prepared !== rusichPushPrepared) return;
       prepared.subscription = subscription;
+      rusichPushStatus('Подключаем устройство к РУСИЧЪ…', 'busy');
       await rusichPushRequest({ action: 'subscribe', employeeId: user.id, subscription: subscription.toJSON() });
       if (user.id !== getCurrentUser()?.id) {
         if (!localStorage.getItem(RUSICH_PUSH_LOCAL)) await subscription.unsubscribe();
@@ -220,7 +234,9 @@ async function saveRusichPush() {
 }
 function rusichPushError(error) {
   if (error?.name === 'NotAllowedError') return 'Браузер запретил уведомления. ' + rusichBrowserHint();
-  if (error?.name === 'AbortError') return 'Сервис push не ответил вовремя. Повторите проверку.';
+  if (error?.name === 'AbortError') return /registration|push service/i.test(error.message || '')
+    ? 'Браузер не смог зарегистрировать устройство в своей службе push. Попробуйте другой браузер или сеть.'
+    : 'Сервис push не ответил вовремя. Повторите проверку.';
   if (error?.name === 'InvalidStateError')
     return 'Браузер не смог создать push-подписку. Проверьте интернет, разрешения сайта и повторите попытку.';
   if (error?.name === 'TypeError') return 'Не удалось подключиться к сервису push. Проверьте интернет и повторите попытку.';

@@ -72,6 +72,16 @@ test('background refresh only renews a previously enabled device for its own emp
   await context.restoreRusichPush();
   assert.deepEqual(calls,['subscribe']);
 });
+test('a stalled browser push service times out with a retryable status',async()=>{
+  const {context,elements,manager}=browser();
+  await context.toggleRusichPush();
+  manager.subscribe=()=>new Promise(()=>{});
+  context.setTimeout=fn=>setTimeout(fn,1);
+  await context.saveRusichPush();
+  assert.match(elements.rusich_push_status.textContent,/браузер не выдал подписку/);
+  assert.equal(elements.rusich_push_submit.disabled,false);
+  assert.equal(context.isRusichPushEnabled(),false);
+});
 test('permission and registration need only one click, missing server registration is repaired on test',async()=>{
   const {context,elements,calls,responses,manager}=browser('default');
   await context.toggleRusichPush();

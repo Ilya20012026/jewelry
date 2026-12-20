@@ -1,4 +1,4 @@
-const CACHE_NAME = 'jewelry-v67';
+const CACHE_NAME = 'jewelry-v68';
 const FILES_TO_CACHE = [
   './',
   './index.html',
@@ -58,9 +58,14 @@ const FILES_TO_CACHE = [
 
 self.addEventListener('install', event => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then(cache => cache.addAll(
-      FILES_TO_CACHE.map(path => new Request(path, { cache: 'reload' }))
-    ))
+    caches.open(CACHE_NAME).then(cache => Promise.all(FILES_TO_CACHE.map(async path => {
+      // Use a fresh CDN key per release, but keep canonical paths for offline use.
+      const url = new URL(path, self.registration.scope);
+      url.searchParams.set('release', CACHE_NAME);
+      const response = await fetch(url, { cache: 'reload' });
+      if (!response.ok) throw new Error('Не удалось обновить ' + path);
+      await cache.put(path, response);
+    })))
   );
   self.skipWaiting();
 });
@@ -108,7 +113,7 @@ self.addEventListener('fetch', event => {
   if (event.request.method !== 'GET' || url.origin !== self.location.origin) return;
 
   event.respondWith(
-    caches.match(event.request).then(cached =>
+    caches.match(event.request, { cacheName: CACHE_NAME }).then(cached =>
       cached || fetch(event.request).then(response => {
         if (event.request.method === 'GET' && response.ok) {
           const clone = response.clone();
@@ -116,7 +121,7 @@ self.addEventListener('fetch', event => {
         }
         return response;
       }).catch(() => event.request.mode === 'navigate'
-        ? caches.match('./index.html')
+        ? caches.match('./index.html', { cacheName: CACHE_NAME })
         : new Response('', { status: 503, statusText: 'Offline' }))
     )
   );

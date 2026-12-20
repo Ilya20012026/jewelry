@@ -49,6 +49,12 @@ async function askDirect(question,fixture,history=[]) {
   } finally {globalThis.fetch=originalFetch}
 }
 
+test('Определение заказа и выкупа не подменяется отчётом по продажам',async()=>{
+  const r=await askDirect('В чём разница между заказом и выкупом на WB? Объясни одним коротким предложением без цифр.',{});
+  assert.match(r.answer,/оформил покупку.*получил/);
+  assert.doesNotMatch(r.answer,/\d/);
+  assert.deepEqual(r.queried,['rusich_app_access']);
+});
 test('Открытые поставки и неполное покрытие WB',async()=>{
   const result=await askDirect('Сколько открытых поставок?',{supplies:[
     {id:1,title:'Архив',status:'done'}, {id:2,title:'Текущая',status:'active'}
