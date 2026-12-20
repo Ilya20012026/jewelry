@@ -618,7 +618,14 @@
       body.append(button('Подключить push к моему профилю', async () => {
         const user = getCurrentUser();
         if (!user || user.role !== 'admin') return notice('Войдите как руководитель.');
-        try { await request('link_push'); notice('Профиль уведомлений подключён. Проверьте push в настройках устройства.'); }
+        try {
+          await request('link_push');
+          if (!dialog.open || getCurrentUser()?.id !== user.id) return;
+          if (typeof toggleRusichPush === 'function') {
+            dialog.close();
+            toggleRusichPush();
+          } else notice('Профиль подключён. Откройте «Сообщения» и нажмите на колокольчик, чтобы подключить устройство.');
+        }
         catch (err) { notice(err.message); }
       }));
     } catch (err) { body.replaceChildren(); notice(err.message); }

@@ -49,6 +49,17 @@ async function askDirect(question,fixture,history=[]) {
   } finally {globalThis.fetch=originalFetch}
 }
 
+test('Открытые поставки и неполное покрытие WB',async()=>{
+  const result=await askDirect('Сколько открытых поставок?',{supplies:[
+    {id:1,title:'Архив',status:'done'}, {id:2,title:'Текущая',status:'active'}
+  ]});
+  assert.match(result.answer,/Незавершённых поставок — 1/);
+  assert.doesNotMatch(result.answer,/Архив/);
+  const wb=await askDirect('Сколько продаж WB за вчера?',{
+    wb_cards:[{nm_id:1},{nm_id:2}], wb_funnel:[{nm_id:1,order_count:1,buyout_count:0,open_count:7}]
+  });
+  assert.match(wb.answer,/Карточек без статистики — 1/);
+});
 test('Открытия и остатки используют разные выборки WB, в том числе товары без открытий',async()=>{
   const r=await askDirect('Какие товары чаще открывали в этом месяце и какие заканчиваются?',{
     wb_cards:[{nm_id:1,vendor_code:'К-002'},{nm_id:2,vendor_code:'П-002'},{nm_id:3,vendor_code:'А-003'}],

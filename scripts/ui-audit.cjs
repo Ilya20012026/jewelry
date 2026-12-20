@@ -49,6 +49,8 @@ const server = http.createServer((req, res) => {
       if (process.env.QA_MAP) await page.coverage.startJSCoverage({resetOnNavigation:false});
       await page.goto(url);
       await page.waitForFunction(() => typeof initApp === 'function' && !document.getElementById('splash_screen'));
+      assert.equal(await page.locator('#contractor_modal #edit_contractor_category').count(), 1);
+      assert.equal(await page.locator('#edit_contractor_category').isVisible(), false);
       await page.evaluate(async () => {
         const fixture = structuredClone(EMPTY_DATA);
         fixture.employees = [{ id: 'audit-user', name: 'Тестовый руководитель', role: 'admin', shift_settings: { enabled: false } }];

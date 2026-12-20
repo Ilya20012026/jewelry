@@ -24,6 +24,26 @@ const server = http.createServer((req, res) => {
     await page.goto(url);
     await page.evaluate(() => navigator.serviceWorker.ready);
     await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+    // Exercise the real push event and notification handler without messaging an employee.
+    await context.grantPermissions(['notifications'], {origin:url});
+    const protocol = await context.newCDPSession(page);
+    let registrationId;
+    protocol.on('ServiceWorker.workerRegistrationUpdated', ({registrations}) => {
+      registrationId ||= registrations.find(r => r.scopeURL === url)?.registrationId;
+    });
+    await protocol.send('ServiceWorker.enable');
+    for (let n=0; n<50 && !registrationId; n++) await new Promise(resolve=>setTimeout(resolve,50));
+    if (!registrationId) throw Error('No local service worker');
+    await protocol.send('ServiceWorker.deliverPushMessage', {
+      origin:new URL(url).origin, registrationId, data:JSON.stringify({title:'РУСИЧЪ · тест',link:'chat:audit'})
+    });
+    await page.waitForFunction(async () => {
+      const list = await (await navigator.serviceWorker.ready).getNotifications();
+      const notification = list.find(n=>n.title==='РУСИЧЪ · тест' && n.data.link==='chat:audit');
+      notification?.close();
+      return !!notification;
+    }, null, {timeout:5000});
+    console.log('Local service worker push received');
     const cache = await page.evaluate(async () => {
       const current = (await caches.keys()).find(key => key.startsWith('jewelry-v'));
       const store = await caches.open(current);

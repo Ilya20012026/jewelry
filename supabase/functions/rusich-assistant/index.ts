@@ -595,6 +595,11 @@ async function wbAnswer(q:string,previous:string) {
       lines.push(caption+"\n"+(top.length?shortList(top.map(x=>x.name+" — "+x.n+coverage(x.part,days))):"Нет положительных значений.")+
         (missing?"\nКарточек без статистики — "+missing+".":""));
     }
+    if (!id && rows.length && (!ranking || views && !sales && !opens)) {
+      const observed = new Set(rows.map(r=>String(r.nm_id)));
+      const missing = cards.filter(c=>!observed.has(String(c.nm_id))).length;
+      if (missing) lines.push("Карточек без статистики — "+missing+".");
+    }
     sources.push("WB · Воронка продаж");
   }
   if(stock) {
@@ -678,7 +683,8 @@ async function quickRusich(q:string) {
     const rows=(await read("shifts","id,date,employee_name,start_time,status")).filter(r=>r.date===today && r.status==="active");
     return result("Активных смен сегодня — "+rows.length+"\n"+shortList(rows.map(r=>r.employee_name+" · с "+r.start_time)),"shifts","employees");
   }
-  if(/поставк/.test(q)&&/открыт|не заверш|незаверш|в работе|сегодня/.test(q)&&!/месяц|вчера|завтра|заказ|аналитик|сумм|отправл|по .*поставк/.test(q)) {
+  if(/постав(?:к|ок)/.test(q)&&/открыт|не заверш|незаверш|в работе|сегодня/.test(q)&&!/месяц|вчера|завтра|заказ|аналитик|сумм|отправл|по .*поставк|wb|вб|fbw|фбв|вайлдбер|wildberries/.test(q)
+    && !/(?:^|\s)завершен|закрыт/.test(q)) {
     const rows=(await read("supplies","id,title,status,responsible,date")).filter(r=>r.status!=="done"&&(!/сегодня/.test(q)||r.date===today));
     return result("Незавершённых поставок"+(/сегодня/.test(q)?" на сегодня":"")+" — "+rows.length+"\n"+
       shortList(rows.map(r=>r.title+(r.date?" · "+ruDate(r.date):"")+(r.responsible?" · "+r.responsible:""))),"supplies","supplies");
@@ -729,7 +735,7 @@ async function quickRusich(q:string) {
     return result("Завершено партий — "+rows.length+". По учёту выпущено "+(rows.length?total(good,"n")??"—":0)+" шт."+
       (legacy?"\nДля партий без отметки о браке взято количество по заданию. Таких партий — "+legacy+".":""),"batches","batches");
   }
-  if(/поставок|поставки/.test(q)&&/сколько|всего|завершен/.test(q)&&!/сегодня|заказ|по |кто|задач|журнал/.test(q)) {
+  if(/поставок|поставки/.test(q)&&/сколько|всего|завершен/.test(q)&&!/сегодня|заказ|по |кто|задач|журнал|вб|fbw|фбв/.test(q)) {
     const all=await read("supplies","id,status");
     const done=all.filter(r=>r.status==="done").length;
     return result("Поставок — "+all.length+". Завершено "+done+", в работе "+(all.length-done)+".","supplies","supplies");

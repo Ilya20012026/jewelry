@@ -368,6 +368,7 @@ function showApp() {
   if (typeof renderEmployees === "function") renderEmployees();
   if (typeof renderNotifications === "function") renderNotifications();
   if (typeof refreshRusichPushButton === 'function') refreshRusichPushButton();
+  if (typeof restoreRusichPush === 'function') void restoreRusichPush();
   if (typeof openPendingRusichPush === 'function') setTimeout(openPendingRusichPush, 0);
 
   // Показываем напоминание сразу после входа, не ожидая фоновой синхронизации.
@@ -409,15 +410,17 @@ function hideApp() {
 async function endRusichSession(localOnly = false) {
   const sb = await initCloud();
   if (!sb?.auth) throw Error('Служба входа недоступна');
+  const outgoingEmployee = getCurrentUser()?.id;
   const {error} = await sb.auth.signOut({scope:localOnly ? 'local' : 'global'});
   if (error) throw Error('Не удалось завершить сеанс. Проверьте подключение.');
   window.__rusichAppAuthReady = false;
   window.__rusichAppUser = null;
   clearAuthSession();
   if (typeof _syncTimer !== 'undefined') clearTimeout(_syncTimer);
+  if (typeof window.leaveRusichConference === 'function') void window.leaveRusichConference();
   if (typeof cancelVoice === 'function') cancelVoice(true);
   if (typeof _currentChatId !== 'undefined') _currentChatId = null;
-  if (typeof detachRusichPushOnLogout === 'function') await detachRusichPushOnLogout();
+  if (typeof detachRusichPushOnLogout === 'function') await detachRusichPushOnLogout(outgoingEmployee);
   if (window._realtimeChannel) {
     window._realtimeChannel.unsubscribe();
     window._realtimeChannel = null;

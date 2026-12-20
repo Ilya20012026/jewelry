@@ -1,0 +1,33 @@
+name: Deploy РУСИЧЪ push
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'supabase/functions/rusich-push/**'
+      - 'supabase/config.toml'
+      - '.github/workflows/deploy-push.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rusich-push
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test tests/mobile-push.test.js tests/push-server.test.js
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.81.3
+      - name: Deploy push with the existing authentication policy
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: supabase functions deploy rusich-push --project-ref kjiybjmisztrwymkwwsg

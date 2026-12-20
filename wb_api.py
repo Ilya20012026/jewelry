@@ -82,13 +82,15 @@ def fetch_funnel(nm_ids):
                 try:
                     response = wb_post(url, json=payload)
                     if response.status_code == 200:
-                        products = response.json().get("data", {}).get("products", [])
+                        products = response.json().get("data", {}).get("products")
+                        if not isinstance(products, list):
+                            raise ValueError("WB не вернул список товаров воронки")
                         rows = []
                         for item in products:
                             product_info = item.get("product", {})
                             stats = item.get("statistic", {}).get("selected", {})
-                            if not product_info or not stats:
-                                continue
+                            if not product_info.get("nmId") or not stats:
+                                raise ValueError("В ответе WB нет артикула или статистики")
                             rows.append({
                                 "nm_id": str(product_info.get("nmId")),
                                 "view_count": stats.get("viewCount", 0),
@@ -101,6 +103,7 @@ def fetch_funnel(nm_ids):
                                 "cancel_count": stats.get("cancelCount", 0),
                                 "cancel_sum": stats.get("cancelSum", 0),
                                 "buyout_percent": stats.get("conversions", {}).get("buyoutPercent", 0),
+                                "updated_at": now_moscow().isoformat(),
                                 "date": day_str
                             })
                         if rows:
@@ -180,7 +183,9 @@ def sync_fbs_new_orders(supabase=None):
         if response.status_code != 200:
             print(f"❌ FBS-заказы WB: {response.status_code} - {response.text[:200]}")
             return False
-        orders = response.json().get("orders", [])
+        orders = response.json().get("orders")
+        if not isinstance(orders, list):
+            raise ValueError("WB не вернул список заказов FBS")
         rows = []
         for order in orders:
             order_id = order.get("id")
@@ -1907,7 +1912,7 @@ if __name__ == "__main__":
     else:
         print(f"📋 Найдено в базе товаров: {len(nm_ids)}")
 
-        fetch_funnel(nm_ids)
+        funnel_ok = fetch_funnel(nm_ids)
         try:
             sync_order_feed()
         except Exception as e:
@@ -1953,6 +1958,9 @@ if __name__ == "__main__":
         fbs_stocks = get_fbs_stocks(nm_ids)
         fbo_stocks = get_fbo_stocks(nm_ids)
 
-        save_to_supabase(nm_ids, fbs_stocks, fbo_stocks, cards_by_nm)
+        stocks_ok = save_to_supabase(nm_ids, fbs_stocks, fbo_stocks, cards_by_nm)
+        failed = [name for name, ok in (("воронка", funnel_ok), ("остатки", stocks_ok)) if not ok]
+        if failed:
+            raise SystemExit("Синхронизация WB не завершена полностью. Проверьте разделы " + ", ".join(failed))
 
     print("✅ Программа завершена")

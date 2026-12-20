@@ -111,7 +111,7 @@ Deno.serve(async req => {
     }
     if (!["subscribe", "unsubscribe", "test"].includes(input.action)) return reply({ error: "Unknown action" }, 400);
     const employee = String(input.employeeId || "");
-    if (!employee || employee.length > 100) return reply({ error: "Invalid credentials" }, 400);
+    if (!employee || employee.length > 100) return reply({ error: "invalid_employee" }, 400);
     if (!await authorizedEmployee(req, employee)) return reply({ error: "auth_required" }, 401);
     if (!await db("rpc/rusich_push_allow_attempt", "POST", { p_employee: employee })) return reply({ error: "Too many attempts" }, 429);
     const sub = input.subscription;
@@ -134,6 +134,11 @@ Deno.serve(async req => {
         }), { TTL: 120, timeout: 10000 });
       } catch (error) {
         const status = (error as { statusCode?: number }).statusCode || 0;
+        if (status === 404 || status === 410) {
+          await db("rusich_push_subscriptions?endpoint=eq." + encodeURIComponent(sub.endpoint) +
+            "&employee_id=eq." + encodeURIComponent(employee), "DELETE");
+          return reply({ error: "subscription_expired" }, 410);
+        }
         return reply({ error: "push_delivery_failed", providerStatus: status }, 502);
       }
       return reply({ ok: true });

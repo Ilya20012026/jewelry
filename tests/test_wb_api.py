@@ -246,6 +246,18 @@ class WildberriesSyncTests(unittest.TestCase):
         self.assertEqual([len(request["nmIds"]) for request in requests], [1000, 1] * 7)
         self.assertTrue(all(request["limit"] == 1000 for request in requests))
         self.assertEqual(len(supabase.tables["wb_funnel"].rows), 1001 * 7)
+        self.assertTrue(all(row["updated_at"] == fixed_now.isoformat() for row in supabase.tables["wb_funnel"].rows))
+
+    def test_missing_wb_results_are_not_successful_empty_imports(self):
+        client = FakeSupabase()
+        with patch.object(wb_api, "create_client", return_value=client), \
+             patch.object(wb_api, "WB_TOKEN", "test"), \
+             patch.object(wb_api, "wb_post", return_value=FakeResponse({"data": {}})), \
+             patch.object(wb_api, "wb_get", return_value=FakeResponse({})), \
+             patch.object(wb_api.time, "sleep"):
+            self.assertFalse(wb_api.fetch_funnel([1]))
+            self.assertFalse(wb_api.sync_fbs_new_orders(client))
+            self.assertFalse(client.tables)
 
     def test_inventory_snapshot_is_skipped_when_source_failed(self):
         with patch.object(wb_api, "create_client") as create_client:
