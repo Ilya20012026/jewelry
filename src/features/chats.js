@@ -326,6 +326,7 @@ function deleteCurrentChat() {
 }
 
 function openChat(chatId) {
+  if(typeof tabAllowed==='function'&&!tabAllowed('chat')) return;
   const user = getCurrentUser(); if (!user) return;
   const chat = (data.chats || []).find(c => String(c.id) === String(chatId));
   if (!chat) return alert("Чат не найден");
@@ -522,7 +523,7 @@ function refreshAssistantHint() {
   if(menu){menu.hidden=true;menu.replaceChildren();}
   if(part===undefined||/\s$/.test(part)) return;
   const search=part.toLowerCase();
-  hint.hidden=!chatAssistant.name.toLowerCase().startsWith(search);
+  hint.hidden=(typeof tabAllowed==='function'&&!tabAllowed('ai'))||!chatAssistant.name.toLowerCase().startsWith(search);
   hint.textContent='@'+chatAssistant.name+' · помощник';
   const choose=name=>{
     input.setRangeText('@'+name+' ',end-part.length-1,end,'end');
@@ -552,6 +553,7 @@ function insertChatAssistant() {
   field.focus();field.setSelectionRange(field.value.length,field.value.length);
 }
 async function askChatAssistant(id) {
+  if(typeof tabAllowed==='function'&&!tabAllowed('ai')) return;
   const user=getCurrentUser();
   const msg=data.messages?.find(m=>m.id===id);
   if(!user||!msg||String(msg.sender_id)!==String(user.id)||!chatAssistant.tag.test(msg.text)||pendingAssistant.has(id)) return;
@@ -612,7 +614,7 @@ function renderChatMessages(chatId) {
     const bot=m.sender_id==='rusich_ai'&&m.id==='ai_'+m.reply_to;
     return `${divider}<article data-msg="${escapeHtml(String(m.id))}" class="chat-message ${isOwn ? 'own' : bot ? 'chat-ai-answer' : ''}">
         ${retry}
-        <div class="chat-message-header">${avatarHtml}<span class="chat-message-sender">${escapeHtml(m.sender_name || "—")}</span><time class="chat-message-time">${timeStr}</time></div>
+        <div class="chat-message-header">${avatarHtml}<span class="chat-message-sender">${escapeHtml(senderEmp?.job_title?employeeLabel(senderEmp):m.sender_name || "—")}</span><time class="chat-message-time">${timeStr}</time></div>
         ${quote}${m.text ? `<div class="chat-message-text">${escapeHtml(m.text)}</div>` : ""}${fileHtml}
         <button type="button" class="chat-message-reply" data-message-id="${escapeHtml(m.id)}" onclick="startChatReply(this.dataset.messageId)">Ответить</button></article>`;
   }).join("");
@@ -648,7 +650,7 @@ async function sendMessage() {
   _chatSendInFlight = true;
   const sendButton = document.getElementById('chat_send_btn');
   if (sendButton) sendButton.disabled = true;
-  const msg = { id: "m_" + Date.now() + "_" + Math.floor(Math.random()*1000), chat_id: _currentChatId, sender_id: String(user.id), sender_name: user.name + (user.role === "admin" ? " (админ)" : ""), text: text || null, file_url: _pendingChatFile ? _pendingChatFile.url : null, file_name: _pendingChatFile ? _pendingChatFile.name : null, file_type: _pendingChatFile ? _pendingChatFile.type : null, created_at: new Date().toISOString(), updatedAt: new Date().toISOString() };
+  const msg = { id: "m_" + Date.now() + "_" + Math.floor(Math.random()*1000), chat_id: _currentChatId, sender_id: String(user.id), sender_name: user.job_title?employeeLabel(user):user.name + (user.role === "admin" ? " (админ)" : ""), text: text || null, file_url: _pendingChatFile ? _pendingChatFile.url : null, file_name: _pendingChatFile ? _pendingChatFile.name : null, file_type: _pendingChatFile ? _pendingChatFile.type : null, created_at: new Date().toISOString(), updatedAt: new Date().toISOString() };
   msg.reply_to = _chatReplyTo?.chatId === String(_currentChatId) ? _chatReplyTo.id : null;
   cancelChatReply();
   chatDrafts.delete(String(_currentChatId));

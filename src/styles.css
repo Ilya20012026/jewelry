@@ -460,7 +460,6 @@
     }
 
     /* Скрыть доски на мобильных для сотрудников */
-    .is-master #company-tabs button[onclick*='boards'] { display: none !important; }
   }
 
   @media (max-width: 520px) {

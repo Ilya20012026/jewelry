@@ -419,7 +419,15 @@ async function identity(req:Request) {
   const user=await r.json();
   if(!user.id) return null;
   const [grant]=await db("rusich_app_access?select=user_id,employee_id,access_role,active&user_id=eq."+encodeURIComponent(user.id));
-  return grant?.active?{user:String(user.id),grant}:null;
+  if(!grant?.active) return null;
+  if(grant.access_role!=="owner"){
+    if(!grant.employee_id) return null;
+    const [employee]=await db("employees?select=tab_access&id=eq."+encodeURIComponent(grant.employee_id));
+    if(!employee) return null;
+    grant.tabs=employee.tab_access;
+    if(Array.isArray(grant.tabs)&&!grant.tabs.includes("ai")) return null;
+  }
+  return {user:String(user.id),grant};
 }
 // Read-only answers for common questions. No provider, generated queries or writes.
 const dayMs=86400000;
@@ -1052,7 +1060,7 @@ async function mentionContext(id:string,access:any,tag:RegExp) {
   }
   return m;
 }
-async function teamAnswer(user:string,m:any,assistant:{name:string,tag:RegExp}) {
+async function teamAnswer(user:string,m:any,assistant:{name:string,tag:RegExp},tabs?:string[]) {
   const text=String(m.text).replace(assistant.tag," ").trim().replace(/^[,.:;!?\s]+/,"").trim();
   const q=text.toLowerCase().replace(/ё/g,"е");
   if(/^(привет|добрый день|здравствуй|здравствуйте|ты тут)[!.? ]*$/.test(q)) return "Здравствуйте! Я "+assistant.name+". Чем помочь?";
@@ -1062,6 +1070,7 @@ async function teamAnswer(user:string,m:any,assistant:{name:string,tag:RegExp}) 
   if(/как.*папк/.test(q)) return "В «Сообщениях» откройте «Папки», выберите папку, отметьте чаты и нажмите «Сохранить». Для переноса откройте исходную папку и нажмите «···» у чата → «Перенести».";
   if(/как.*(ответить|позвать|вызвать).*(чат|ии)|как.*ответить/.test(q)) return "Нажмите «Ответить» под сообщением. Чтобы позвать меня, добавьте @"+assistant.name+" и вопрос.";
   if(/^(что (сейчас )?в производстве|какие партии (сейчас )?в работе|сколько (изделий|партий) в производстве)[?!.]*$/.test(q)) {
+    if(tabs&&!tabs.includes("batches")) return "Нет доступа к партиям.";
     const active=(await activeRows("batches",new URLSearchParams({select:'id,"productName",qty,stage,finished',order:"id.asc"}))).filter(b=>!b.finished);
     return "РУСИЧЪ · Производство на "+ruDate(moscowDay())+"\nВ работе партий — "+active.length+", изделий — "+(total(active,"qty")??0)+".\n"+
       shortList(active.map(r=>r.productName+" × "+r.qty+" · этап "+r.stage));
@@ -1069,6 +1078,7 @@ async function teamAnswer(user:string,m:any,assistant:{name:string,tag:RegExp}) 
   if(/зарплат|телефон|адрес|сотрудник|контакт|прибыл|себестоим|выручк|финанс|баланс|парол|секрет|токен|расход.*материал|задач.*доск|переписк/.test(q)&&!/^как /.test(q))
     return "Для проверки личных и управленческих данных откройте помощника в личном окне руководителя.";
   if(/\bwb\b|(?:^|\s)вб(?:\s|$)|вайлдбер|wildberries|[а-яa-z]-\d/.test(q)&&!/руб|сумм|денег|реклам|стои|цен|скидк|выплат/.test(q)) {
+    if(tabs&&(!tabs.includes("analytics")||!["overview","stocks","seo","prices","reports"].every(k=>tabs.includes("wb-"+k)))) return "Для сводки WB нужен доступ ко всем разделам аналитики.";
     const result=await wbAnswer(q,"");
     if(result?.answer&&result.route==="analytics"&&!/[₽$]|руб|RUB|Сумма/i.test(result.answer)) return result.answer;
   }
@@ -1094,7 +1104,7 @@ async function answerMention(req:Request,input:any,user:string,access:any) {
   const existing=await readReply();
   if(existing) return reply({message:existing});
   if(!await db("rpc/rusich_ai_allow_call","POST",{p_user:user})) return reply({error:"rate_limit"},429);
-  const answer=await teamAnswer(user,m,assistant);
+  const answer=await teamAnswer(user,m,assistant,access.tabs);
   const current=await identity(req);
   if(!current||current.user!==user||current.grant.employee_id!==access.employee_id) return reply({error:"chat_unavailable"},403);
   const fresh=await mentionContext(id,current.grant,assistant.tag);
@@ -1113,7 +1123,17 @@ Deno.serve(async req=>{
     const {user:owner,grant}=account;
     const input=await req.json();
     if(input.action==="team_name") return reply({name:(await sharedAssistant()).name});
-    if(input.action==="mention") return await answerMention(req,input,owner,grant);
+    if(input.action==="mention"){
+      if(grant.tabs&&!grant.tabs.includes("chat")) return reply({error:"chat_unavailable"},403);
+      return await answerMention(req,input,owner,grant);
+    }
+    if(input.action==="staff_chat"){
+      if(!await db("rpc/rusich_ai_allow_call","POST",{p_user:owner})) return reply({error:"rate_limit"},429);
+      const text=cleanText(input.question,4000);
+      if(!text) return reply({error:"empty_question"},400);
+      return reply({answer:await teamAnswer(owner,{text},await sharedAssistant(),grant.tabs)});
+    }
+    if(grant.tabs) return reply({error:"owner_required"},403);
     if(!["owner","manager"].includes(grant.access_role)) return reply({error:"owner_required"},403);
     if(input.action==="status") {
       const profiles=await db("rusich_ai_profiles?select=preferences&user_id=eq."+owner);

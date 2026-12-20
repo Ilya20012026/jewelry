@@ -220,6 +220,7 @@
 
   window.leaveRusichConference = leave;
   window.openRusichConference = () => {
+    if(typeof tabAllowed==='function'&&!tabAllowed('video')) return;
     if (!window.__rusichAppAuthReady || !getCurrentUser()) {
       if (typeof showToast === 'function') showToast('Сначала войдите в РУСИЧЪ.', 'warn');
       return;

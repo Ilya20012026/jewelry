@@ -1,3 +1,96 @@
+// The menu is also the catalogue for employee permissions.
+function employeeLabel(emp){
+  return (emp?.name||'Сотрудник')+(emp?.job_title?' ('+emp.job_title+')':'');
+}
+function tabAllowed(key,user=window.__rusichAppUser){
+  if(!user || user.accessRole==='owner') return true;
+  if(Array.isArray(user.tab_access)) return user.tab_access.includes(key);
+  if(user.role==='admin') return true;
+  return !['boards','employees','archive_chats','refs','sku','stock','archive','shift_settings','backup'].includes(key);
+}
+function availableRoutes(main){
+  return window.employeeRoutes.flatMap(g=>g.routes).filter(([,m,t])=>m===main && tabAllowed(t||m));
+}
+function setupAccessEditor(prefix,emp){
+  const host=document.getElementById(prefix+'access');
+  if(!host) return;
+  host.replaceChildren();
+  const me=getCurrentUser();
+  const owner=me?.accessRole==='owner';
+  const self=emp.id && String(me?.id)===String(emp.id);
+  document.getElementById(prefix+'role').disabled=!owner || !!self;
+  if(!owner||self) return;
+  const groups=[...window.employeeRoutes,{title:'Разделы WB',routes:Array.from(document.querySelectorAll('#company-analytics .tabs button[id^="wb_tab_"]'),el=>[el.textContent.trim(),el.id.replace('wb_tab_','wb-')])},{title:'Помощник',routes:[['ИИ в личном окне и через @ в чатах','ai']]}];
+  const custom=Array.isArray(emp.tab_access);
+  host.innerHTML='<details class="permission-box"><summary>Доступ к вкладкам и ИИ</summary>'+
+    '<label><input type="checkbox" class="custom-access">Настроить индивидуально</label>'+
+    '<p class="hint">Ограничивает разделы меню. Общие данные синхронизируются как прежде. Управление правами доступно только владельцу.</p>'+
+    '<fieldset>'+groups.map(g=>'<h4>'+escapeHtml(g.title)+'</h4>'+g.routes.map(([title,m,t])=>{
+      const key=t||m;
+      return '<label><input type="checkbox" value="'+key+'">'+escapeHtml(title)+'</label>';
+    }).join('')).join('')+'</fieldset></details>';
+  const enabled=host.querySelector('.custom-access'),box=host.querySelector('fieldset');
+  enabled.checked=custom;
+  const checks=Array.from(box.querySelectorAll('input'));
+  const wb=checks.find(el=>el.value==='analytics');
+  const update=()=>{
+    box.disabled=!enabled.checked;
+    for(const el of checks) if(el.value.startsWith('wb-')) el.disabled=!wb.checked;
+  };
+  const defaults=()=>{
+    for(const el of checks) el.checked=tabAllowed(el.value,{role:document.getElementById(prefix+'role').value,tab_access:emp.tab_access});
+    update();
+  };
+  defaults();
+  document.getElementById(prefix+'role').onchange=()=>{if(!enabled.checked)defaults();};
+  enabled.onchange=update;
+  wb.onchange=update;
+}
+function selectedTabAccess(prefix){
+  const host=document.getElementById(prefix+'access');
+  if(!host?.querySelector('.custom-access')?.checked) return null;
+  const keys=Array.from(host.querySelectorAll('fieldset input:checked:not(:disabled)'),el=>el.value);
+  if(keys.includes('analytics')&&!keys.some(k=>k.startsWith('wb-'))) keys.splice(keys.indexOf('analytics'),1);
+  return keys;
+}
+function syncAccessUI(user){
+  const set=(el,allowed)=>el?.classList.toggle('access-off',!allowed);
+  for(const el of document.querySelectorAll('.workspace-route')){
+    set(el,tabAllowed(el.dataset.tab||el.dataset.main,user));
+  }
+  for(const group of document.querySelectorAll('.workspace-nav-group')) set(group,group.querySelector('.workspace-route:not(.access-off)'));
+  for(const [,main,tab] of window.employeeRoutes.flatMap(g=>g.routes)){
+    const allowed=tabAllowed(tab||main,user);
+    const id=tab ? (main==='company'?'company-': ['backup','shift_settings','archive_chats'].includes(tab)?'service-':'')+tab : 'main-'+main;
+    set(document.getElementById(id),allowed);
+    if(tab) set(document.querySelector('#'+main+'-tabs button[onclick*="\''+tab+'\'"]'),allowed);
+  }
+  for(const main of ['company','production','service','contractors']){
+    const allowed=availableRoutes(main).length;
+    set(document.querySelector('.main-tabs button[onclick*="\''+main+'\'"]'),allowed);
+    set(document.getElementById('main-'+main),allowed);
+  }
+  for(const el of document.querySelectorAll('#company-analytics button[id^="wb_tab_"]')){
+    const key=el.id.replace('wb_tab_','wb-');
+    set(el,tabAllowed(key,user));set(document.getElementById(key),tabAllowed(key,user));
+  }
+  set(document.querySelector('.ai-launcher'),tabAllowed('ai',user));
+  if(!tabAllowed('chat',user)&&typeof closeChatWindow==='function' && typeof _currentChatId!=='undefined' && _currentChatId) closeChatWindow();
+  if(!tabAllowed('video',user) && document.querySelector('#video_conference_dialog[open]')) window.leaveRusichConference?.();
+  if(!tabAllowed('ai',user)) document.querySelector('.ai-dialog[open]')?.close();
+  const current=document.querySelector('.main-section.active');
+  const screen=current?.querySelector(':scope > .tab.active');
+  const route=document.querySelector('.workspace-route:not(.access-off):not([data-main="video"])');
+  let empty=document.getElementById('no_routes');
+  if(!empty){
+    empty=document.createElement('p');empty.id='no_routes';empty.className='hint';
+    empty.textContent='Нет доступных вкладок. Обратитесь к владельцу для настройки доступа.';
+    document.getElementById('app_views').append(empty);
+  }
+  empty.hidden=!!route;
+  if(screen?.id==='company-analytics' && tabAllowed('analytics') && screen.querySelector('.tab.active.access-off')) showCompanyTab('analytics');
+  if(route && (!current||current.classList.contains('access-off')||screen?.classList.contains('access-off'))) route.click();
+}
 // Navigation routes reuse the existing screens and their loading handlers.
 (function workspaceNavigation() {
   const groups = [
@@ -30,6 +123,7 @@
       ['Резервная копия', 'service', 'backup', 'archive', true],
     ] },
   ];
+  window.employeeRoutes=groups;
   const icons = {
     calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18"/>',
     board: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16m6-16v16"/>',
@@ -63,6 +157,7 @@
       button.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[icon]}</svg><span></span>`;
       button.querySelector('span').textContent = label;
       button.addEventListener('click', () => {
+        if(!tabAllowed(tab||main)) return;
         if (main === 'video') {
           setMenu(false);
           if (typeof window.openRusichConference === 'function') window.openRusichConference();
@@ -115,3 +210,17 @@
   observer.observe(document.getElementById('app_views'), { subtree: true, attributes: true, attributeFilter: ['class'], childList: true });
   syncNavigation();
 })();
+
+function refreshEmployeeAccess(rows){
+  const me=window.__rusichAppUser;
+  if(!me||!window.__rusichAppAuthReady) return;
+  const fresh=rows.find(row=>String(row.id)===String(me.id));
+  if(!fresh || !Object.hasOwn(fresh,'tab_access')) return;
+  const changed=JSON.stringify(fresh.tab_access)!==JSON.stringify(me.tab_access);
+  me.tab_access=fresh.tab_access;
+  me.job_title=fresh.job_title;
+  me.name=fresh.name;
+  const label=document.getElementById('current_user_name');
+  if(label) label.textContent=employeeLabel(me);
+  if(changed) syncAccessUI(me);
+}

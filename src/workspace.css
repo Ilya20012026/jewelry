@@ -41,7 +41,6 @@ body { background:#101013; color:#ececf1; }
 .workspace-route:focus-visible,.navigation-toggle:focus-visible,.navigation-close:focus-visible {
   outline:2px solid #d27b8b; outline-offset:2px;
 }
-.is-master .workspace-route[data-restricted="true"] { display:none; }
 .top-bar-wrapper { background:rgba(21,21,25,.96); border-bottom:1px solid var(--line); }
 .top-bar-wrapper > .main-tabs,.top-bar-wrapper > .tabs { display:none !important; }
 .top-bar-wrapper header { height:76px; padding:0 clamp(20px,3vw,42px); gap:12px; }
@@ -455,3 +454,19 @@ table th { letter-spacing:.3px; }
 .goods-revision output {text-align:right}
 .goods-revision [role=status] {font-size:14px;padding:10px;background:#b44a6022;border-radius:10px}
 @media(max-width:560px){.goods-revision form label {grid-template-columns:minmax(0,1fr) 86px}.goods-revision output{grid-column:1/-1;font-size:13px}.goods-revision h2{clear:both;padding-top:10px;font-size:19px}}
+
+body .access-off, body.is-master #company-employees > .card:first-child,
+body.is-master #company-employees .entity-actions,body.is-master #employees_table button { display:none!important; }
+#employee_modal>div { max-height:90dvh; overflow:auto; overscroll-behavior:contain; background:#202027!important; border:1px solid #41414a; border-radius:18px!important; color:#efeff5; }
+#employee_modal input:not([type=file],[type=checkbox]),#employee_modal select { width:100%; padding:11px; background:#17171d; color:#f0f0f7; border:1px solid #42424b!important; border-radius:9px!important; }
+#employee_modal label {color:#c6c6d2!important}
+.permission-box { border:1px solid #43434e; border-radius:12px; padding:12px; margin:12px 0; background:#1b1b22; color:#f4f4fa; }
+.permission-box summary { cursor:pointer; font:600 14px var(--font-body); }
+.permission-box fieldset { border:none; margin:0; padding:0; min-width:0; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(168px,100%),1fr)); gap:5px; }
+.permission-box fieldset:disabled { display:none; }
+.permission-box h4 { grid-column:1/-1; margin:10px 0 2px; color:#fff; font-size:13px; }
+.permission-box label { display:flex; align-items:center; gap:9px; font:500 13px/1.3 var(--font-body); background:#ffffff06; border-radius:9px; padding:9px; cursor:pointer; }
+.permission-box>label { margin-top:12px; }
+.permission-box label:has(input:checked) { background:#98293c33; }
+.permission-box label:has(input:disabled){opacity:.5}
+.permission-box input[type=checkbox] { margin:0; width:17px; height:17px; accent-color:#b72842; flex:none; }

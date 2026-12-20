@@ -183,7 +183,7 @@ test('Поручение в свободной форме возвращает �
     assert.equal(wrong.status,400);
   } finally {globalThis.fetch=originalFetch}
 });
-function mockMention({name='Мастер Плюс',text='@Мастер Плюс Как добавить чат в папку?',role='employee',participant=true,author='e1',archived=false,revoked=false}={}) {
+function mockMention({tabs=null,name='Мастер Плюс',text='@Мастер Плюс Как добавить чат в папку?',role='employee',participant=true,author='e1',archived=false,revoked=false}={}) {
   const request={id:'m_123',chat_id:'room2',sender_id:author,text,created_at:'2026-12-01T10:00:00Z'};
   const sent=[],payloads=[];
   let checks=0;
@@ -193,6 +193,7 @@ function mockMention({name='Мастер Плюс',text='@Мастер Плюс 
       if(u.searchParams.has('access_role')) return json([{user_id:'owner'}]);
       return json([{user_id:'owner-id',employee_id:'e1',access_role:role,active:!revoked||checks++===0}]);
     }
+    if(table==='employees')return json([{tab_access:tabs}]);
     if(table==='rusich_ai_profiles') return json([{preferences:{name,habits:'private'}}]);
     if(table==='rusich_ai_allow_call')return json(true);
     if(table==='chats')return json([{id:'room2',type:'custom',archived}]);
@@ -431,4 +432,16 @@ test('protected code paths are rejected before contacting GitHub', async () => {
     assert.equal(r.status, 400);
     assert.ok(!calls.some(c => c.url.includes('api.github.com') || c.url.includes('rpc/rusich_ai_confirm')));
   } finally { globalThis.fetch = originalFetch; }
+});
+
+test('Индивидуальные права ИИ проверяются для личных запросов и чатов',async()=>{
+  try{
+    mockMention({tabs:['chat']});
+    for(const action of ['staff_chat','team_name','mention','confirm']) assert.equal((await invoke({action})).status,403);
+    mockMention({tabs:['ai']});
+    assert.equal((await invoke({action:'mention',message_id:'m_123'})).status,403);
+    assert.equal((await invoke({action:'confirm'})).status,403);
+    assert.match((await (await invoke({action:'staff_chat',question:'привет'})).json()).answer,/Здравствуйте/);
+    assert.match((await (await invoke({action:'staff_chat',question:'что сейчас в производстве'})).json()).answer,/Нет доступа/);
+  }finally{globalThis.fetch=originalFetch}
 });

@@ -59,6 +59,9 @@ function makeContext({ deleteError = null, tombstoneOk = true, online = true } =
   vm.createContext(context);
   vm.runInContext(fs.readFileSync(path.join(root, 'autosync.js'), 'utf8'), context, { filename: 'autosync.js' });
   vm.runInContext(fs.readFileSync(path.join(root, 'src', 'features', 'employees.js'), 'utf8'), context, { filename: 'employees.js' });
+  context.window.__rusichAppAuthReady=true;
+  context.window.__rusichAppUser={id:'admin',role:'admin',accessRole:'owner'};
+  context.tabAllowed=()=>true;
   context.showToast = (message, type) => toasts.push({ message, type });
   return { context, calls, toasts, get scheduled() { return scheduled; } };
 }

@@ -84,6 +84,7 @@
         <p class="hint">Добавлять сотрудников может авторизованный руководитель. Сотрудник получит письмо и сам создаст логин и пароль для входа.</p>
         <div class="row">
           <input id="emp_name" placeholder="ФИО" style="flex:1;">
+          <input id="emp_job" maxlength="100" placeholder="Должность" style="flex:1">
           <select id="emp_role" style="flex:1;">
             <option value="master">Сотрудник</option>
             <option value="admin">Руководитель</option>
@@ -93,6 +94,7 @@
           <input id="emp_note" placeholder="Комментарий" style="flex:1;">
           <button class="action" onclick="addEmployee()" style="width:auto;">Добавить</button>
         </div>
+        <div id="emp_access"></div>
         <div class="row" style="margin-top:12px;">
           <label style="font-size:12px; color:#888; text-transform:uppercase;">Аватар</label>
           <input type="file" id="emp_avatar" accept="image/*" style="margin-top:4px;" onchange="previewEmployeeAvatar(this)">

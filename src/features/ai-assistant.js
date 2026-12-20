@@ -638,7 +638,46 @@
     input.value = question;
     input.focus();
   };
+  function employeeChat(){
+    const user=getCurrentUser();
+    const log=el('div',undefined,'ai-messages');
+    const form=el('form',undefined,'ai-compose');
+    const input=el('textarea');
+    input.maxLength=4000;
+    input.placeholder='Спросите помощника…';
+    const send=el('button','Отправить');
+    send.type='submit';
+    form.append(input,send);
+    body.replaceChildren(log,form);
+    log.append(el('div','Помогу с вопросами и текстами. Действия руководителя недоступны.','ai-message ai-assistant'));
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      const question=input.value.trim();
+      if(!question||send.disabled||getCurrentUser()?.id!==user.id) return;
+      input.value='';
+      send.disabled=true;
+      log.append(el('div',question,'ai-message ai-user'));
+      const answer=el('div','Отвечаю…','ai-message ai-assistant');
+      log.append(answer);
+      log.scrollTop=log.scrollHeight;
+      try{
+        const result=await request('staff_chat',{question});
+        answer.textContent=result.answer;
+      }catch(error){answer.textContent=error.message;}
+      finally{send.disabled=false;log.scrollTop=log.scrollHeight;}
+    };
+    input.focus();
+  }
   launcher.onclick = async () => {
+    const current=getCurrentUser();
+    if(!current || !tabAllowed('ai',current)) return;
+    const limited=current.role!=='admin'||(current.accessRole!=='owner'&&Array.isArray(current.tab_access));
+    dialog.querySelector('.ai-tabs').style.display=limited?'none':'';
+    if(limited){
+      dialog.querySelector('.ai-header strong').textContent='ИИ-помощник';
+      if(!dialog.open) dialog.showModal();
+      return employeeChat();
+    }
     if (!dialog.open) dialog.showModal();
     body.replaceChildren(el('p', 'Проверяем доступ…', 'ai-notice'));
     try { await ensureOwner(); await renderTab(currentTab); }
@@ -652,6 +691,7 @@
   dialog.querySelector('[data-ai-close]').onclick = () => dialog.close();
   dialog.querySelectorAll('[data-ai-tab]').forEach(b => b.onclick = () => renderTab(b.dataset.aiTab));
   window.addEventListener('rusich-open-assistant', async () => {
+    if(!tabAllowed('ai')||getCurrentUser()?.role!=='admin'||(getCurrentUser()?.accessRole!=='owner'&&Array.isArray(getCurrentUser()?.tab_access))) return;
     currentTab = 'inbox';
     if (!dialog.open) launcher.click();
     else await renderTab('inbox');

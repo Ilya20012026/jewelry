@@ -1,10 +1,5 @@
 function showCompanyTab(id, btn) {
-  if (id === 'employees' && document.body.classList.contains('is-master')) return;
-  if (id === 'boards' && getCurrentUser()?.role !== 'admin') {
-    showToast('Доступ к доскам только для руководителя', 'error');
-    return;
-  }
-
+  if(typeof tabAllowed==='function' && !tabAllowed(id)) return;
   const mainCompany = document.getElementById('main-company');
   if (!mainCompany) return;
   if (id !== 'chat' && _currentChatId && typeof closeChatWindow === 'function') closeChatWindow();
@@ -48,9 +43,10 @@ function showCompanyTab(id, btn) {
     }
   } else if (id === "analytics") {
     // При входе показываем сводный экран аналитики WB
-    const wbOverviewBtn = document.getElementById('wb_tab_overview');
+    const first=['overview','stocks','seo','prices','reports'].find(key=>typeof tabAllowed!=='function'||tabAllowed('wb-'+key));
+    const wbOverviewBtn = document.getElementById('wb_tab_'+first);
     if (wbOverviewBtn) {
-      showWbTab('overview', wbOverviewBtn);
+      showWbTab(first, wbOverviewBtn);
     }
   } else {
     const activeView = document.getElementById('chat_active_view');
@@ -63,6 +59,7 @@ function showCompanyTab(id, btn) {
 }
 
 function showWbTab(id, btn) {
+  if(typeof tabAllowed==='function' && (!tabAllowed('analytics')||!tabAllowed('wb-'+id))) return;
   // Находим родительский контейнер аналитики через кнопку
   const analyticsSection = btn?.closest('#company-analytics') || document.getElementById('company-analytics');
   if (!analyticsSection) return;

@@ -5,39 +5,13 @@ function applyRoleRestrictions(user) {
   if (isMaster) document.body.classList.add("is-master");
   if (isAdmin) document.body.classList.add("is-admin");
 
-  const serviceBtn = document.querySelector(".main-tabs button[onclick*='service']");
-  if (serviceBtn) serviceBtn.style.display = isMaster ? "none" : "";
-    const archiveBtn = document.querySelector("#main-service .tabs button[onclick*='archive']");
-  if (archiveBtn) archiveBtn.style.display = isMaster ? "none" : "";
-  const empBtn = document.querySelector("#company-tabs button[onclick*='employees']");
-  if (empBtn) empBtn.style.display = isMaster ? "none" : "";
-
-  const boardsBtn = document.querySelector("#company-tabs button[onclick*='boards']");
-  if (boardsBtn) boardsBtn.style.display = isMaster ? "none" : "";
-
-  if (isMaster) {
-    const activeMain = document.querySelector(".main-section.active");
-    if (activeMain && activeMain.id === "main-service") {
-      const prodBtn = document.querySelector(".main-tabs button[onclick*='production']");
-      if (prodBtn) showMain("production", prodBtn);
-    }
-
-    const activeCompanyTab = document.querySelector("#main-company .tab.active");
-    if (activeCompanyTab) {
-      if (activeCompanyTab.id === "company-employees") {
-        const calBtn = document.querySelector("#company-tabs button[onclick*='calendar']");
-        if (calBtn) showCompanyTab("calendar", calBtn);
-      }
-      if (activeCompanyTab.id === "company-boards") {
-        const calBtn = document.querySelector("#company-tabs button[onclick*='calendar']");
-        if (calBtn) showCompanyTab("calendar", calBtn);
-      }
-    }
-  }
+  syncAccessUI(user);
+  setupAccessEditor('emp_', {role:'master'});
 }
 
 function showMain(mainId, btn) {
-  if (mainId === 'service' && document.body.classList.contains('is-master')) return;
+  const routes=availableRoutes(mainId);
+  if(!routes.length) return;
   if (typeof window !== 'undefined' && window.scrollTo) window.scrollTo({ top: 0, behavior: 'instant' });
   const mainButtons = Array.from(document.querySelectorAll(".main-tabs button"));
   if (!btn) btn = mainButtons.find(button => button.getAttribute("onclick")?.includes(`'${mainId}'`));
@@ -75,6 +49,10 @@ function showMain(mainId, btn) {
   });
 
   // 8. Включаем правильную вкладку по умолчанию
+  const first=routes[0][2];
+  if(mainId==='company' && !tabAllowed('calendar')) return showCompanyTab(first);
+  if(mainId==='production' && !tabAllowed('products')) return showTab(first);
+  if(mainId==='service' && !tabAllowed('sku')) return ['backup','archive_chats','shift_settings'].includes(first)?showServiceTab(first):showTab(first);
   if (mainId === "production") {
     const prodTab = document.getElementById("products");
     const prodBtn = document.querySelector("#production-tabs button[onclick*='products']");
@@ -106,7 +84,7 @@ function showMain(mainId, btn) {
 }
 
 function showServiceTab(id, btn) {
-  if (document.body.classList.contains('is-master')) return;
+  if(!tabAllowed(id)) return;
   const mainService = document.getElementById('main-service');
   if (!mainService) return;
 
@@ -145,6 +123,7 @@ function showServiceTab(id, btn) {
 }
 
 function showTab(id, btn) {
+  if(!tabAllowed(id)) return;
   const activeMainSection = document.querySelector('.main-section.active');
   if (!activeMainSection) return;
 

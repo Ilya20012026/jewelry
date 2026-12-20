@@ -72,6 +72,7 @@ function getAvatarHtml(employee, size) {
 }
 
 async function addEmployee() {
+  if(!isAdmin()||!tabAllowed('employees')) return;
   const name = document.getElementById("emp_name").value.trim();
   if (!name) return alert("Введите ФИО сотрудника");
   const email = (document.getElementById("emp_email")?.value || "").trim().toLowerCase();
@@ -94,6 +95,8 @@ async function addEmployee() {
   const employeeId = uid();
   data.employees.push({
     id: employeeId,
+    job_title: document.getElementById('emp_job')?.value.trim()||'',
+    tab_access: selectedTabAccess('emp_'),
     name,
     role,
     email,
@@ -103,13 +106,14 @@ async function addEmployee() {
     updatedAt: new Date().toISOString()
   });
 
-  ["emp_name","emp_email","emp_phone","emp_note","emp_avatar"].forEach(id => {
+  ["emp_name","emp_job","emp_email","emp_phone","emp_note","emp_avatar"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.value = "";
   });
   document.getElementById("emp_avatar_preview").innerHTML = "";
   _pendingEmployeeAvatar = null;
   document.getElementById("emp_role").value = "master";
+  setupAccessEditor("emp_",{role:"master"});
   await saveData(data);
   const sync = await pushAll(data);
   renderEmployees();
@@ -125,6 +129,7 @@ async function addEmployee() {
 }
 
 async function delEmployee(id) {
+  if(!isAdmin()||!tabAllowed('employees')) return;
   if (String(getCurrentUser()?.id) === String(id)) return showToast("Нельзя удалить собственную учётную запись", "warn");
   const employee = (data.employees || []).find(item => String(item.id) === String(id));
   if (!confirm(`Уволить / удалить ${employee?.name || 'сотрудника'}? Карточка исчезнет из приложения, а вход в систему по его логину будет отозван.`)) return;
@@ -173,6 +178,7 @@ async function delEmployee(id) {
 let _currentEditEmployeeId = null;
 
 function openEmployeeModal(id) {
+  if(!isAdmin()||!tabAllowed('employees')) return;
   const emp = (data.employees || []).find(e => String(e.id) === String(id));
   if (!emp) return showToast("Сотрудник не найден", "error");
 
@@ -180,6 +186,8 @@ function openEmployeeModal(id) {
 
   document.getElementById("edit_emp_name").value = emp.name || "";
   document.getElementById("edit_emp_role").value = emp.role || "master";
+  document.getElementById('edit_emp_job').value=emp.job_title||'';
+  setupAccessEditor('edit_emp_',emp);
   document.getElementById("edit_emp_email").value = emp.email || "";
   document.getElementById("edit_emp_invite_status").textContent = "";
   document.getElementById("edit_emp_phone").value = emp.phone || "";
@@ -209,6 +217,7 @@ function closeEmployeeModal() {
 }
 
 async function saveEmployeeFromModal() {
+  if(!isAdmin()||!tabAllowed('employees')) return;
   if (!_currentEditEmployeeId) return;
   const employeeIndex = (data.employees || []).findIndex(e => String(e.id) === String(_currentEditEmployeeId));
   if (employeeIndex < 0) return;
@@ -244,6 +253,8 @@ async function saveEmployeeFromModal() {
     } catch (error) { return showToast(error.message || 'Не удалось проверить новую почту.', 'error'); }
   }
 
+  emp.job_title=document.getElementById('edit_emp_job').value.trim();
+  if(getCurrentUser()?.accessRole==='owner' && String(emp.id)!==String(getCurrentUser().id)) emp.tab_access=selectedTabAccess('edit_emp_');
   emp.name = name;
   emp.role = document.getElementById("edit_emp_role").value;
   emp.email = email;
@@ -300,7 +311,7 @@ function renderEmployees() {
   const list = data.employees || [];
   if (typeof renderWorkspaceCards === 'function') renderWorkspaceCards('employees', list.map(e => `
     <article class="workspace-entity">
-      <div class="entity-heading">${getAvatarHtml(e, 40)}<div><h4>${escapeHtml(e.name)}</h4><small>${e.role === 'admin' ? 'Руководитель' : 'Сотрудник'}</small></div></div>
+      <div class="entity-heading">${getAvatarHtml(e, 40)}<div><h4>${escapeHtml(employeeLabel(e))}</h4><small>${e.role === 'admin' ? 'Руководитель' : 'Сотрудник'}</small></div></div>
       <div class="entity-meta"><span>Email для входа</span><b>${escapeHtml(e.email || 'Не привязан')}</b></div>
       <div class="entity-meta"><span>Телефон</span><b>${escapeHtml(e.phone || '—')}</b></div>
       ${e.note ? `<p class="hint">${escapeHtml(e.note)}</p>` : ''}
@@ -317,14 +328,14 @@ function renderEmployees() {
     const avatarHtml = getAvatarHtml(e, 40);
     return `<tr>
       <td>${avatarHtml}</td>
-      <td>${escapeHtml(e.name)}</td>
+      <td>${escapeHtml(employeeLabel(e))}</td>
       <td><span class="badge ${roleClass}">${roleLabel}</span></td>
       <td>${escapeHtml(e.email) || "—"}</td>
       <td>${escapeHtml(e.phone) || "—"}</td>
       <td>${escapeHtml(e.note) || "—"}</td>
       <td style="display:flex; gap:4px;">
         <button class="action" onclick="openEmployeeModal('${e.id}')" style="padding:5px 10px; font-size:12px;">✏️</button>
-        <button class="action danger" onclick="delEmployee('${escapeHtml(e.id)}')" title="Уволить сотрудника и отозвать вход" aria-label="Уволить или удалить ${escapeHtml(e.name)}" style="padding:5px 10px; font-size:12px;">×</button>
+        <button class="action danger" onclick="delEmployee('${escapeHtml(e.id)}')" title="Уволить сотрудника и отозвать вход" aria-label="Уволить или удалить ${escapeHtml(employeeLabel(e))}" style="padding:5px 10px; font-size:12px;">×</button>
       </td>
     </tr>`;
   }).join("");
@@ -361,7 +372,7 @@ function showApp() {
 
   const nameEl = document.getElementById("current_user_name");
   const avatarEl = document.getElementById("current_user_avatar");
-  if (nameEl && user) nameEl.textContent = user.name;
+  if (nameEl && user) nameEl.textContent = employeeLabel(user);
   if (avatarEl && user) avatarEl.innerHTML = getAvatarHtml(user, 32);
 
   if (typeof renderAll === "function") renderAll();

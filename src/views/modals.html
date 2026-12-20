@@ -110,12 +110,17 @@
       <div id="edit_emp_avatar_preview" style="margin-top:8px;"></div>
     </div>
     <div style="margin-bottom:12px;">
-      <label style="font-size:12px; color:#888; text-transform:uppercase;">Роль</label>
+      <label style="font-size:12px; color:#888; text-transform:uppercase;">Должность</label>
+      <input id="edit_emp_job" maxlength="100" placeholder="Менеджер по продажам">
+    </div>
+    <div style="margin-bottom:12px">
+      <label for="edit_emp_role">Системная роль</label>
       <select id="edit_emp_role" style="width:100%; padding:10px; border:1px solid #ccc; border-radius:4px; margin-top:4px;">
         <option value="master">Сотрудник</option>
         <option value="admin">Руководитель</option>
       </select>
     </div>
+    <div id="edit_emp_access"></div>
     <div style="margin-bottom:12px;">
       <label style="font-size:12px; color:#888; text-transform:uppercase;">Email для входа</label>
       <input id="edit_emp_email" type="email" autocomplete="email" style="width:100%; padding:10px; border:1px solid #ccc; border-radius:4px; margin-top:4px;">

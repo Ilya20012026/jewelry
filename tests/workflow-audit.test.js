@@ -43,6 +43,11 @@ test('invitation setup explains non-matching passwords before updating auth',asy
 
 test('employee invitation stays linked to the newly created profile after sync reorders rows',async()=>{
   const c=app('employees');
+  c.__rusichAppAuthReady=true;
+  c.__rusichAppUser={id:'admin',role:'admin',accessRole:'owner'};
+  c.tabAllowed=()=>true;
+  c.selectedTabAccess=()=>['chat'];
+  c.setupAccessEditor=()=>{};
   c.data.employees=[];
   c.field('emp_name').value='Иван';
   c.field('emp_email').value='new@example.test';

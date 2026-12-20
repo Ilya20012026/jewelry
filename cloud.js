@@ -156,6 +156,7 @@ async function uploadChanges(localData) {
       }
       const employeeRows = (localData.employees || []).map(employee => {
         const row = cleanRow(employee);
+        if(currentUser.accessRole!=='owner') delete row.tab_access;
         delete row.pin; // Retired credential; never send stale offline PIN fields.
         return row;
       });
@@ -248,6 +249,7 @@ async function pullAll() {
       failures.push(`${table}: ${tableError}`);
     } else {
       remote[table] = rows.map(stripRow);
+      if(table==='employees' && typeof refreshEmployeeAccess==='function') refreshEmployeeAccess(remote[table]);
     }
   }
   console.log('⬇️ Скачано из облака:',
