@@ -44,17 +44,23 @@ const path=require('node:path');
       assert.equal(await five.locator('b').innerText(),'21–25 дек');
       assert.equal(await grid.locator('.dot[title=five]').count(),0);
       assert.equal(await grid.locator('.cal-period[title=prev]').getAttribute('data-open'),'2026-12-01');
-      assert.equal(await day(10).locator('.cal-extra').innerText(),'+13');
+      assert.equal(await day(10).locator('.cal-extra').innerText(),width>1100?'+14 задач':'+14');
+      assert.equal((await day(10).boundingBox()).height,(await day(4).boundingBox()).height);
+      await day(10).locator('.day-number').hover();
+      if(width>800){
+        await page.waitForSelector('.cal-preview',{timeout:2000});
+        assert.equal(await page.locator('.cal-preview div').count(),19);
+        await page.mouse.move(1,1);
+        await page.waitForSelector('.cal-preview',{state:'detached',timeout:1500});
+      }
       assert.equal(await day(10).locator('.dot').count(),3);
       await five.hover();
       assert.equal(await grid.locator('.in-period').count(),5);
-      await grid.locator('.cal-more').click();
-      assert.equal(await grid.locator('.expanded .cal-period:visible').count(),6);
       const box=await five.boundingBox();
       const first=await day(21).boundingBox(), last=await day(25).boundingBox();
       assert.ok(Math.abs(first.x-box.x)<7 && Math.abs(last.x+last.width-box.x-box.width)<7);
       assert.equal(await grid.locator('.cal-period[title=span]').count(),2);
-      await five.click({position:{x:(await day(22).boundingBox()).x-box.x+10,y:10}});
+      await five.click({position:{x:(await day(22).boundingBox()).x-box.x+10,y:6}});
       assert.equal(await day(22).getAttribute('aria-pressed'),'true');
       assert.equal(await page.evaluate(()=>document.activeElement.dataset.task),'five');
       assert.equal(await page.locator('#day_tasks_list .stage').count(),2);

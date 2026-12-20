@@ -245,10 +245,8 @@
   .calendar-grid .day-number { display:block; font:650 14px/1.1 var(--font-head); }
   .calendar-grid .day.in-period:not(.selected,.today) { background:#343444; border-color:#65657c; }
   #day_tasks_list .stage:focus { outline:2px solid #afaacb; outline-offset:2px; }
-  .cal-week { grid-column:1/-1; display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:var(--cal-gap); --top:34px; --step:32px; --visible:min(3,var(--rows)); min-width:0; }
-  .cal-week.expanded { --visible:var(--rows); }
-  .calendar-grid .cal-week .day { grid-row:1; min-height:max(76px,calc(var(--top) + var(--visible)*var(--step) + 24px)); }
-  .cal-week:not(.expanded) .overflow-period { display:none; }
+  .cal-week { grid-column:1/-1; display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:var(--cal-gap); --top:30px; --step:23px; min-width:0; }
+  .calendar-grid .cal-week .day { grid-row:1; height:98px; min-height:0; }
   .cal-week .cal-period {
     grid-row:1; z-index:1; align-self:start; min-width:0; width:auto; min-height:0;
     height:calc(var(--step) - 4px); margin:calc(var(--top) + var(--lane)*var(--step)) 5px 0;
@@ -265,9 +263,20 @@
   .cal-period:hover,.cal-period:focus-visible { filter:brightness(1.3); }
   .cal-name { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
   .cal-period b { margin-left:auto; font-size:11px; font-weight:400; white-space:nowrap; overflow:hidden; flex-shrink:4; }
-  .cal-more { grid-column:1/-1; justify-self:start; color:#d5dcf4; background:#303340; border:0; border-radius:8px; padding:7px 12px; cursor:pointer; }
+  .cal-preview { position:fixed; z-index:9999; width:310px; max-height:min(65vh,480px); overflow:auto; overscroll-behavior:contain; padding:16px; border:1px solid #525260; border-radius:14px; background:#24242c; color:#f5f5fc; box-shadow:0 12px 40px #0008; font:500 14px/1.4 var(--font-body); cursor:pointer; }
+  .cal-preview strong { display:block; margin-bottom:10px; text-transform:capitalize; }
+  .cal-preview div { display:flex; align-items:center; gap:9px; border-top:1px solid #393944; padding:9px 0; }
+  .cal-preview .dot { flex:none; }
+  .cal-preview span { overflow-wrap:anywhere; }
+  .cal-preview small { margin-left:auto; color:#c6c6d6; white-space:nowrap; }
+  @media(max-width:1100px){ .cal-extra span { display:none; } }
   @media(max-width:800px){
-    .cal-week { --top:36px; --step:28px; }
+    .cal-week { --top:18px; --step:17px; }
+    .calendar-grid .cal-week .day { height:76px; padding:3px 1px; text-align:center; }
+    .calendar-grid .cal-week .cal-extra { top:51px; right:50%; transform:translateX(50%); font-size:9px; padding:0 2px; }
+    .calendar-grid .cal-week .dots { bottom:4px; left:50%; transform:translateX(-50%); gap:2px; }
+    .calendar-grid .cal-week .day-number { font-size:11px; }
+    .cal-week .cal-period .cal-name { font:600 10px/13px var(--font-body); }
     .cal-week .cal-period { margin-inline:2px; padding:0 3px; font-size:11px; border-radius:5px; }
     .cal-period b { display:none; }
   }

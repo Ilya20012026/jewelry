@@ -62,15 +62,14 @@ function calendarDays(year,month,length) {
 function calendarPeriods(entries) {
   if(!entries.length) return '';
   const short=date=>Number(date.slice(8))+' '+['янв','фев','мар','апр','мая','июн','июл','авг','сен','окт','ноя','дек'][Number(date.slice(5,7))-1];
-  const items=entries.map(({task,date,start,end,lane})=>{
+  const items=entries.filter(item=>item.lane<2).map(({task,date,start,end,lane})=>{
     const from=task.date_start, to=task.date_end;
     const period=from.slice(0,7)===to.slice(0,7)?Number(from.slice(8))+'–'+short(to):short(from)+' – '+short(to);
     const title=escapeHtml(task.title||task.product_name||'Без названия');
-    return '<button type="button" class="cal-period '+calendarMarker(task)+(from<date?' carry':'')+(lane>=3?' overflow-period':'')+'" style="grid-column:'+start+'/'+(end+1)+';--lane:'+lane+'" aria-label="'+title+' '+escapeHtml(period)+'" data-task="'+escapeHtml(String(task.id))+'" data-open="'+date+'" data-until="'+escapeHtml(to)+'" title="'+title+'">'+
+    return '<button type="button" class="cal-period '+calendarMarker(task)+(from<date?' carry':'')+'" style="grid-column:'+start+'/'+(end+1)+';--lane:'+lane+'" aria-label="'+title+' '+escapeHtml(period)+'" data-task="'+escapeHtml(String(task.id))+'" data-open="'+date+'" data-until="'+escapeHtml(to)+'" title="'+title+'">'+
       '<span class="cal-name">'+title+'</span><b>'+escapeHtml(period)+'</b></button>';
   });
-  const hidden=entries.filter(item=>item.lane>=3).length;
-  return items.join('')+(hidden?'<button type="button" class="cal-more" aria-expanded="false">Ещё +'+hidden+'</button>':'');
+  return items.join('');
 }
 
 function openCalendarDay(date) {
@@ -78,6 +77,68 @@ function openCalendarDay(date) {
   const panel=document.getElementById('day_tasks_card');
   if(panel && panel.getBoundingClientRect().top>window.innerHeight-135)
     panel.scrollIntoView({block:'start',behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+}
+
+function bindCalendarPreview(grid) {
+  grid.closePreview?.();
+  let active, popup, timer;
+  function close(){
+    clearTimeout(timer);
+    active=null;
+    popup?.remove();
+    popup=null;
+    window.removeEventListener('scroll',onScroll,true);
+    window.removeEventListener('resize',close);
+    document.removeEventListener('keydown',onKey);
+  }
+  function onScroll(e){ if(!popup?.contains(e.target)) close(); }
+  function onKey(e){ if(e.key==='Escape') close(); }
+  function show(cell){
+    if(!cell.isConnected || !cell.getClientRects().length) return close();
+    const date=cell.dataset.date;
+    const tasks=getTasksForDay(date);
+    if(!tasks.length) return;
+    popup=document.createElement('div');
+    popup.className='cal-preview';
+    popup.setAttribute('role','tooltip');
+    const heading=parseLocalDateKey(date).toLocaleDateString('ru-RU',{weekday:'short',day:'numeric',month:'long'});
+    popup.innerHTML='<strong>'+heading+' · '+tasks.length+'</strong>'+tasks.map(task=>{
+      const name=escapeHtml(task.title||task.product_name||'Без названия');
+      const short=value=>value.slice(5,10).split('-').reverse().join('.');
+      const range=task.date_end>task.date_start && (!task.repeat || task.repeat==='none')
+        ? '<small>'+escapeHtml(short(task.date_start)+'–'+short(task.date_end))+'</small>':'';
+      return '<div><i class="dot '+calendarMarker(task)+'"></i><span>'+name+'</span>'+range+'</div>';
+    }).join('');
+    document.body.append(popup);
+    const r=cell.getBoundingClientRect();
+    const x=r.right+popup.offsetWidth<innerWidth-8?r.right:r.left-popup.offsetWidth;
+    popup.style.left=Math.max(4,x)+'px';
+    popup.style.top=Math.max(6,Math.min(r.top,innerHeight-popup.offsetHeight-8))+'px';
+    popup.onmouseleave=e=>{if(!cell.contains(e.relatedTarget)) close();};
+    popup.onclick=()=>{close();openCalendarDay(date);};
+    window.addEventListener('scroll',onScroll,true);
+    window.addEventListener('resize',close);
+    document.addEventListener('keydown',onKey);
+  }
+  grid.closePreview=close;
+  grid.onpointermove=e=>{
+    if(e.pointerType!=='mouse' || !matchMedia('(hover:hover) and (min-width:801px)').matches) return;
+    const cell=e.target.closest('[data-date]') || calendarCellAt(e.target.closest('.cal-period'),e.clientX);
+    if(active===cell) return;
+    close();
+    if(cell){
+      active=cell;
+      timer=setTimeout(()=>show(cell),220);
+    }
+  };
+  grid.onpointerleave=e=>{if(!popup?.contains(e.relatedTarget)) close();};
+}
+
+function calendarCellAt(period,x){
+  return period && Array.from(period.parentElement.querySelectorAll('[data-date]')).find(el=>{
+    const rect=el.getBoundingClientRect();
+    return x>=rect.left && x<=rect.right;
+  });
 }
 
 function renderCalendar() {
@@ -98,7 +159,6 @@ function renderCalendar() {
 
   const days=calendarDays(_calYear,_calMonth,daysInMonth);
   let week=[],ends=[];
-  const expanded=new Set(Array.from(grid.querySelectorAll('.cal-week.expanded'),el=>el.dataset.week));
   days.forEach(({date,dots,count,extra},i)=>{
     const weekday=(startWeekday+i)%7;
     if(i===0 || weekday===0){
@@ -116,18 +176,20 @@ function renderCalendar() {
           week.push({task,date:days[j].date,start,end,lane});
         }
       }
-      html+='<div class="cal-week" data-week="'+date+'" style="--rows:'+ends.length+'">';
+      html+='<div class="cal-week">';
     }
-    const hidden=week.filter(item=>item.lane>=3 && item.start<=weekday+1 && item.end>=weekday+1).length;
+    const hidden=week.filter(item=>item.lane>=2 && item.start<=weekday+1 && item.end>=weekday+1).length;
     const today=date===todayStr, selected=date===_calSelectedDay;
     const label=t=>escapeHtml(t.title||t.product_name||'Без названия');
     const marks=dots.map(t=>'<span class="dot '+calendarMarker(t)+'" title="'+label(t)+'"></span>').join('');
+    const more=extra+hidden;
+    const noun=more%100>=11 && more%100<=14?"задач":more%10===1?"задача":more%10>=2 && more%10<=4?"задачи":"задач";
     const aria=new Date(_calYear,_calMonth,i+1).toLocaleDateString('ru-RU',{day:'numeric',month:'long',year:'numeric'})+
-      ', задач '+count+(extra?', ещё '+extra+' скрыто':'');
+      ', задач '+count+(more?', ещё '+more+' скрыто':'');
     html+='<div role="button" tabindex="0" style="grid-column:'+(weekday+1)+'" data-date="'+date+'" aria-label="'+aria+'" aria-pressed="'+selected+'" '+
       (today?'aria-current="date" ':'')+'class="day'+(today?' today':'')+(selected?' selected':'')+'">'+
       '<span class="day-number">'+(i+1)+'</span>'+
-      (extra+hidden?'<span class="cal-extra" data-single="'+extra+'" data-total="'+(extra+hidden)+'">+'+Math.min(99,extra+hidden)+'</span>':'')+
+      (more?'<span class="cal-extra">+'+more+'<span> '+noun+'</span></span>':'')+
       '<span class="dots">'+marks+'</span></div>';
 
     if(weekday===6 || i===days.length-1){
@@ -137,21 +199,7 @@ function renderCalendar() {
   });
   const focusDate=grid.contains(document.activeElement)?document.activeElement.dataset.date:null;
   grid.innerHTML=html;
-  const toggleWeek=button=>{
-    const row=button.closest('.cal-week');
-    const open=row.classList.toggle('expanded');
-    button.setAttribute('aria-expanded',String(open));
-    for(const badge of row.querySelectorAll('.cal-extra')){
-      const count=Number(open?badge.dataset.single:badge.dataset.total);
-      badge.hidden=!count;
-      badge.textContent='+'+Math.min(99,count);
-    }
-    button.dataset.closed ||= button.textContent;
-    button.textContent=open?'Свернуть':button.dataset.closed;
-  };
-  for(const button of grid.querySelectorAll('.cal-more')){
-    if(expanded.has(button.closest('.cal-week').dataset.week)) toggleWeek(button);
-  }
+  bindCalendarPreview(grid);
   const preview=event=>{
     const period=event.target.closest('.cal-period');
     for(const cell of grid.querySelectorAll('[data-date]')){
@@ -161,13 +209,10 @@ function renderCalendar() {
   grid.onmouseover=grid.onfocusin=preview;
   grid.onmouseleave=grid.onfocusout=()=>preview({target:grid});
   grid.onclick=event=>{
-    if(event.target.matches('.cal-more')) return toggleWeek(event.target);
+    grid.closePreview();
     const period=event.target.closest('.cal-period');
     if(period){
-      const cell=event.detail && Array.from(period.parentElement.querySelectorAll('[data-date]')).find(el=>{
-        const rect=el.getBoundingClientRect();
-        return event.clientX>=rect.left && event.clientX<=rect.right;
-      });
+      const cell=event.detail && calendarCellAt(period,event.clientX);
       selectDay(cell?.dataset.date||period.dataset.open);
       const entry=Array.from(document.querySelectorAll('#day_tasks_list [data-task]')).find(el=>el.dataset.task===period.dataset.task);
       entry?.focus({preventScroll:true});
