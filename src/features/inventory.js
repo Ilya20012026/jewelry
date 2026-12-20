@@ -22,6 +22,15 @@ function renderStock() {
     ['Позиции с низким остатком', lowItems.length ? `🔴 ${lowItems.length}` : '0'],
   ].map(([label, value]) => `<div class="box"><div class="label">${label}</div><div class="value">${value}</div></div>`).join('');
 
+  if (summary && typeof fbsBalances==='function') {
+    for (const row of fbsBalances().values()) {
+      summary.insertAdjacentHTML('beforeend', `<div class="box">
+        <div class="label">FBS · ${escapeHtml(row.label)} · резерв ${row.reserved} шт.</div>
+        <div class="value" style="${row.free<0?'color:#ef6464':''}">${row.unmatched?'Уточните изделие':'Свободно '+row.free+' шт.'}</div>
+        <small>${row.unmatched?'Выберите партию в поставке':'На складе '+row.physical+' · в работе '+row.planned+' · если без брака '+(row.free+row.planned)}</small>
+      </div>`);
+    }
+  }
   const table = document.getElementById("stock_table");
   if (!table) return;
   if (typeof renderWorkspaceCards === 'function') renderWorkspaceCards('stock', groupedItems.map(item => {
@@ -85,6 +94,7 @@ function writeOff() {
   if (!Number.isFinite(price) || price<0 || RusichAccounting.roundMoney(price)!==price) return alert('Цена указывается до копейки.');
   if (!Number.isSafeInteger(qty) || qty <= 0) return alert("Количество изделий должно быть целым положительным числом");
   if (!Number.isFinite(+s.remaining) || qty > +s.remaining + 1e-9) return alert("Недостаточно на складе");
+  if (typeof fbsAllows==='function' && !fbsAllows([{stockItem:s,qty}])) return;
   const currentValue = RusichAccounting.remainingInventoryValue(s.remaining, s.costPerUnit, s.remainingValue);
   const cost = currentValue === null ? null : RusichAccounting.allocateInventoryCost(s.remaining, currentValue, qty);
   const totals = cost === null ? null : RusichAccounting.transactionTotalsFromCost(qty, price, cost);

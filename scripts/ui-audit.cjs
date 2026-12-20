@@ -295,6 +295,8 @@ const server = http.createServer((req, res) => {
       const fbs = await page.evaluate(() => {
         const order = { id: 'audit-fbs', wbOrderId: '123', wbOrderKey: 'test-key', status: 'new', items: [{ stockId: null, qty: 1 }] };
         data.supplies.push(order);
+        fbsChecks.set('123',{phase:'active',updated_at:new Date().toISOString()});
+        order.items[0].productId='p1';
         setFbsSupplyStock(order.id, 0, 'audit-stock');
         const confirmOriginal = window.confirm;
         window.confirm = () => false;

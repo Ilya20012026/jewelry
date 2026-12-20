@@ -3,83 +3,123 @@ let supplyPdfRequest = 0;
 let supplyPdfBusy = false;
 let _pendingSupplyPhotos = [];
 
+// Reservations are derived from open orders, never persisted a second time.
+function fbsClosed(s) { return s.status === 'done' || s.status === 'cancelled'; }
+
+function fbsProductId(s) {
+  const product = findProductByWbArticle(data.products || [], s.wbArticle);
+  const item = s.items?.[0];
+  const lot = (data.stock || []).find(r => String(r.id) === String(item?.stockId));
+  return product?.id ?? item?.productId ?? lot?.productId;
+}
+
+function fbsBalances() {
+  const byProduct = new Map(), seen = new Set();
+  for (const s of data.supplies || []) {
+    if (!s.wbOrderId || fbsClosed(s) || seen.has(String(s.wbOrderId))) continue;
+    seen.add(String(s.wbOrderId));
+    const id = fbsProductId(s);
+    const key = id == null ? 'unmatched:' + s.wbOrderId : String(id);
+    if (!byProduct.has(key)) {
+      const match = row => id != null && String(row.productId) === key;
+      const product = (data.products || []).find(p => id != null && String(p.id) === key);
+      const physical = (data.stock || []).filter(match).reduce((n,r)=>n+Number(r.remaining),0);
+      const planned = (data.batches || []).filter(b=>match(b) && !b.finished && !b.cancelled)
+        .reduce((n,b)=>n+(Number(b.qty)||0),0);
+      byProduct.set(key,{label:product?.article || s.wbArticle || '#' + s.wbOrderId,
+        physical,planned,reserved:0,free:physical,unmatched:id==null});
+    }
+    const row = byProduct.get(key);
+    row.reserved++;
+    row.free--;
+  }
+  return byProduct;
+}
+
+function fbsAllows(rows) {
+  const balances = fbsBalances();
+  for (const {stockItem,qty} of rows) {
+    const row = balances.get(String(stockItem.productId));
+    if (!row) continue;
+    row.free -= qty;
+    if (row.free < 0) {
+      alert('Изделие ' + row.label + ' в резерве FBS · ' + row.reserved + ' шт. Для этой операции не хватает ' + (-row.free) + ' шт.');
+      return false;
+    }
+  }
+  return true;
+}
+
+function fbsLots(s) {
+  const id = fbsProductId(s);
+  return (data.stock || []).filter(r=>+r.remaining >= 1 && (id == null || String(r.productId) === String(id)));
+}
+
+const fbsChecks = new Map();
 let _wbFbsImportBusy = false;
 async function importWbFbsOrders() {
   if (_wbFbsImportBusy || !navigator.onLine) return;
   _wbFbsImportBusy = true;
   try {
     const sb = await initCloud(); if (!sb) return;
-    const orders = await selectAllRows(sb.from('wb_fbs_orders').select('*').order('id', { ascending: true }));
-    data.supplies = data.supplies || []; data.tasks = data.tasks || [];
-    let added = 0;
-    for (const order of orders || []) {
-      const existing = (data.supplies || []).find(s => String(s.wbOrderId) === String(order.id));
-      if (existing) {
-        if (order.wb_order_key) {
-          let changed = false;
-          const updatedAt = new Date().toISOString();
-          if (existing.wbOrderKey !== order.wb_order_key) {
-            existing.wbOrderKey = order.wb_order_key;
-            existing.updatedAt = updatedAt;
-            changed = true;
-          }
-          for (const entry of data.archive || []) {
-            if (entry.channel === 'WB FBS' && String(entry.wbOrderId) === String(order.id) && entry.wbOrderKey !== order.wb_order_key) {
-              entry.wbOrderKey = order.wb_order_key;
-              entry.updatedAt = updatedAt;
-              changed = true;
-            }
-          }
-          if (changed) save();
-        }
-        continue;
-      }
-      const product = findProductByWbArticle(data.products || [], order.article);
-      const candidates = (data.stock||[]).filter(st=>product && String(st.productId)===String(product.id) && +st.remaining>=1);
-      const stockItem=candidates.length===1?candidates[0]:null;
-      const date = order.created_at ? localDateKey(new Date(order.created_at)) : localDateKey();
-      const id = uid();
-      const title = `Поставка ФБС · заказ WB ${order.id}`;
-      const itemName = product ? `${product.article ? product.article + ' · ' : ''}${product.name}` : (order.article || `nmId ${order.nm_id || 'неизвестен'}`);
-      const supply = {
-        id, title, date, counterparty_id: null, counterparty_name: 'Wildberries · ФБС', responsible: '',
-        status: 'new', items: [{ stockId: stockItem ? stockItem.id : null, qty: 1, productName: itemName }],
-        photos: [], note: `Заказ WB #${order.id}; артикул ${order.article || '—'}; nmId ${order.nm_id || '—'}; цена ${(+order.price || 0).toLocaleString('ru-RU')} ₽; склад ${(order.warehouse_names || []).join(', ') || order.warehouse_id || '—'}${!stockItem ? '; изделие/остаток не сопоставлены — требуется проверить карточку и склад' : ''}`,
-        wbOrderId: String(order.id), wbOrderKey: order.wb_order_key || null, wbArticle: order.article || '', wbNmId: order.nm_id, wbPrice: order.price, wbCurrencyCode: order.currency_code || 643,
-        updatedAt: new Date().toISOString()
-      };
-      data.supplies.push(supply);
-      data.tasks.push({ id: uid(), type: 'supply_task', title, date_start: date, date_end: date, responsible: '', note: supply.note, done: false, supplyId: id, wbOrderId: String(order.id), updatedAt: new Date().toISOString() });
-      added++;
+    const orders = await selectAllRows(sb.from('wb_fbs_orders').select('id,phase,updated_at,wb_status').eq('tracking',true).order('id', { ascending: true }));
+    const current = new Map((data.supplies || []).filter(s=>s.wbOrderId).map(s=>[String(s.wbOrderId),s]));
+    const live = new Set(orders.map(o=>String(o.id)));
+    let changed = [...current.values()].some(s=>!fbsClosed(s) && !live.has(String(s.wbOrderId)));
+    fbsChecks.clear();
+    for (const order of orders) {
+      fbsChecks.set(String(order.id),order);
+      const s = current.get(String(order.id));
+      if (!s ? ['active','transit','review'].includes(order.phase) && order.wb_status !== 'sold'
+             : !fbsClosed(s) && order.phase !== 'active' && s.status !== order.phase && s.status !== 'review') changed = true;
     }
-    if (added) {
-      save();
-      if (typeof renderSupplies === 'function') renderSupplies();
-      if (typeof renderCalendar === 'function') renderCalendar();
-      showToast(`Получено новых заказов WB ФБС: ${added}`, 'info');
-    }
+    // The database creates both records even while the application is closed.
+    if (changed) {
+      const res = await queueSync(data,true);
+      if (!res.ok) throw Error(res.error);
+      renderAll();
+    } else if (current.size) renderSupplies();
   } catch (error) {
-    console.warn('WB FBS импорт недоступен. Проверьте миграцию и доступ к wb_fbs_orders:', error.message);
+    console.warn('Не удалось проверить заказы FBS',error.message);
   } finally { _wbFbsImportBusy = false; }
+}
+
+function fbsWarning(s) {
+  const order = fbsChecks.get(String(s.wbOrderId));
+  if (order?.phase === 'cancelled' && s.status!=='review') return 'WB отменил заказ. Обновите поставки.';
+  if (typeof navigator!=='undefined' && navigator.onLine===false) return 'Нет связи. Подключитесь перед отгрузкой.';
+  if (!order || !(Date.now()-Date.parse(order.updated_at)<3600000)) return 'Нет свежей проверки WB за последний час. Списание приостановлено.';
+  return '';
+}
+
+function releaseFbsReview(id) {
+  const s = data.supplies.find(r=>String(r.id)===String(id));
+  if (s?.status!=='review' || !['cancelled','return_check'].includes(fbsChecks.get(String(s.wbOrderId))?.phase) || fbsWarning(s)) return;
+  if (!confirm('Заказ WB #' + s.wbOrderId + ' не передавали и изделие осталось на складе? Резерв будет снят без списания.')) return;
+  s.status='cancelled';
+  s.updatedAt=new Date().toISOString();
+  for (const t of data.tasks || []) if (String(t.supplyId)===String(s.id)) {
+    t.done=true; t.updatedAt=s.updatedAt;
+  }
+  save(); renderSupplies(); renderStock(); renderCalendar();
 }
 
 function shipFbsSupply(id) {
   const supply = (data.supplies || []).find(s => String(s.id) === String(id));
   if (!supply || !supply.wbOrderId) return;
-  if (supply.status === 'done') return showToast('Заказ уже списан со склада', 'info');
+  if (fbsClosed(supply)) return showToast('Заказ уже закрыт', 'info');
   finishSupply(id);
-  if (supply.status === 'done') {
-    supply.shippedAt = new Date().toISOString();
-    save();
-  }
+
 }
 
 function setFbsSupplyStock(supplyId, itemIndex, stockId) {
   const supply = (data.supplies || []).find(s => String(s.id) === String(supplyId));
   const item = supply?.items?.[itemIndex];
-  if (!supply?.wbOrderId || supply.status === 'done' || !item) return;
+  if (!supply?.wbOrderId || fbsClosed(supply) || !item) return;
   const stock = (data.stock || []).find(row => String(row.id) === String(stockId));
-  if (!stock || Number(stock.remaining) < Number(item.qty)) return;
+  if (!stock || !fbsLots(supply).includes(stock)) return;
+  if (fbsProductId(supply) == null && !confirm('Артикул не сопоставлен. Привязать заказ WB #' + supply.wbOrderId + ' к ' + stock.productName + '?')) return renderSupplies();
+  item.productId = stock.productId;
   item.stockId = stock.id;
   item.productName = stock.productName;
   supply.updatedAt = new Date().toISOString();
@@ -370,6 +410,7 @@ function removeLastSupplyItemRow() {
 function deleteSupply(id) {
   const s = (data.supplies || []).find(x => String(x.id) === String(id));
   if (!s) return;
+  if (s.wbOrderId) return alert('Заказы FBS закрываются при отгрузке или отмене в WB.');
   const prompt = s.status === 'done'
     ? "Удалить запись о завершённой поставке? Склад и архив движения останутся без изменений."
     : "Удалить незавершённую поставку и её план из календаря? Складские остатки не изменятся.";
@@ -395,13 +436,19 @@ function renderSupplies() {
   renderSupplyStockSelect();
 
   const supplies = data.supplies || [];
-  const active = [...supplies.filter(s => s.status !== 'done')].sort(sortByArticle);
-  const archive = [...supplies.filter(s => s.status === 'done')].sort(sortByArticle);
+  const active = [...supplies.filter(s => !fbsClosed(s))].sort(sortByArticle);
+  const archive = [...supplies.filter(fbsClosed)].sort(sortByArticle);
 
   if (active.length === 0) {
     listEl.innerHTML = `<p class="hint">Нет активных поставок</p>`;
   } else {
     listEl.innerHTML = active.map(s => {
+      if (s.wbOrderId) {
+        const lots = fbsLots(s);
+        const item = s.items?.[0];
+        if (item && !lots.some(r=>String(r.id)===String(item.stockId)))
+          s = {...s,items:[{...item,stockId:lots.length===1 && fbsProductId(s)!=null ? lots[0].id : null}]};
+      }
       // Находим контрагента по ID
       let counterpartyName = s.counterparty_name || "Контрагент не выбран";
       if (s.counterparty_id) {
@@ -421,18 +468,19 @@ function renderSupplies() {
             ${s.wbOrderId ? (s.items || []).map((item, index) => `<label style="display:block;color:#222;font-size:12px">Складская партия для списания
               <select aria-label="Складская партия" data-supply-id="${escapeHtml(s.id)}" onchange="setFbsSupplyStock(this.dataset.supplyId, ${index}, this.value)">
                 <option value="" ${!item.stockId ? 'selected' : ''}>Выберите партию</option>
-                ${(data.stock || []).filter(row => Number(row.remaining) >= Number(item.qty)).map(row => `<option value="${escapeHtml(row.id)}" ${String(row.id) === String(item.stockId) ? 'selected' : ''}>${escapeHtml(RusichAccounting.lotLabel(data,row))} · ${escapeHtml(row.batchId || '—')} · ${escapeHtml(row.remaining)} шт</option>`).join('')}
+                ${fbsLots(s).map(row => `<option value="${escapeHtml(row.id)}" ${String(row.id) === String(item.stockId) ? 'selected' : ''}>${escapeHtml(RusichAccounting.lotLabel(data,row))} · ${escapeHtml(row.batchId || '—')} · ${escapeHtml(row.remaining)} шт</option>`).join('')}
               </select></label>`).join('') : ''}
-            ${s.wbOrderId ? `<div style="font-size:12px;color:#444;margin-bottom:8px;"><b>Заказ WB:</b> #${escapeHtml(s.wbOrderId)} · ${s.wbArticle ? `артикул ${escapeHtml(s.wbArticle)} · ` : ''}${(+s.wbPrice || 0).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2})} ${String(s.wbCurrencyCode || 643)==='643'?'₽':`(валюта ${escapeHtml(s.wbCurrencyCode)})`}${s.items?.some(i => !i.stockId) ? ' · <b style="color:#c53030">Не сопоставлен остаток — списание заблокировано</b>' : ''}</div>` : ''}
+            ${s.wbOrderId ? `<div style="font-size:12px;color:#444;margin-bottom:8px;"><b>${s.status==='review'?'Проверьте отказ или возврат. ':s.status==='transit'?'В доставке · проверьте передачу. ':''}Заказ WB:</b> #${escapeHtml(s.wbOrderId)} · ${s.wbArticle ? `артикул ${escapeHtml(s.wbArticle)} · ` : ''}${(+s.wbPrice || 0).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2})} ${String(s.wbCurrencyCode || 643)==='643'?'₽':`(валюта ${escapeHtml(s.wbCurrencyCode)})`}${s.items?.some(i => !i.stockId) ? ' · <b style="color:#c53030">Выберите партию или дождитесь выпуска</b>' : ''}</div>` : ''}
             ${s.pdfUrl ? `<a href="${s.pdfUrl}" target="_blank" style="font-size:12px; color:#2b6cb0;">📎 Скачать PDF</a>` : ''}
           </div>
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
             <button class="action" style="background: var(--accent); color: #fff; border: none;" data-link="${escapeHtml(s.id)}" data-title="${escapeHtml(s.title)}" onclick="openSupplyChat(this.dataset.link, this.dataset.title)">💬 Чат</button>
-            ${s.wbOrderId ? `<button class="action ok" style="background:#2f855a;color:#fff;border:none;" onclick="shipFbsSupply('${s.id}')">✔ Поставил · списать</button>` : ''}
+            ${s.wbOrderId ? `<small style="color:#ab3026">${fbsWarning(s)}</small><button class="action ok" ${fbsWarning(s)?'disabled':''} style="background:#2f855a;color:#fff;border:none;" onclick="shipFbsSupply('${s.id}')">✔ Передал · списать 1 шт.</button>` : ''}
+            ${s.status==='review' && ['cancelled','return_check'].includes(fbsChecks.get(String(s.wbOrderId))?.phase) && !fbsWarning(s) ? `<button class="action" onclick="releaseFbsReview('${s.id}')">Не передавали · снять резерв</button>` : ''}
             ${!s.wbOrderId && s.status === 'new' ? `<button class="action warn" style="background: #b7791f; color: #fff; border: none;" onclick="markSupplyBox('${s.id}')">📦 Собрано</button>` : ''}
             ${s.status === 'box' ? `<button class="action warn" style="background: #b7791f; color: #fff; border: none;" onclick="markSupplySent('${s.id}')">🚚 Отправлено</button>` : ''}
             ${s.status === 'sent' ? `<button class="action ok" style="background: #2f855a; color: #fff; border: none;" onclick="finishSupply('${s.id}')">✔ Завершить</button>` : ''}
-            <button class="action danger master-hidden" style="background: #c53030; color: #fff; border: none;" onclick="deleteSupply('${s.id}')">× Удалить</button>
+            ${s.wbOrderId ? '' : `<button class="action danger master-hidden" style="background: #c53030; color: #fff; border: none;" onclick="deleteSupply('${s.id}')">× Удалить</button>`}
           </div>
         </div>
         <div style="margin-top:10px; display:flex; gap:12px; align-items:center;">
@@ -456,7 +504,7 @@ function renderSupplies() {
       return `
       <div data-supply-id="${escapeHtml(String(s.id))}" style="padding:8px; border-bottom:1px solid #eee; font-size:13px; display:flex; align-items:center; justify-content:space-between; cursor:pointer;" onclick="openArchivedSupply('${s.id}')">
         <span>
-          <s>${escapeHtml(s.title)}</s> — ${s.date} — ${escapeHtml(counterpartyName)} — ${(s.items||[]).map(i=>i.qty).reduce((a,b)=>a+b,0)} шт
+          ${s.status==='cancelled'?'Отменено · ':''}<s>${escapeHtml(s.title)}</s> — ${s.date} — ${escapeHtml(counterpartyName)} — ${(s.items||[]).map(i=>i.qty).reduce((a,b)=>a+b,0)} шт
         </span>
         <button class="action danger master-hidden" style="padding:2px 6px; font-size:10px; margin-left:10px;" onclick="event.stopPropagation(); deleteSupply('${s.id}')">×</button>
       </div>`;
@@ -644,7 +692,19 @@ function closeArchivedSupplyModal() {
 function finishSupply(id) {
   const s = (data.supplies || []).find(x => String(x.id) === String(id));
   if (!s) return;
-  if (s.status === 'done') return alert("Эта поставка уже завершена.");
+  if (fbsClosed(s)) return alert("Эта поставка уже закрыта.");
+  if (s.wbOrderId) {
+    const warning = fbsWarning(s);
+    if (warning) return alert(warning);
+    const lots = fbsLots(s);
+    const item = s.items?.[0];
+    if (s.items?.length!==1 || +item.qty!==1 || fbsProductId(s)==null) return alert('Сопоставьте изделие с заказом WB.');
+    if (!lots.some(r=>String(r.id)===String(item.stockId))) {
+      if (lots.length!==1) return alert('Выберите доступную партию для отгрузки FBS.');
+      item.stockId=lots[0].id;
+    }
+    if (s.status==='review' && !confirm('WB сообщил об отказе или спорном статусе. Подтверждаете фактическую передачу товара?')) return;
+  }
   if (!Array.isArray(s.items) || !s.items.length) return alert('Добавьте в поставку хотя бы одно изделие.');
 
   const requestedByStock = new Map();
@@ -662,7 +722,7 @@ function finishSupply(id) {
     archiveItems.push({
       stockItemId: stockItem.id,
       batchId: stockItem.batchId,
-      productName: item.productName || stockItem.productName,
+      productName: s.wbOrderId ? stockItem.productName : item.productName || stockItem.productName,
       qty,
       costPerUnit: +stockItem.costPerUnit,
     });
@@ -676,6 +736,7 @@ function finishSupply(id) {
     }
   }
 
+  if (!s.wbOrderId && !fbsAllows(requestedByStock.values())) return;
   const allocations = new Map();
   for (const item of archiveItems) {
     const key = String(item.stockItemId);
@@ -710,6 +771,7 @@ function finishSupply(id) {
     else stockItem.updatedAt = now.toISOString();
   }
 
+  if (s.wbOrderId) s.shippedAt=now.toISOString();
   s.status = 'done';
   s.updatedAt = new Date().toISOString();
 

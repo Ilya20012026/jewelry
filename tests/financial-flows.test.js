@@ -334,3 +334,36 @@ test('Удаление задания сохраняет историю, чуж�
   assert.equal(data.tasks[0].id,8);
   assert.equal(c.saves,2);
 });
+
+test('FBS · дефицит, выпуск, брак, резерв, отмена, себестоимость и повторная отгрузка',()=>{
+  for (const good of [15,13]) {
+    const order=n=>({id:-n,wbOrderId:String(n),wbArticle:'K-001',status:'new',items:[{qty:1}]});
+    const lot=(id,n)=>({id,productId:'p1',remaining:n,costPerUnit:10,remainingValue:10*n,productName:'Крест'});
+    const data={products:[{id:'p1',article:'К-001'}],stock:[lot('old',1)],batches:[{qty:15,productId:'p1'}],
+      supplies:[order(1),order(2)],tasks:[],archive:[],chats:[],employees:[]};
+    const c=createAppContext(data);
+    loadFeature(c,'../domain/wb-ledger.js');loadFeature(c,'supplies.js');
+    c.renderSupplies=()=>{};
+    const balance=()=>c.fbsBalances().get('p1');
+    assert.equal(balance().free,-1);
+    assert.equal(balance().planned,15);
+    assert.equal(c.fbsAllows([{stockItem:data.stock[0],qty:1}]),false);
+    c.shipFbsSupply(-1);
+    assert.equal(data.archive.length,0);
+    vm.runInContext("for(const id of ['1','2']) fbsChecks.set(id,{phase:'active',updated_at:new Date().toISOString()})",c);
+    c.shipFbsSupply(-1); c.shipFbsSupply(-1);
+    assert.equal(balance().free,-1);
+    c.shipFbsSupply(-2);
+    assert.equal(data.archive.length,1);
+    data.stock.push(lot('new',good)); data.batches[0].finished=true;
+    assert.equal(balance().free,good-1);
+    data.supplies[1].status='cancelled';
+    assert.equal(c.fbsBalances().size,0);
+    data.supplies[1].status='new';
+    c.shipFbsSupply(-2);
+    assert.equal(data.archive.length,2);
+    assert.equal(data.stock[0].remaining,good-1);
+    assert.equal(data.stock[0].remainingValue,(good-1)*10);
+    assert.equal(c.fbsBalances().size,0);
+  }
+});

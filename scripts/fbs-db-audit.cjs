@@ -1,0 +1,36 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const {PGlite}=require(process.env.PGLITE_PATH);
+(async()=>{
+ const db=new PGlite();
+ await db.exec(`create schema rusich_directory;
+ create table wb_fbs_orders(id bigint primary key, created_at timestamptz,article text,nm_id bigint,price numeric,currency_code int,wb_order_key text,updated_at timestamptz default now());
+ create table supplies(id bigint primary key,title text,date text,counterparty_name text,responsible text,status text,items jsonb,photos jsonb,note text,
+ "wbOrderId" text,"wbOrderKey" text,"wbArticle" text,"wbNmId" text,"wbPrice" numeric,"wbCurrencyCode" int,"updatedAt" text);
+ create table tasks(id text primary key,type text,title text,date_start date,date_end date,responsible text,note text,done bool,"supplyId" bigint,"wbOrderId" text,"updatedAt" timestamptz);
+ create table archive(channel text,"wbOrderId" text);`);
+ await db.exec(fs.readFileSync('supabase/migrations/20261221010000_fbs_reservations.sql','utf8'));
+ const scalar=async sql=>Object.values((await db.query('select '+sql)).rows[0])[0];
+ await db.exec(`insert into wb_fbs_orders(id,phase,wb_status,article) values(1,'active','waiting','К-001'),(2,'active','waiting','К-001'),(3,'transit','sold','К-001'),(4,'cancelled','canceled','К-001');
+ update wb_fbs_orders set updated_at=now();`);
+ assert.equal(await scalar('count(*) from supplies'),2);
+ assert.equal(await scalar('count(*) from tasks'),2);
+ await db.exec("update wb_fbs_orders set phase='cancelled' where id=1");
+ assert.equal(await scalar("status from supplies where id=-1"),'cancelled');
+ assert.equal(await scalar('done from tasks where "supplyId"=-1'),true);
+ await assert.rejects(db.exec("update supplies set status='done' where id=-1"),/FBS_ORDER_CHANGED/);
+ await assert.rejects(db.exec('delete from supplies where id=-2'),/FBS_ORDER_CHANGED/);
+ await db.exec("update wb_fbs_orders set phase='transit' where id=2;update supplies set status='done' where id=-2; update wb_fbs_orders set phase='return_check' where id=2");
+ assert.equal(await scalar("status from supplies where id=-2"),'done');
+ await db.exec("insert into archive values('WB FBS','2');insert into supplies(id) values(1);delete from supplies where id=1");
+ await assert.rejects(db.exec("insert into archive values('WB FBS','2')"),/duplicate/);
+ assert.equal(await scalar("count(*) from supplies"),2);
+ await db.exec("insert into wb_fbs_orders(id,phase,updated_at) values(5,'active',now()-interval '2 hours')");
+ await assert.rejects(db.exec("update supplies set status='done' where id=-5"),/FBS_ORDER_CHANGED/);
+ await db.exec("update wb_fbs_orders set phase='transit',updated_at=now() where id=5; update wb_fbs_orders set phase='cancelled',tracking=false where id=5");
+ assert.equal(await scalar("status from supplies where id=-5"),'review');
+ assert.equal(await scalar("tracking from wb_fbs_orders where id=5"),true);
+ await db.exec("update supplies set status='cancelled' where id=-5");
+ await db.close();
+ console.log('FBS SQL passed');
+})().catch(e=>{console.error(e.message);process.exitCode=1});

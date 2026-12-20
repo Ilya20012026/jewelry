@@ -30,7 +30,7 @@
   const activeChat=r=>!r.archived&&canOpenWorkspaceChat(r,getCurrentUser());
   const ordinaryChat=r=>activeChat(r)&&systemChatRank(r)===2;
   const ordinaryTask=r=>r.type==='task'&&(!r.repeat||r.repeat==='none');
-  const pending=r=>r.status!=='done';
+  const pending=r=>r.status!=='done' && r.status!=='cancelled';
   const liveBoardTask=r=>!!get('boards',get('columns',r.column_id)?.board_id);
   const material=r=>!r.infinite;
   const add=(id,route,title,match,source,run,options={})=>{

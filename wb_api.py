@@ -172,6 +172,58 @@ def get_fbo_stocks(nm_ids):
         print(f"❌ Ошибка FBO: {e}")
         return None
 
+def fbs_phase(supplier, wb):
+    # A refusal after dispatch is not a physical receipt at our warehouse.
+    if wb in {"canceled_by_client", "defect", "canceled_by_carrier"}:
+        return "return_check"
+    if wb in {"sold", "sorted", "ready_for_pickup", "postponed_delivery",
+              "delivering_by_carrier", "accepted_by_carrier", "sent_to_carrier"}:
+        return "transit"
+    if wb == "declined_by_client" or (supplier != "complete" and
+                                       (supplier == "cancel" or wb == "canceled")):
+        return "cancelled"
+    if supplier == "complete" and wb == "canceled":
+        return "return_check"
+    if supplier == "complete":
+        return "transit"
+    return "active" if supplier in {"new", "confirm"} else "review"
+
+
+def fbs_history():
+    end = int(datetime.now(timezone.utc).timestamp())
+    cursor, seen = 0, set()
+    while True:
+        time.sleep(0.25)
+        response = wb_get("https://marketplace-api.wildberries.ru/api/v3/orders",
+                          params={"limit": 1000, "next": cursor, "dateFrom": end - 7*86400, "dateTo": end})
+        response.raise_for_status()
+        payload = response.json()
+        rows = payload["orders"]
+        if not isinstance(rows, list):
+            raise ValueError("Некорректная история FBS")
+        yield from rows
+        cursor = payload.get("next")
+        if not rows or not cursor:
+            return
+        if cursor in seen:
+            raise ValueError("Повтор страницы WB")
+        seen.add(cursor)
+
+
+def fbs_statuses(ids):
+    for start in range(0, len(ids), 500):
+        chunk = ids[start:start+500]
+        time.sleep(0.25)
+        response = wb_post("https://marketplace-api.wildberries.ru/api/v3/orders/status",
+                           json={"orders": chunk})
+        response.raise_for_status()
+        statuses = {int(r["id"]): r for r in response.json()["orders"]}
+        if not set(chunk).issubset(statuses):
+            raise ValueError("WB вернул неполные статусы FBS")
+        for key in chunk:
+            yield key, statuses[key]
+
+
 def sync_fbs_new_orders(supabase=None):
     """Read-only import of new FBS assembly orders; never changes WB order status."""
     if not WB_TOKEN:
@@ -186,8 +238,31 @@ def sync_fbs_new_orders(supabase=None):
         orders = response.json().get("orders")
         if not isinstance(orders, list):
             raise ValueError("WB не вернул список заказов FBS")
+        client = supabase or create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
+        pending = _rows_in_pages(client.table("wb_fbs_orders").select("id").eq("tracking", True).order("id"))
+        current = {int(o["id"]): o for o in orders}
+        # Recover orders already moved to assembly between two polls.
+        history_failed = False
+        try:
+            for o in fbs_history():
+                current.setdefault(int(o["id"]), o)
+        except Exception:
+            history_failed = True
+            print("История WB недоступна, проверяем новые и открытые заказы")
+        current = {i: o for i, o in current.items() if o.get("deliveryType", "fbs") == "fbs"}
+        ids = sorted(set(current) | {int(o["id"]) for o in pending})
         rows = []
-        for order in orders:
+        # Open orders must still be checked after they leave the seven-day window.
+        for key, status in fbs_statuses(ids):
+            supplier, wb = status["supplierStatus"], status["wbStatus"]
+            fields = {"supplier_status": supplier, "wb_status": wb,
+                      "phase": fbs_phase(supplier, wb), "updated_at": now_moscow().isoformat(),
+                      "tracking": wb not in {"sold", "canceled_by_client", "defect"} and
+                                  fbs_phase(supplier, wb) != "cancelled"}
+            if key not in current:
+                client.table("wb_fbs_orders").update(fields).eq("id", key).execute()
+                continue
+            order = current[key]
             order_id = order.get("id")
             if order_id is None:
                 continue
@@ -204,22 +279,15 @@ def sync_fbs_new_orders(supabase=None):
                 "currency_code": int(order.get("convertedCurrencyCode") or order.get("currencyCode") or 643),
                 "warehouse_id": int(order["warehouseId"]) if order.get("warehouseId") is not None else None,
                 "warehouse_names": order.get("offices") or [],
-                "updated_at": now_moscow().isoformat(),
+                **fields,
             })
-        client = supabase or create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
-        if rows:
-            try:
+            if len(rows) == 500:
                 client.table("wb_fbs_orders").upsert(rows, on_conflict="id").execute()
-            except Exception as error:
-                if "wb_order_key" not in str(error) or not any(code in str(error) for code in ("PGRST204", "42703", "schema cache", "does not exist")):
-                    raise
-                # Continue importing orders until the additive migration is applied.
-                legacy_rows = [{k: v for k, v in row.items() if k != "wb_order_key"} for row in rows]
-                client.table("wb_fbs_orders").upsert(legacy_rows, on_conflict="id").execute()
-                print("Связь FBS с отчётом ожидает миграцию wb_order_key.")
-        backfill_fbs_order_keys(client)
-        print(f"✅ Новые FBS-заказы импортированы: {len(rows)}")
-        return True
+                rows = []
+        if rows:
+            client.table("wb_fbs_orders").upsert(rows, on_conflict="id").execute()
+        print(f"Проверено заказов FBS: {len(ids)}")
+        return not history_failed
     except Exception as e:
         print(f"❌ Ошибка чтения FBS-заказов: {e}")
         return False

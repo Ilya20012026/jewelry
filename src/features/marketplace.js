@@ -75,10 +75,13 @@ async function renderWbStocks() {
       const fboQty = Number(wbItem.fbo_quantity) || 0;
       const wbTotal = fbsQty + fboQty;
 
+      const balance = product && fbsBalances().get(String(product.id));
+      const available = balance?.free ?? myStockQty;
       let status = '', statusColor = '';
       if (!product) { status = '❓ Нет изделия в РУСИЧЪ'; statusColor = 'color: #60a5fa;'; }
-      else if (fbsQty > myStockQty) { status = '⚠️ На FBS больше'; statusColor = 'color: #f87171;'; }
-      else if (fbsQty < myStockQty) { status = '⚠️ В РУСИЧЪ больше'; statusColor = 'color: #fbbf24;'; }
+      else if (available < 0) { status = 'Не хватает ' + (-available) + ' шт. для заказов'; statusColor = 'color:#f87171'; }
+      else if (fbsQty > available) { status = '⚠️ На FBS больше'; statusColor = 'color: #f87171;'; }
+      else if (fbsQty < available) { status = '⚠️ В РУСИЧЪ больше'; statusColor = 'color: #fbbf24;'; }
       else { status = '✅ FBS совпадает'; statusColor = 'color: #4ade80;'; }
 
       html += `
@@ -88,7 +91,7 @@ async function renderWbStocks() {
           <td>${fbsQty}</td>
           <td>${fboQty}</td>
           <td>${wbTotal}</td>
-          <td>${product ? myStockQty : '—'}</td>
+          <td>${product ? myStockQty + (balance ? '<br><small>Свободно '+available+' · резерв '+balance.reserved+'</small>' : '') : '—'}</td>
           <td>${cost == null ? '—' : fmt(cost) + ' ₽'}</td>
           <td style="${statusColor} font-weight: 600;">${status}</td>
         </tr>
