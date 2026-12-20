@@ -363,6 +363,7 @@ const server = http.createServer((req, res) => {
       await page.waitForFunction(() => document.getElementById('chat_messages').textContent.includes('Ответ проверки'));
       if (!(await page.locator('#chat_messages .chat-message-quote').count())) fail();
       await page.evaluate(() => { window.initCloud = async () => ({ rpc: async () => ({ data: { ok: true }, error: null }) }); });
+      await require('./message-ui-audit.cjs')(page,viewport.width);
       await page.evaluate(() => requestChatDestruction('clear'));
       await page.locator('#chat_confirm_dialog').waitFor();
       await page.locator('#chat_confirm_submit').click();

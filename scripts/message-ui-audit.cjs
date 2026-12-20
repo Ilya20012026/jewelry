@@ -1,0 +1,40 @@
+module.exports=async function checkMessageChanges(page,width){
+  const assert=require('node:assert/strict');
+  await page.evaluate(()=>{
+    window.beforeMessageClient=window.initCloud;
+    const who=getCurrentUser();
+    window.editorUserRole=who.role;
+    who.role='master';
+    const own={id:'edit-own',sender_id:who.id,chat_id:_currentChatId,sender_name:'Анна',text:'Исходный текст',created_at:new Date().toISOString()};
+    const other={...own,id:'edit-other',sender_id:'other',sender_name:'Иван',text:'Ответ',reply_to:own.id};
+    data.messages.push(own,other);
+    window.initCloud=async()=>({rpc:async(name,args)=>{
+      if(name!=='rusich_change_message')return {data:[]};
+      const current=data.messages.find(m=>m.id===args.p_message);
+      if(args.p_action==='delete')return {data:{ok:true,deleted:current.id}};
+      return {data:{ok:true,message:{...current,text:args.p_text,edit_version:args.p_version+1}}};
+    }});
+    renderChatMessages(_currentChatId);
+  });
+  const own=page.locator('[data-msg="edit-own"]'),other=page.locator('[data-msg="edit-other"]');
+  const dialog=page.locator('.message-editor[open]');
+  assert.equal(await other.locator('.message-options').count(),0);
+  await own.locator('.message-options').click();
+  assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await dialog.locator('textarea').fill('Новая версия');
+  if(process.env.DOCS_PREVIEW)await dialog.screenshot({path:process.env.DOCS_PREVIEW+'/edit-'+width+'.png'});
+  await dialog.getByText('Сохранить').click();
+  await own.getByText('Новая версия').waitFor();
+  assert.match(await own.innerText(),/изменено/);
+  assert.match(await other.innerText(),/Новая версия/);
+  await page.evaluate(()=>{getCurrentUser().role=window.editorUserRole;renderChatMessages(_currentChatId);});
+  await other.locator('.message-options').click();
+  await dialog.getByText('Удалить',{exact:true}).click();
+  await dialog.getByText('Отмена').click();
+  assert.equal(await other.count(),1);
+  await dialog.getByText('Удалить',{exact:true}).click();
+  await dialog.getByText('Удалить для всех').click();
+  await other.waitFor({state:'detached'});
+  assert.equal(await page.evaluate(()=>data.deleted.messages.includes('edit-other')),true);
+  await page.evaluate(()=>{window.initCloud=window.beforeMessageClient;});
+};

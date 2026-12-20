@@ -89,7 +89,7 @@ function normalizeCloudRow(table, row) {
 async function safeUpsert(sb,table,rows) {
   if (ATOMIC_TABLES.has(table)) return {ok:false,error:'Требуется транзакция: '+table};
   const values = rows.map(r=>syncRow(table,r));
-  const {error} = await sb.from(table).upsert(values,{onConflict:upsertConflictTarget(table)});
+  const {error} = await sb.from(table).upsert(values,{onConflict:upsertConflictTarget(table),...(table==='messages'?{ignoreDuplicates:true}:{})});
   return error ? {ok:false,error:error.message} : {ok:true};
 }
 function stripRow(row) { return {...row}; }
@@ -102,6 +102,7 @@ async function pushDeleted(deletedList) {
   // deletedList: { tableName: [id1, id2, ...], ... }
   const rows = [];
   for (const tableName in deletedList) {
+    if(tableName==='messages')continue; // Written atomically by message and room RPCs.
     for (const id of deletedList[tableName]) {
       rows.push({ table_name: tableName, id: String(id) });
     }
@@ -418,6 +419,19 @@ function planSync(local, cloud, markers, downloadOnly) {
     for (const id of new Set([...rows.keys(),...remote.keys(),...localDeleted])) {
       const current = rows.get(id), server = remote.get(id);
       let old = before.get(id);
+      // Only unsent messages may be uploaded. Existing history is server-owned.
+      if(t==='messages'){
+        if(allDeleted.has(id))continue;
+        if(server){
+          const latest=(current?.edit_version||0)>(server.edit_version||0)?current:server;
+          next[t].push(latest);next._syncBase[t].push(latest);
+          continue;
+        }
+        if(current && (old || current.edit_version)){
+          next[t].push(current);next._syncBase[t].push(old||current);
+          continue;
+        }
+      }
       if (t === 'tasks' && old && !Object.hasOwn(old,'completed_dates') && server?.completed_dates === null) {
         old = {...old, completed_dates:null};
       }

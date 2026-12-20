@@ -475,7 +475,7 @@ function mentionTargets(msg) {
 }
 function pendingChatMentions(chatId,userId) {
   const prefix='chat:'+chatId+':';
-  return (data.notifications||[]).filter(n=>n.type==='chat_mention'&&!n.is_read&&String(n.user_id)===String(userId)&&n.link?.startsWith(prefix)&&n.link.lastIndexOf(':')===prefix.length-1)
+  return (data.notifications||[]).filter(n=>n.type==='chat_mention'&&!n.is_read&&String(n.user_id)===String(userId)&&n.link?.startsWith(prefix)&&n.link.lastIndexOf(':')===prefix.length-1&&!(data.deleted?.messages||[]).includes(n.link.slice(prefix.length)))
     .sort((a,b)=>String(a.created_at).localeCompare(String(b.created_at)));
 }
 function refreshMentionJump() {
@@ -588,7 +588,7 @@ function renderChatMessages(chatId) {
   const keepScroll=el.dataset.room===String(chatId)&&el.scrollHeight-el.clientHeight-el.scrollTop>60;
   const previousTop=el.scrollTop;
   el.dataset.room=String(chatId);
-  if (messages.length === 0) { el.innerHTML = `<p class="hint" style="text-align:center;">Пока нет сообщений. Напишите первым!</p>`; return; }
+  if (messages.length === 0) { if(typeof roomPins!=='undefined')roomPins.paint(); el.innerHTML = `<p class="hint" style="text-align:center;">Пока нет сообщений. Напишите первым!</p>`; return; }
 
   let lastDay = '';
   const messageById = new Map(messages.map(message => [String(message.id), message]));
@@ -612,13 +612,14 @@ function renderChatMessages(chatId) {
     const avatarHtml = senderEmp ? getAvatarHtml(senderEmp, 28) : getAvatarHtml({id: m.sender_id, name: m.sender_name || "—"}, 28);
     const replied = m.reply_to && messageById.get(String(m.reply_to));
     const quote = replied ? `<button type="button" class="chat-message-quote" data-id="${escapeHtml(String(replied.id))}" onclick="roomPins.jumpTo(this.dataset.id)"><b>${escapeHtml(replied.sender_name || 'Сотрудник')}</b><span>${escapeHtml((replied.text || replied.file_name || 'Вложение').slice(0, 120))}</span></button>` : '';
-    const waiting=isOwn&&(typeof tabAllowed!=='function'||tabAllowed('ai'))&&chatAssistant.tag.test(m.text||'')&&!messageById.has('ai_'+m.id);
+    const waiting=!m.edit_version&&isOwn&&(typeof tabAllowed!=='function'||tabAllowed('ai'))&&chatAssistant.tag.test(m.text||'')&&!messageById.has('ai_'+m.id);
     const retry=waiting?(pendingAssistant.has(m.id)?'<small class="chat-ai-status">'+escapeHtml(chatAssistant.name)+' готовит ответ…</small>':
       '<button class="chat-message-reply" type="button" data-id="'+escapeHtml(m.id)+'" onclick="askChatAssistant(this.dataset.id)">Повторить вопрос для @'+escapeHtml(chatAssistant.name)+'</button>'):'';
     const bot=m.sender_id==='rusich_ai'&&m.id==='ai_'+m.reply_to;
     return `${divider}<article data-msg="${escapeHtml(String(m.id))}" class="chat-message ${isOwn ? 'own' : bot ? 'chat-ai-answer' : ''}">
         ${retry}
-        <div class="chat-message-header">${avatarHtml}<span class="chat-message-sender">${escapeHtml(senderEmp?.job_title?employeeLabel(senderEmp):m.sender_name || "—")}</span><time class="chat-message-time">${timeStr}</time></div>
+        <div class="chat-message-header">${avatarHtml}<span class="chat-message-sender">${escapeHtml(senderEmp?.job_title?employeeLabel(senderEmp):m.sender_name || "—")}</span><time class="chat-message-time">${m.edit_version?'изменено · ':''}${timeStr}</time>
+        ${user&&(isOwn||user.role==='admin')?'<button type="button" class="message-options" data-id="'+escapeHtml(String(m.id))+'" title="Изменить или удалить" aria-label="Изменить или удалить сообщение" onclick="openMessageEditor(this.dataset.id)">•••</button>':''}</div>
         ${quote}${m.text ? `<div class="chat-message-text">${escapeHtml(m.text)}</div>` : ""}${fileHtml}
         <button type="button" class="chat-message-reply pin-toggle" data-id="${escapeHtml(String(m.id))}" onclick="roomPins.sync(_currentChatId,this.dataset.id)">Закрепить</button>
         <button type="button" class="chat-message-reply" data-message-id="${escapeHtml(m.id)}" onclick="startChatReply(this.dataset.messageId)">Ответить</button></article>`;

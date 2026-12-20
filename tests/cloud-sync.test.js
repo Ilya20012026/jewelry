@@ -288,3 +288,17 @@ test('WB job monitor distinguishes a stalled schedule from a recent success',()=
   assert.match(c.rusichJobStatus(runs,60,Date.parse('2026-01-01T11:00:00Z')),/Недавний/);
   assert.match(c.rusichJobStatus([],15),/Нет успешных/);
 });
+
+test('second device accepts chat edits and never uploads stale bodies or resurrects deleted messages',()=>{
+  const c=makeContext();
+  const old={id:'m1',text:'old'}, changed={...old,text:'new',edit_version:1};
+  const device={messages:[old],_syncBase:{messages:[old]}};
+  const edit=c.planSync(device,{messages:[changed]}, {},false);
+  assert.equal(edit.next.messages[0].text,'new');
+  assert.equal(edit.writes.messages.length,0);
+  const stale=c.planSync(edit.next,{messages:[old]}, {},false);
+  assert.equal(stale.next.messages[0].text,'new');
+  const removed=c.planSync(device,{messages:[changed]}, {messages:['m1']},false);
+  assert.equal(removed.next.messages.length,0);
+  assert.equal(removed.writes.messages.length,0);
+});

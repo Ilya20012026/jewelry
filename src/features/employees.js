@@ -412,6 +412,7 @@ function showApp() {
 } // <-- ВОТ ЭТА СКОБКА ЗАКРЫВАЕТ ФУНКЦИЮ showApp
 
 function hideApp() {
+  document.querySelector('.message-editor[open]')?.close();
   if(typeof documentsHub!=="undefined") documentsHub.clear();
   if(typeof roomPins!=="undefined") roomPins.reset();
   document.getElementById("login_screen").style.display = "flex";

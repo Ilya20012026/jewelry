@@ -22,6 +22,7 @@ async function initApp() {
     const afterSync = d => {
       data = d;
       renderAll();
+      if(_currentChatId)renderChatMessages(_currentChatId);
       if (getCurrentUser()) checkScheduledTasks();
     };
     window.__scheduleAutosync = () => {
@@ -40,6 +41,15 @@ async function initApp() {
         window.__scheduleAutosync?.();
         return;
       }
+      if(table==='messages' && ['UPDATE','DELETE'].includes(payload?.eventType)){
+        const row=payload.eventType==='DELETE'?payload.old:payload.new;
+        if(row?.id && (payload.eventType==='DELETE'||data.messages?.some(m=>m.id===row.id))){
+          applyMessageChange(row.id,payload.eventType==='DELETE'?null:row);
+          window.__scheduleAutosync?.();
+          return;
+        }
+      }
+      if(table==='messages'&&payload?.new?.id && (data.deleted?.messages||[]).includes(payload.new.id))return;
       const eventRow = payload?.eventType === 'DELETE' ? payload.old : payload.new;
       const eventId = eventRow ? syncRowKey(table, eventRow) : null;
       if (payload && eventId != null) {
@@ -140,7 +150,9 @@ async function initApp() {
           if (!error && latestMessages) {
             latestMessages.reverse(); let hasNew = false;
             latestMessages.forEach(msg => {
+              if((data.deleted?.messages||[]).includes(msg.id))return;
               const exists = (data.messages || []).find(m => String(m.id) === String(msg.id));
+              if(exists && msg.edit_version>(exists.edit_version||0))applyMessageChange(msg.id,msg);
               if (!exists) { data.messages.push(msg); hasNew = true; notifyIncomingChatMessage(msg); }
             });
             if (hasNew) { renderChatMessages(_currentChatId); renderChats(); setTimeout(() => { renderChatMessages(_currentChatId); }, 100); }

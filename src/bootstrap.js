@@ -25,6 +25,7 @@
     'src/features/chat-pins.js',
     'src/features/documents.js',
     'src/features/chats.js',
+    'src/features/message-editor.js',
     'src/features/boards.js',
     'src/features/notifications.js',
     'src/features/section-navigation.js',

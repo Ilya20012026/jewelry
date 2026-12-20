@@ -624,3 +624,17 @@ body.is-master #company-employees .entity-actions,body.is-master #employees_tabl
   .doc-tools button {min-height:44px}
   #chat_messages .chat-message-reply {min-height:33px;font-size:12px}
 }
+
+#chat_messages .message-options {flex:none;min-width:32px;min-height:30px;padding:0 6px;margin:-3px -6px -3px 0;color:#d9c8d2;background:none;cursor:pointer;border:none;border-radius:9px;letter-spacing:1px}
+#chat_messages .message-options:hover,#chat_messages .message-options:focus-visible {background:#ffffff16;color:white}
+#chat_messages .chat-message-time {text-align:right}
+.message-editor small,.message-editor output,.message-editor .hint {overflow-wrap:anywhere;white-space:normal}
+.message-editor textarea {box-sizing:border-box;min-width:0;width:100%;max-height:42dvh;resize:vertical;padding:12px;border:1px solid #474753;border-radius:12px;background:#141417;color:#fff;font:400 16px/1.45 var(--font-body)}
+.message-editor textarea:focus {outline:1px solid #d58192}
+.message-editor .message-buttons {display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.message-editor .message-buttons button {width:auto;min-height:42px;margin:0}
+.message-editor .message-buttons .erase {color:#ffa8b6}
+.message-editor.deleting .erase {color:#d8d8e0}
+.message-editor .message-buttons button:disabled {opacity:.5;cursor:default}
+.message-editor .hint {margin:0;color:#f6bfca}
+.message-editor .hint[hidden] {display:none}
