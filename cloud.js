@@ -394,6 +394,8 @@ function planSync(local, cloud, markers, downloadOnly) {
       writes[t]=[];
       continue;
     }
+    // Older devices have no completed_dates in their baseline. Only normalize
+    // missing to NULL when the server already knows the column.
     const before = syncIndex(t,base[t]);
     const rows = syncIndex(t,local[t]);
     const remote = syncIndex(t,cloud[t]);
@@ -412,9 +414,13 @@ function planSync(local, cloud, markers, downloadOnly) {
     next._syncBase[t] = [];
     writes[t] = [];
     for (const id of new Set([...rows.keys(),...remote.keys(),...localDeleted])) {
-      const current = rows.get(id), server = remote.get(id), old = before.get(id);
+      const current = rows.get(id), server = remote.get(id);
+      let old = before.get(id);
+      if (t === 'tasks' && old && !Object.hasOwn(old,'completed_dates') && server?.completed_dates === null) {
+        old = {...old, completed_dates:null};
+      }
       const tracked=moves.some(e=>e.table===t && e.key===id);
-      const pending = current && (tracked || !syncEqual(current,old));
+      const pending = current && (tracked || !syncEqual(current,before.get(id)));
       if (tracked && (deleted.has(id) || (!old && server))) {
         conflicts.push({t,id,reason:'движение требует сверки'});
         continue;
@@ -522,7 +528,10 @@ async function flushOutbox(live,sb,user) {
   const ops = live._syncOutbox;
   if (!ops?.length) return;
   if (live._syncOwner !== String(user.id)) throw Error('Ожидается вход автора локальных изменений');
-  const {data:accepted,error} = await sb.rpc('rusich_commit_changes',{changes:ops});
+  // A queued request may predate the optional task history field.
+  const changes = ops.map(op => op.table === 'tasks' && op.before && !Object.hasOwn(op.before,'completed_dates')
+    ? {...op, before:{...op.before, completed_dates:null}} : op);
+  const {data:accepted,error} = await sb.rpc('rusich_commit_changes',{changes});
   if (error) {
     // A server-side exception aborts the entire transaction. Transport
     // failures leave the exact request on disk for an idempotent retry.

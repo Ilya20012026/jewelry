@@ -1,5 +1,5 @@
 function showCompanyTab(id, btn) {
-  // Защита от прямого вызова для досок
+  if (id === 'employees' && document.body.classList.contains('is-master')) return;
   if (id === 'boards' && getCurrentUser()?.role !== 'admin') {
     showToast('Доступ к доскам только для руководителя', 'error');
     return;
@@ -7,6 +7,7 @@ function showCompanyTab(id, btn) {
 
   const mainCompany = document.getElementById('main-company');
   if (!mainCompany) return;
+  if (id !== 'chat' && _currentChatId && typeof closeChatWindow === 'function') closeChatWindow();
   const enteringChat = id === 'chat' && !document.getElementById('company-chat')?.classList.contains('active');
   if (enteringChat && typeof window !== 'undefined' && window.scrollTo) window.scrollTo({ top: 0, behavior: 'instant' });
 

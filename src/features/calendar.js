@@ -7,11 +7,17 @@ function onTaskTypeChange() {
   const type = document.getElementById("task_type").value;
   const productSel = document.getElementById("task_product");
   const qtyInput = document.getElementById("task_qty");
+  const repeat = document.getElementById("task_repeat");
+  repeat.disabled = type !== "task";
+  repeat.title = repeat.disabled ? "Производственный план создаёт одну партию" : "";
+  if (repeat.disabled) repeat.value = "none";
   if (type === "task") {
     productSel.style.display = "none"; qtyInput.style.display = "none";
   } else {
     productSel.style.display = "inline-block"; qtyInput.style.display = "inline-block";
-    productSel.innerHTML = data.products.map(p => `<option value="${p.id}">${escapeHtml(p.name)}${p.article ? " ("+escapeHtml(p.article)+")" : ""}</option>`).join("");
+    const selected = productSel.value;
+    productSel.innerHTML = '<option value="">Выберите изделие</option>' + data.products.map(p => `<option value="${p.id}">${escapeHtml(p.name)}${p.article ? " ("+escapeHtml(p.article)+")" : ""}</option>`).join("");
+    productSel.value = selected;
   }
 }
 
@@ -20,6 +26,7 @@ function changeMonth(delta) {
   if (_calMonth > 11) { _calMonth = 0; _calYear++; }
   if (_calMonth < 0)  { _calMonth = 11; _calYear--; }
   _calSelectedDay = null;
+  document.getElementById("day_tasks_card").style.display = "none";
   renderCalendar();
 }
 
@@ -122,6 +129,10 @@ function getTasksForDay(dateStr) {
 }
 
 function selectDay(dateStr) {
+  const day = parseLocalDateKey(dateStr);
+  if (!day) return;
+  _calMonth = day.getMonth();
+  _calYear = day.getFullYear();
   _calSelectedDay = dateStr;
   renderCalendar();
   renderDayTasks(dateStr);
@@ -156,7 +167,10 @@ function renderDayTasks(dateStr) {
 
       // Определяем текст кнопки в зависимости от типа задачи и статуса
       let buttonText = '';
-      if (t.repeat && t.repeat !== 'none') {
+      const linked = isSupplyPlan(t);
+      if (linked) {
+        buttonText = `<button class="action" onclick="showMain('production');showTab('supplies')">К поставкам</button>`;
+      } else if (t.repeat && t.repeat !== 'none') {
         // Для регулярных задач показываем "Выполнено" или "Вернуть" в зависимости от статуса для этой даты
         buttonText = !t.done ?
           `<button class="action ok" onclick="toggleTaskDone('${t.id}', '${dateStr}')">✔ Выполнено</button>` :
@@ -173,7 +187,7 @@ function renderDayTasks(dateStr) {
         <div class="stage-info">${t.date_start}${t.date_end && t.date_end !== t.date_start ? " — " + t.date_end : ""} ${t.responsible ? " • Ответственный: " + escapeHtml(t.responsible) : ""}</div>
         ${t.note ? `<div class="stage-info">💬 ${escapeHtml(t.note)}</div>` : ""}
         ${t.batch_created ? `<div class="stage-info">📦 Партия создана в производстве</div>` : ""}
-        <div class="row" style="margin-top:8px"> <button class="action" onclick="openTaskChat('${t.id}', '${escapeHtml(t.title || t.product_name)}')">💬 Обсудить</button> ${buttonText} <button class="action danger master-hidden" onclick="delTask('${t.id}')">× Удалить</button> </div>
+        <div class="row" style="margin-top:8px"> <button class="action" data-link="${escapeHtml(t.id)}" data-title="${escapeHtml(t.title || t.product_name)}" onclick="openTaskChat(this.dataset.link, this.dataset.title)">💬 Обсудить</button> ${buttonText} ${linked ? '' : `<button class="action danger master-hidden" data-id="${escapeHtml(t.id)}" onclick="delTask(this.dataset.id)">× Удалить</button>`} </div>
       </div>`;
     }).join("");
   }
@@ -186,11 +200,12 @@ function addTask() {
   const dateStart = document.getElementById("task_date_start").value;
   let dateEnd = document.getElementById("task_date_end").value;
   const responsible = document.getElementById("task_responsible").value;
-  const repeat = document.getElementById("task_repeat").value;
+  const repeat = type === "task" ? document.getElementById("task_repeat").value : "none";
   const note = document.getElementById("task_note").value.trim();
 
   if (!dateStart) return alert("Укажите дату начала");
   if (!dateEnd) dateEnd = dateStart;
+  if (dateEnd < dateStart) return alert("Дата окончания не может быть раньше начала");
   if (type === "task" && !title) return alert("Введите название задачи");
 
   let productId = null, productName = null, qty = null;
@@ -200,7 +215,7 @@ function addTask() {
     if (!product) return alert("Выберите изделие");
     productName = product.name;
     qty = +document.getElementById("task_qty").value || 0;
-    if (qty <= 0) return alert("Укажите количество");
+    if (!Number.isSafeInteger(qty) || qty <= 0 || qty > 2147483647) return alert("Укажите целое количество изделий больше нуля");
   }
 
   data.tasks = data.tasks || [];
@@ -239,7 +254,14 @@ function addTask() {
   showToast("✅ План добавлен", "success");
 }
 
+function isSupplyPlan(task) {
+  return task?.type === 'supply_task' && task.supplyId != null &&
+    (data.supplies || []).some(row => String(row.id) === String(task.supplyId));
+}
+
 function delTask(id) {
+  if (isSupplyPlan(data.tasks.find(row => String(row.id) === String(id))))
+    return showToast("Измените связанную поставку в разделе «Поставки»", "info");
   if (!confirm("Удалить план?")) return;
   markDeleted(data, "tasks", id);
   save(true); renderCalendar();
@@ -250,6 +272,7 @@ function toggleTaskDone(id, dateStr = null) {
   const t = (data.tasks || []).find(x => String(x.id) === String(id));
   if (!t) return;
 
+  if (isSupplyPlan(t)) return showToast("Статус изменится при завершении поставки", "info");
   // Для регулярных задач используем массив выполненных дат
   if (t.repeat && t.repeat !== 'none') {
     if (!dateStr) {
@@ -303,11 +326,6 @@ function toggleTaskDone(id, dateStr = null) {
     }
   }
 
-  // Принудительно отправляем изменения в облако, чтобы автосинхронизация не затёрла статус
-  if (typeof pushAll === 'function') {
-    pushAll(data).catch(e => console.warn("Синхронизация отложена:", e.message));
-  }
-
   save(true); renderCalendar();
   if (_calSelectedDay) renderDayTasks(_calSelectedDay);
 }
@@ -322,9 +340,9 @@ function checkScheduledTasks() {
 
   for (const task of data.tasks) {
     if (task.type !== "restock" && task.type !== "new_item") continue;
-    if (task.batch_created) continue;
+    if (task.done || task.batch_created || task.batch_id) continue;
     if (!task.date_start || task.date_start > today) continue;
-    if (!task.product_id || !task.qty || task.qty <= 0) continue;
+    if (!task.product_id || !Number.isSafeInteger(Number(task.qty)) || task.qty <= 0 || task.qty > 2147483647) continue;
 
     const product = data.products.find(p => String(p.id) === String(task.product_id));
     if (!product) continue;
@@ -337,7 +355,7 @@ function checkScheduledTasks() {
     invalidScheduledRecipes.delete(task.id);
 
     const batch = {
-      id: uid(), productId: product.id, productName: product.name, qty: task.qty,
+      id: uid(), productId: product.id, productName: product.name, qty: Number(task.qty),
       created: new Date().toLocaleString(), stage: 1,
       stages: { 1:{done:false,waxUsed:null}, 2:{done:false,opokaId:null}, 3:{done:false,cycleId:null}, 4:{done:false,metalUsed:null,metalReturned:null}, 5:{done:false}, 6:{done:false}, 7:{done:false}, 8:{done:false} },
       stageCosts: {}, totalCost: 0, fromTaskId: task.id,
@@ -358,7 +376,9 @@ function renderResponsibleSelect() {
   const sel = document.getElementById("task_responsible");
   if (!sel) return;
   const list = data.employees || [];
+  const selected = sel.value;
   sel.innerHTML = `<option value="">— Ответственный —</option>` + list.map(e => `<option value="${escapeHtml(e.name)}">${escapeHtml(e.name)}${e.role ? " ("+escapeHtml(e.role)+")" : ""}</option>`).join("");
+  if (selected) sel.value = selected;
 }
 
 /* ЧАТ */

@@ -1,4 +1,6 @@
 let _pendingSupplyPdf = null;
+let supplyPdfRequest = 0;
+let supplyPdfBusy = false;
 let _pendingSupplyPhotos = [];
 
 let _wbFbsImportBusy = false;
@@ -90,6 +92,9 @@ function setFbsSupplyStock(supplyId, itemIndex, stockId) {
 async function uploadSupplyPDF(input) {
   const file = input.files[0]; if (!file) return;
   const statusEl = document.getElementById("sup_pdf_status");
+  const request = ++supplyPdfRequest;
+  _pendingSupplyPdf = null;
+  supplyPdfBusy = true;
   statusEl.textContent = "Загрузка PDF..."; statusEl.style.color = "#b7791f";
 
   try {
@@ -100,10 +105,18 @@ async function uploadSupplyPDF(input) {
     if (error) throw error;
     const { data: urlData } = sb.storage.from('chat-files').getPublicUrl(fileName);
 
+    if (request !== supplyPdfRequest) return;
     _pendingSupplyPdf = { url: urlData.publicUrl, name: file.name };
     statusEl.textContent = "✅ PDF готов к созданию поставки: " + file.name;
     statusEl.style.color = "#2f855a";
-  } catch (e) { console.error(e); statusEl.textContent = "❌ Ошибка загрузки PDF"; statusEl.style.color = "#c53030"; }
+  } catch (e) {
+    if (request !== supplyPdfRequest) return;
+    input.value = '';
+    statusEl.textContent = "Ошибка загрузки. PDF не прикреплён. Выберите файл повторно.";
+    statusEl.style.color = "#c53030";
+  } finally {
+    if (request === supplyPdfRequest) supplyPdfBusy = false;
+  }
 }
 
 async function uploadSupplyPhotos(input) {
@@ -125,6 +138,7 @@ async function uploadSupplyPhotos(input) {
 }
 
 async function addSupply() {
+  if (supplyPdfBusy) return alert("Дождитесь загрузки PDF");
   const title = document.getElementById("sup_title").value.trim();
   const date = document.getElementById("sup_date").value || localDateKey();
   const counterpartyId = document.getElementById("sup_counterparty").value;
@@ -134,7 +148,7 @@ async function addSupply() {
   if (!counterpartyId) return alert("Выберите контрагента");
 
   // Находим название контрагента по ID
-  const counterparty = data.contractors.find(c => String(c.id) === String(counterpartyId));
+  const counterparty = (data.contractors || []).find(c => String(c.id) === String(counterpartyId));
   if (!counterparty) return alert("Выбранный контрагент не найден");
 
   const rows = document.querySelectorAll(".supply-item-row");
@@ -264,11 +278,14 @@ async function loadCategoriesToSupplySelect() {
   }
 }
 
+let supplyContractorRequest = 0;
 async function loadContractorsToSupplySelect(categoryId) {
+  const request = ++supplyContractorRequest;
   const select = document.getElementById("sup_counterparty");
   if (!select) return;
 
-  // Если категория не выбрана, очищаем селект
+  const currentValue = select.value;
+  select.innerHTML = '<option value="">Загрузка…</option>';
   if (!categoryId) {
     select.innerHTML = '<option value="">— Контрагент —</option>';
     return;
@@ -280,21 +297,25 @@ async function loadContractorsToSupplySelect(categoryId) {
 
     const { data: contractors, error } = await sb
       .from('contractors')
-      .select('id, name')
+      .select('*')
       .eq('category_id', categoryId)
       .order('name');
 
+    if (request !== supplyContractorRequest) return;
     if (error) throw error;
 
-    const currentValue = select.value;
+    const directory = new Map((data.contractors || []).map(c => [String(c.id), c]));
+    for (const row of contractors || []) directory.set(String(row.id), row);
+    data.contractors = [...directory.values()];
     select.innerHTML = '<option value="">— Контрагент —</option>' +
       (contractors || []).map(c =>
         `<option value="${c.id}">${escapeHtml(c.name)}</option>`
       ).join('');
 
-    if (currentValue) select.value = currentValue;
+    if ((contractors || []).some(row => String(row.id) === currentValue)) select.value = currentValue;
 
   } catch (error) {
+    if (request !== supplyContractorRequest) return;
     console.error("Ошибка загрузки контрагентов:", error);
     select.innerHTML = '<option value="">Ошибка загрузки</option>';
   }
@@ -311,7 +332,7 @@ async function updateSupplyContractorSelect() {
         await loadContractorsToSupplySelect(categorySelect.value);
     } else {
         // Иначе очищаем селект контрагентов
-        contractorSelect.innerHTML = '<option value="">— Контрагент —</option>';
+        await loadContractorsToSupplySelect(null);
     }
 }
 
@@ -351,9 +372,15 @@ function deleteSupply(id) {
   if (!s) return;
   const prompt = s.status === 'done'
     ? "Удалить запись о завершённой поставке? Склад и архив движения останутся без изменений."
-    : "Удалить незавершённую поставку? Складские остатки не изменятся.";
+    : "Удалить незавершённую поставку и её план из календаря? Складские остатки не изменятся.";
   if (!confirm(prompt)) return;
 
+  if (s.status !== 'done') {
+    for (const task of data.tasks || []) {
+      if (task.type === 'supply_task' && String(task.supplyId) === String(id))
+        markDeleted(data, "tasks", task.id);
+    }
+  }
   markDeleted(data, "supplies", id);
   save();
   renderSupplies();
@@ -378,8 +405,8 @@ function renderSupplies() {
       // Находим контрагента по ID
       let counterpartyName = s.counterparty_name || "Контрагент не выбран";
       if (s.counterparty_id) {
-        const counterparty = data.contractors.find(c => String(c.id) === String(s.counterparty_id));
-        counterpartyName = counterparty ? counterparty.name : "Контрагент не найден";
+        const counterparty = (data.contractors || []).find(c => String(c.id) === String(s.counterparty_id));
+        counterpartyName = counterparty?.name || s.counterparty_name || "Контрагент не найден";
       }
 
       return `
@@ -400,7 +427,7 @@ function renderSupplies() {
             ${s.pdfUrl ? `<a href="${s.pdfUrl}" target="_blank" style="font-size:12px; color:#2b6cb0;">📎 Скачать PDF</a>` : ''}
           </div>
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
-            <button class="action" style="background: var(--accent); color: #fff; border: none;" onclick="openSupplyChat('${s.id}', '${escapeHtml(s.title)}')">💬 Чат</button>
+            <button class="action" style="background: var(--accent); color: #fff; border: none;" data-link="${escapeHtml(s.id)}" data-title="${escapeHtml(s.title)}" onclick="openSupplyChat(this.dataset.link, this.dataset.title)">💬 Чат</button>
             ${s.wbOrderId ? `<button class="action ok" style="background:#2f855a;color:#fff;border:none;" onclick="shipFbsSupply('${s.id}')">✔ Поставил · списать</button>` : ''}
             ${!s.wbOrderId && s.status === 'new' ? `<button class="action warn" style="background: #b7791f; color: #fff; border: none;" onclick="markSupplyBox('${s.id}')">📦 Собрано</button>` : ''}
             ${s.status === 'box' ? `<button class="action warn" style="background: #b7791f; color: #fff; border: none;" onclick="markSupplySent('${s.id}')">🚚 Отправлено</button>` : ''}
@@ -422,8 +449,8 @@ function renderSupplies() {
       // Находим контрагента по ID
       let counterpartyName = s.counterparty_name || "Контрагент не выбран";
       if (s.counterparty_id) {
-        const counterparty = data.contractors.find(c => String(c.id) === String(s.counterparty_id));
-        counterpartyName = counterparty ? counterparty.name : "Контрагент не найден";
+        const counterparty = (data.contractors || []).find(c => String(c.id) === String(s.counterparty_id));
+        counterpartyName = counterparty?.name || s.counterparty_name || "Контрагент не найден";
       }
 
       return `
@@ -444,7 +471,7 @@ function openSupplyChat(supplyId, title) {
 
 async function markSupplyBox(id) {
   const s = (data.supplies || []).find(x => String(x.id) === String(id));
-  if (!s) return;
+  if (!s || s.status !== 'new' || s.wbOrderId) return;
 
   const fileInput = document.createElement("input");
   fileInput.type = "file";
@@ -470,9 +497,12 @@ async function markSupplyBox(id) {
         newPhotos.push(urlData.publicUrl);
       }
 
-      s.photos = (s.photos || []).concat(newPhotos);
-      s.status = 'box';
-      s.updatedAt = new Date().toISOString();
+      const current = data.supplies.find(row => String(row.id) === String(id));
+      if (!current || current.status !== 'new')
+        return showToast("Статус поставки изменился. Проверьте вложения.", "warn");
+      current.photos = (current.photos || []).concat(newPhotos);
+      current.status = 'box';
+      current.updatedAt = new Date().toISOString();
       save(true);
       renderSupplies();
       showToast(`✅ Коробка собрана, добавлено ${newPhotos.length} фото`, "success");
@@ -486,7 +516,7 @@ async function markSupplyBox(id) {
 
 async function markSupplySent(id) {
   const s = (data.supplies || []).find(x => String(x.id) === String(id));
-  if (!s) return;
+  if (!s || s.status !== 'box') return;
 
   // Факт отправки не должен зависеть от выбора или успешной загрузки фото.
   s.status = 'sent';
@@ -525,8 +555,11 @@ async function markSupplySent(id) {
         newPhotos.push(urlData.publicUrl);
       }
 
-      s.photos = (s.photos || []).concat(newPhotos);
-      s.updatedAt = new Date().toISOString();
+      const current = data.supplies.find(row => String(row.id) === String(id));
+      if (!current || current.status !== 'sent')
+        return showToast("Статус поставки изменился. Проверьте вложения.", "warn");
+      current.photos = (current.photos || []).concat(newPhotos);
+      current.updatedAt = new Date().toISOString();
       save(true);
       renderSupplies();
       showToast(`✅ Фото отправления добавлено: ${newPhotos.length}`, "success");
@@ -549,7 +582,7 @@ function openArchivedSupply(supplyId) {
   let counterpartyName = s.counterparty_name || "Контрагент не выбран";
   let counterpartyDetails = "";
   if (s.counterparty_id) {
-    const counterparty = data.contractors.find(c => String(c.id) === String(s.counterparty_id));
+    const counterparty = (data.contractors || []).find(c => String(c.id) === String(s.counterparty_id));
     if (counterparty) {
       counterpartyName = counterparty.name;
       counterpartyDetails = `

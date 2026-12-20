@@ -128,6 +128,14 @@ const assert=require('node:assert/strict'),fs=require('node:fs');
        fill('s4_mat_metal_'+id,5);fill('s4_used_'+id,11);fill('s4_ret_'+id,4);
      }
      if(stage===8)fill('reject_'+id,1);
+     if ([1,2,3,4,8].includes(stage)) {
+       const fields = [...el('active_batches').querySelectorAll('input[id]:not([type=file]),select[id]')];
+       const values = fields.map(field=>[field.id,field.value]);
+       fields.at(-1)?.focus();
+       renderBatches();
+       for (const [key,value] of values) if(el(key)?.value!==value) throw Error('lost draft '+key);
+       if (fields.length && document.activeElement.id!==fields.at(-1).id) throw Error('lost focus '+stage);
+     }
      if(stage<5)window['completeStage'+stage](id);else completeStageN(id,stage);
    }
    return [energy.infinite,energy.stock,b.stageCosts[3],b.stages[3].kwh,b.stages[4].net,b.totalCost,data.stock.at(-1).remaining];
@@ -137,7 +145,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs');
    window.renderChats=window.renderArchive=()=>{};
    data.contractors=[{id:7,name:'Тест'}];
    const el=id=>document.getElementById(id);
-   el('sup_title').value='Отгрузка';
+   el('sup_title').value="Отгрузка О'Брайен & Ко";
    el('sup_date').value='2026-12-19';
    el('sup_counterparty').replaceChildren(new Option('Тест','7'));
    renderSupplyStockSelect();

@@ -1,4 +1,8 @@
+let stockViewRequest = 0;
 async function renderWbStocks() {
+  const request = ++stockViewRequest;
+  const stamp = document.getElementById('wb_stocks_time');
+  if (stamp) stamp.textContent = '';
   const table = document.getElementById('wb-stocks-table');
   if (!table) return;
 
@@ -22,11 +26,14 @@ async function renderWbStocks() {
       ? await selectAllRows(sb.from('wb_stocks').select('*').eq('date', latestStockDate).order('nm_id', { ascending: true }))
       : [];
 
+    if (request !== stockViewRequest) return;
     if (wbStocks.length === 0) {
       table.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:20px;color:rgba(255,255,255,0.5);">Нет данных о товарах на Wildberries</td></tr>';
       return;
     }
 
+    const updated = Math.max(...wbStocks.map(row => Date.parse(row.updated_at) || 0));
+    if (stamp) stamp.textContent = 'Выгрузка WB · ' + (updated ? new Date(updated).toLocaleString('ru-RU') : latestStockDate);
     // Создаем карту карточек: nm_id -> { title, vendor_code }
     const cardMap = {};
     cards.forEach(c => { cardMap[String(c.nm_id)] = c; });
@@ -45,7 +52,7 @@ async function renderWbStocks() {
       const card = cardMap[String(wbItem.nm_id)];
 
       // БЕРЕМ НАЗВАНИЕ И АРТИКУЛ ИЗ КАРТОЧКИ
-      const title = card?.title || null;
+      const title = card?.title || wbItem.title || null;
       const article = card?.vendor_code || wbItem.article || '—';
       const displayName = title || `Товар WB: ${wbItem.nm_id}`;
 
@@ -59,20 +66,20 @@ async function renderWbStocks() {
         (item.productId == null && item.productName === product.name)
       ) : [];
       const myStockQty = stockItems.reduce((sum, item) => sum + (Number(item.remaining) || 0), 0);
-      const myStockValue = RusichAccounting.sumMoney(stockItems.map(item =>
-        RusichAccounting.remainingInventoryValue(item.remaining, item.costPerUnit, item.remainingValue) || 0
-      )) || 0;
-      const cost = myStockQty > 0 ? myStockValue / myStockQty : 0;
+      const values = stockItems.filter(item => Number(item.remaining) > 0).map(item =>
+        RusichAccounting.remainingInventoryValue(item.remaining, item.costPerUnit, item.remainingValue));
+      const myStockValue = values.includes(null) ? null : RusichAccounting.sumMoney(values);
+      const cost = myStockQty > 0 && myStockValue != null ? myStockValue / myStockQty : null;
 
-      const fbsQty = wbItem.fbs_quantity || 0;
-      const fboQty = wbItem.fbo_quantity || 0;
+      const fbsQty = Number(wbItem.fbs_quantity) || 0;
+      const fboQty = Number(wbItem.fbo_quantity) || 0;
       const wbTotal = fbsQty + fboQty;
 
       let status = '', statusColor = '';
       if (!product) { status = '❓ Нет изделия в РУСИЧЪ'; statusColor = 'color: #60a5fa;'; }
-      else if (wbTotal > myStockQty) { status = '⚠️ На WB больше'; statusColor = 'color: #f87171;'; }
-      else if (wbTotal < myStockQty) { status = '⚠️ В РУСИЧЪ больше'; statusColor = 'color: #fbbf24;'; }
-      else { status = '✅ ОК'; statusColor = 'color: #4ade80;'; }
+      else if (fbsQty > myStockQty) { status = '⚠️ На FBS больше'; statusColor = 'color: #f87171;'; }
+      else if (fbsQty < myStockQty) { status = '⚠️ В РУСИЧЪ больше'; statusColor = 'color: #fbbf24;'; }
+      else { status = '✅ FBS совпадает'; statusColor = 'color: #4ade80;'; }
 
       html += `
         <tr>
@@ -81,14 +88,15 @@ async function renderWbStocks() {
           <td>${fbsQty}</td>
           <td>${fboQty}</td>
           <td>${wbTotal}</td>
-          <td>${myStockQty}</td>
-          <td>${fmt(cost)} ₽</td>
+          <td>${product ? myStockQty : '—'}</td>
+          <td>${cost == null ? '—' : fmt(cost) + ' ₽'}</td>
           <td style="${statusColor} font-weight: 600;">${status}</td>
         </tr>
       `;
     });
     table.innerHTML = html;
   } catch (error) {
+    if (request !== stockViewRequest) return;
     console.error('Ошибка загрузки данных WB:', error);
     table.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:20px;color:#c53030;">Ошибка загрузки данных: ' + escapeHtml(error.message) + '</td></tr>';
   }

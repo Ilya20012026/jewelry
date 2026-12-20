@@ -37,6 +37,7 @@ function applyRoleRestrictions(user) {
 }
 
 function showMain(mainId, btn) {
+  if (mainId === 'service' && document.body.classList.contains('is-master')) return;
   if (typeof window !== 'undefined' && window.scrollTo) window.scrollTo({ top: 0, behavior: 'instant' });
   const mainButtons = Array.from(document.querySelectorAll(".main-tabs button"));
   if (!btn) btn = mainButtons.find(button => button.getAttribute("onclick")?.includes(`'${mainId}'`));
@@ -46,7 +47,8 @@ function showMain(mainId, btn) {
   // 2. Прячем окно чата
   const chatWindow = document.getElementById("chat_window");
   if (chatWindow) chatWindow.style.display = "none";
-  _currentChatId = null;
+  if (_currentChatId && typeof closeChatWindow === 'function') closeChatWindow();
+  else _currentChatId = null;
 
   // 3. Скрываем все вкладки в верхней панели
   document.querySelectorAll(".top-bar-wrapper .tabs").forEach(t => t.style.display = "none");
@@ -94,6 +96,7 @@ function showMain(mainId, btn) {
     if (servBtn) servBtn.classList.add("active");
   }
   else if (mainId === "contractors") {
+    if (typeof backToCategories === 'function') backToCategories();
     const catView = document.getElementById("contractors-categories-view");
     const listView = document.getElementById("contractors-list-view");
     if (catView) catView.style.display = "block";
@@ -103,6 +106,7 @@ function showMain(mainId, btn) {
 }
 
 function showServiceTab(id, btn) {
+  if (document.body.classList.contains('is-master')) return;
   const mainService = document.getElementById('main-service');
   if (!mainService) return;
 
@@ -166,8 +170,10 @@ function showTab(id, btn) {
   if (id === "supplies") {
     const respSelect = document.getElementById("sup_responsible");
     if (respSelect) {
+      const selected = respSelect.value;
       respSelect.innerHTML = `<option value="">— Ответственный —</option>` +
         (data.employees || []).map(e => `<option value="${escapeHtml(e.name)}">${escapeHtml(e.name)}</option>`).join("");
+      if (selected) respSelect.value = selected;
     }
     renderSupplyStockSelect();
     if(typeof loadCategoriesToSupplySelect === 'function') {

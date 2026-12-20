@@ -16,16 +16,17 @@ async function initApp() {
     checkSession();
     if (!appAuthorized) return;
     renderAll();
-    if (typeof renderIndividualOrderMaterialSelect === 'function') renderIndividualOrderMaterialSelect();
-    if (typeof renderIndividualOrders === 'function') renderIndividualOrders();
-
     renderEmployees();
-    checkScheduledTasks();
-    renderResponsibleSelect();
-    renderCalendar();
-    onTaskTypeChange();
 
-    window.__scheduleAutosync = () => scheduleAutosync(() => data, (d) => { data = d; renderAll(); });
+    // Only schedule production from a successfully synchronized calendar.
+    const afterSync = d => {
+      data = d;
+      renderAll();
+      if (getCurrentUser()) checkScheduledTasks();
+    };
+    window.__scheduleAutosync = () => {
+      if (getCurrentUser()) scheduleAutosync(() => data, afterSync);
+    };
     setCloudIndicator(navigator.onLine ? 'online' : 'offline');
     // Показываем экран после локальной загрузки; облачная синхронизация идёт дальше в фоне.
     checkSession();
@@ -97,7 +98,7 @@ async function initApp() {
     setTimeout(async () => {
       try {
         if (navigator.onLine) {
-          await runAutosync(() => data, (d) => { data = d; renderAll(); });
+          await runAutosync(() => data, afterSync);
           if (typeof refreshWbArchiveFromCloud === 'function') await refreshWbArchiveFromCloud();
           if (typeof openPendingRusichPush === 'function') openPendingRusichPush();
         }
@@ -118,7 +119,11 @@ async function initApp() {
       }
     }, 0);
 
-    setInterval(() => { checkScheduledTasks(); }, 60000);
+    setInterval(() => {
+      if (navigator.onLine && getCurrentUser() && (data.tasks || []).some(t =>
+        ['new_item','restock'].includes(t.type) && !t.done && !t.batch_created && t.product_id && t.date_start <= localDateKey()))
+        window.__scheduleAutosync?.();
+    }, 60000);
     // Fallback for tables outside the Realtime publication and dropped events.
     setInterval(() => {
       if (!document.hidden && navigator.onLine && getCurrentUser()) window.__scheduleAutosync?.();
@@ -154,7 +159,7 @@ async function initApp() {
     console.log("✅ Приложение запущено.");
     if (typeof importWbFbsOrders === 'function') {
       importWbFbsOrders();
-      setInterval(importWbFbsOrders, 5 * 60 * 1000);
+      setInterval(() => { if (getCurrentUser()) importWbFbsOrders(); }, 5 * 60 * 1000);
     }
 
   } catch (e) {

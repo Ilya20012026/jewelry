@@ -20,9 +20,9 @@ async function requestRusichLogin(event) {
       const username = String(document.getElementById('setup_username')?.value || '').trim().normalize('NFC').toLowerCase();
       const password = String(document.getElementById('setup_password')?.value || '');
       const confirmation = String(document.getElementById('setup_password_confirm')?.value || '');
-      if (!/^[\p{L}\p{N}._-]{3,32}$/u.test(username)) throw new Error('Логин должен содержать 3–32 буквы или цифры. Можно использовать точку, дефис и _.');
-      if (password.length < 10 || password.length > 128) throw new Error('Пароль должен содержать не менее 10 символов.');
-      if (password !== confirmation) throw new Error('Пароли не совпадают.');
+      if (!/^[\p{L}\p{N}._-]{3,32}$/u.test(username)) return setRusichLoginStatus('Логин должен содержать 3–32 буквы или цифры. Можно использовать точку, дефис и _.', true);
+      if (password.length < 10 || password.length > 128) return setRusichLoginStatus('Пароль должен содержать от 10 до 128 символов.', true);
+      if (password !== confirmation) return setRusichLoginStatus('Пароли не совпадают.', true);
       setRusichLoginStatus('Сохраняем логин и пароль…');
       const { error: passwordError } = await sb.auth.updateUser({ password });
       if (passwordError) throw passwordError;
@@ -34,10 +34,16 @@ async function requestRusichLogin(event) {
     }
     const username = String(document.getElementById('login_username')?.value || '').trim().normalize('NFC').toLowerCase();
     const password = String(document.getElementById('login_password')?.value || '');
-    if (!username || !password) throw new Error('Введите логин и пароль.');
+    if (!username || !password) return setRusichLoginStatus('Введите логин и пароль.', true);
     setRusichLoginStatus('Проверяем данные…');
     const { data, error } = await sb.functions.invoke('rusich-app-login', { body: { username, password } });
-    if (error || !data?.access_token || !data?.refresh_token) throw new Error('LOGIN_FAILED');
+    if (error) {
+      const status = error.context?.status ?? error.status;
+      if (status === 400 || status === 401) throw new Error('LOGIN_FAILED');
+      if (status === 429) throw new Error('RATE_LIMITED');
+      throw new Error('SERVICE_UNAVAILABLE');
+    }
+    if (!data?.access_token || !data?.refresh_token) throw new Error('SERVICE_UNAVAILABLE');
     const { error: sessionError } = await sb.auth.setSession({ access_token: data.access_token, refresh_token: data.refresh_token });
     if (sessionError) throw sessionError;
     location.reload();
@@ -51,7 +57,7 @@ async function requestRusichLogin(event) {
           ? 'Этот логин уже занят. Придумайте другой.'
           : /INVALID_USERNAME/i.test(text)
             ? 'Логин должен содержать 3–32 буквы или цифры.'
-            : 'Не удалось завершить вход. Проверьте данные и попробуйте ещё раз.';
+            : 'Не удалось завершить вход. Проверьте подключение и повторите попытку позже.';
     setRusichLoginStatus(message, true);
   } finally {
     if (button) button.disabled = false;
@@ -254,7 +260,11 @@ async function sendRusichEmployeeInvite(employeeId, emailInputId = 'edit_emp_ema
     if (status) status.textContent = 'Сохраняем email и отправляем приглашение…';
     const employee = (data.employees || []).find(item => String(item.id) === String(employeeId));
     if (!employee) throw new Error('Сотрудник не найден.');
-    employee.email = String(email).trim().toLowerCase();
+    const clean = String(email).trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) throw Error('Введите корректный email сотрудника.');
+    if (employee.email && employee.email.trim().toLowerCase() !== clean)
+      throw Error('Сначала сохраните новый email в карточке сотрудника, затем отправьте приглашение.');
+    employee.email = clean;
     employee.updatedAt = new Date().toISOString();
     await saveData(data);
     const sync = await pushAll(data);

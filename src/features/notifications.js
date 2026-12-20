@@ -199,7 +199,7 @@ function handleNotificationClick(notifId) {
 }
 
 function scrollToLinkedRecord(type, id) {
-  const attr = type === 'batch' ? 'data-batch-id' : 'data-supply-id';
+  const attr = type === 'batch' ? (String(id).startsWith('g_') ? 'data-group-id' : 'data-batch-id') : 'data-supply-id';
   requestAnimationFrame(() => {
     const target = Array.from(document.querySelectorAll(`[${attr}]`))
       .find(element => String(element.getAttribute(attr)) === String(id));

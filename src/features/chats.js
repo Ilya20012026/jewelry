@@ -1,5 +1,25 @@
 let _currentChatId = null;
 let _pendingChatFile = null;
+const chatDrafts = new Map();
+let uploadingChatFile = null;
+
+function switchChatDraft(nextId) {
+  const input = document.getElementById('chat_input');
+  if (!input || String(nextId) === String(_currentChatId)) return;
+  if (_currentChatId) {
+    if (input.value) chatDrafts.set(String(_currentChatId), input.value);
+    else chatDrafts.delete(String(_currentChatId));
+  }
+  input.value = chatDrafts.get(String(nextId)) || '';
+  input.style.height = 'auto';
+  uploadingChatFile = null;
+  const status = document.getElementById('chat_file_status');
+  if (status) status.textContent = '';
+  const file = document.getElementById('chat_file');
+  if (file) file.value = '';
+  if (nextId && _pendingChatFile?.chatId === String(nextId) && status)
+    status.textContent = 'Файл готов к отправке: ' + _pendingChatFile.name;
+}
 let _notificationsPanelVisible = false;
 let _chatFilter = 'all';
 let _chatSendInFlight = false;
@@ -334,6 +354,7 @@ function openChat(chatId) {
   // opening a chat always works even if the Messages tab was already selected.
   const chatWindow = document.getElementById('chat_window');
   if (chatWindow) chatWindow.style.display = '';
+  if (typeof switchChatDraft === 'function') switchChatDraft(chatId);
   _currentChatId = String(chatId);
   if(typeof loadChatAssistantName==='function') void loadChatAssistantName();
   document.getElementById('company-chat')?.classList.add('has-active-chat');
@@ -372,6 +393,7 @@ function openChatLinkedWork() {
 }
 
 function closeChatWindow() {
+  switchChatDraft(null);
   if(typeof cancelVoice==='function') cancelVoice(true);
   document.getElementById('chat_people_dialog')?.close?.();
   cancelChatReply();
@@ -525,6 +547,8 @@ async function sendMessage() {
   let user = getCurrentUser();
   if (!user) return alert("Сессия завершена. Войдите по ссылке из письма.");
   const input = document.getElementById("chat_input"); const text = (input.value || "").trim();
+  if (uploadingChatFile) return showToast('Дождитесь загрузки файла.', 'info');
+  if (_pendingChatFile && _pendingChatFile.chatId !== String(_currentChatId)) _pendingChatFile = null;
   if (!text && !_pendingChatFile) return;
   _chatSendInFlight = true;
   const sendButton = document.getElementById('chat_send_btn');
@@ -532,6 +556,7 @@ async function sendMessage() {
   const msg = { id: "m_" + Date.now() + "_" + Math.floor(Math.random()*1000), chat_id: _currentChatId, sender_id: String(user.id), sender_name: user.name + (user.role === "admin" ? " (админ)" : ""), text: text || null, file_url: _pendingChatFile ? _pendingChatFile.url : null, file_name: _pendingChatFile ? _pendingChatFile.name : null, file_type: _pendingChatFile ? _pendingChatFile.type : null, created_at: new Date().toISOString(), updatedAt: new Date().toISOString() };
   msg.reply_to = _chatReplyTo?.chatId === String(_currentChatId) ? _chatReplyTo.id : null;
   cancelChatReply();
+  chatDrafts.delete(String(_currentChatId));
   input.value = "";
   input.style.height = "auto";
   _pendingChatFile = null; document.getElementById("chat_file_status").textContent = "";
@@ -598,9 +623,14 @@ async function persistChatMessage(msg) {
 }
 
 async function uploadChatFile(input) {
-  const file = input.files[0]; if (!file) return;
+  const file = input.files[0]; if (!file || !_currentChatId) return;
+  const chatId = String(_currentChatId);
+  _pendingChatFile = null;
+  uploadingChatFile = null;
+  input.value = '';
   const statusEl = document.getElementById("chat_file_status");
   if (file.size > 20 * 1024 * 1024) { statusEl.textContent = 'Файл превышает лимит 20 МБ'; statusEl.style.color = '#f87171'; input.value = ''; return; }
+  const request = uploadingChatFile = {};
   statusEl.textContent = "Загрузка файла: " + file.name + "..."; statusEl.style.color = "#b7791f";
   try {
     const sb = await initCloud(); if (!sb) throw new Error("Нет клиента Supabase");
@@ -609,9 +639,16 @@ async function uploadChatFile(input) {
     const { error: uploadError } = await sb.storage.from('chat-files').upload(fileName, file, { cacheControl: '3600', upsert: false });
     if (uploadError) throw uploadError;
     const { data: urlData } = sb.storage.from('chat-files').getPublicUrl(fileName);
-    _pendingChatFile = { url: urlData.publicUrl, name: file.name, type: file.type || "application/octet-stream", chatId: String(_currentChatId) };
+    if (request !== uploadingChatFile || chatId !== String(_currentChatId)) return;
+    _pendingChatFile = { url: urlData.publicUrl, name: file.name, type: file.type || "application/octet-stream", chatId };
     statusEl.textContent = "✅ Файл готов к отправке: " + file.name; statusEl.style.color = "#2f855a";
-  } catch (e) { console.error("Ошибка загрузки:", e); statusEl.textContent = "❌ Ошибка: " + e.message; statusEl.style.color = "#c53030"; }
+  } catch (e) {
+    if (request !== uploadingChatFile) return;
+    statusEl.textContent = "❌ Не удалось загрузить файл. Выберите его повторно.";
+    statusEl.style.color = "#c53030";
+  } finally {
+    if (request === uploadingChatFile) uploadingChatFile = null;
+  }
 }
 
 let changingMember = false;

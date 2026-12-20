@@ -76,7 +76,9 @@ function removeLastBatchItemRow() {
 function renderBatchResponsibleSelect() {
   const sel = document.getElementById("b_responsible"); if (!sel) return;
   const list = data.employees || [];
+  const selected = sel.value;
   sel.innerHTML = `<option value="">— Без ответственного —</option>` + list.map(e => `<option value="${escapeHtml(e.name)}">${escapeHtml(e.name)}${e.role ? " ("+escapeHtml(e.role)+")" : ""}</option>`).join("");
+  if (selected) sel.value = selected;
 }
 
 function createBatch() {
@@ -653,11 +655,11 @@ function renderBatchCard(b) {
   }
   progressHtml += '</div>';
 
-  let html = `<div class="stage ${st===1?'active':''}" data-batch-id="${escapeHtml(String(b.id))}">
+  let html = `<div class="stage ${st===1?'active':''}" data-batch-id="${escapeHtml(String(b.id))}" data-stage="${st}" data-qty="${b.qty}">
    <div class="stage-title" style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
    <span style="display:flex;align-items:center;gap:10px;">${photoHtml}<span>Партия #${b.id} — ${escapeHtml(b.productName)} × ${b.qty} шт</span></span>
    <div style="display:flex;gap:6px;">
-     <button class="action" onclick="openTaskChat('batch_${b.id}', 'Партия #${b.id} — ${escapeHtml(b.productName)}')">💬 Обсудить</button>
+     <button class="action" data-link="batch_${escapeHtml(b.id)}" data-title="Партия #${escapeHtml(b.id)} — ${escapeHtml(b.productName)}" onclick="openTaskChat(this.dataset.link, this.dataset.title)">💬 Обсудить</button>
      ${canDeleteBatch(b)?`<button class="action danger master-hidden" data-id="${escapeHtml(b.id)}" onclick="deleteBatch(this.dataset.id)">× Удалить партию</button>`:
        !b.finished && +b.stage>1 && +b.stage<=8 && getCurrentUser()?.role==='admin'?
        `<button type="button" class="action danger" data-id="${escapeHtml(b.id)}" onclick="openBatchReturn(this.dataset.id)">Отменить с возвратом</button>`:''}
@@ -906,13 +908,37 @@ function renderBatches() {
     const period = group.date_start ? (group.date_end && group.date_end !== group.date_start ? group.date_start + " — " + group.date_end : group.date_start) : "—";
     const isCollapsed = !!group.collapsed;
 
-    html += `<div class="task-group"><div class="task-group-header"><div class="task-group-title">📦 ПРОИЗВОДСТВЕННОЕ ЗАДАНИЕ ${escapeHtml(title)}</div><div class="task-group-meta">Ответственный: ${escapeHtml(responsible)}</div><div class="task-group-meta">Срок: ${escapeHtml(period)}</div><div class="row" style="margin-top:8px"><button class="action" onclick="toggleGroupCollapsed('${gid}')">${isCollapsed ? "▸ РАСКРЫТЬ" : "▾ СВЕРНУТЬ"}</button><button class="action ok" onclick="finishGroup('${gid}')">✔ Завершить задание</button>${items.every(canDeleteBatch)?`<button class="action danger master-hidden" data-id="${escapeHtml(gid)}" onclick="deleteGroup(this.dataset.id)">× Удалить задание</button>`:'<small class="master-hidden">Начатую партию можно отменить с возвратом до выпуска на склад.</small>'}</div></div>`;
+    html += `<div class="task-group" data-group-id="${escapeHtml(gid)}"><div class="task-group-header"><div class="task-group-title">📦 ПРОИЗВОДСТВЕННОЕ ЗАДАНИЕ ${escapeHtml(title)}</div><div class="task-group-meta">Ответственный: ${escapeHtml(responsible)}</div><div class="task-group-meta">Срок: ${escapeHtml(period)}</div><div class="row" style="margin-top:8px"><button class="action" onclick="toggleGroupCollapsed('${gid}')">${isCollapsed ? "▸ РАСКРЫТЬ" : "▾ СВЕРНУТЬ"}</button><button class="action ok" onclick="finishGroup('${gid}')">✔ Завершить задание</button>${items.every(canDeleteBatch)?`<button class="action danger master-hidden" data-id="${escapeHtml(gid)}" onclick="deleteGroup(this.dataset.id)">× Удалить задание</button>`:'<small class="master-hidden">Начатую партию можно отменить с возвратом до выпуска на склад.</small>'}</div></div>`;
     if (!isCollapsed) { html += `<div class="task-group-body">`; items.forEach(b => { html += renderBatchCard(b); }); html += `</div>`; }
     html += `</div>`;
   });
 
   noGroup.forEach(b => { html += renderBatchCard(b); });
-  document.getElementById("active_batches").innerHTML = html || `<p class="hint">Нет активных партий</p>`;
+  // При фоновом обновлении сохраняем ввод только в неизменившемся этапе.
+  const container = document.getElementById("active_batches");
+  const fields = '[data-batch-id] input[id]:not([type=file]), [data-batch-id] select[id]';
+  const drafts = new Map();
+  for (const field of container.querySelectorAll?.(fields) || []) {
+    const {batchId, stage, qty} = field.closest('[data-batch-id]').dataset;
+    const changed = field.tagName === 'SELECT'
+      ? field.value !== (field.querySelector('option[selected]') || field.options[0])?.value
+      : field.value !== field.defaultValue;
+    if (changed || field === document.activeElement) {
+      drafts.set(field.id, {batchId, stage, qty, value:field.value, focused:field === document.activeElement});
+    }
+  }
+  container.innerHTML = html || `<p class="hint">Нет активных партий</p>`;
+  for (const field of container.querySelectorAll?.(fields) || []) {
+    const draft = drafts.get(field.id);
+    const {batchId, stage, qty} = field.closest('[data-batch-id]').dataset;
+    if (!draft || draft.batchId !== batchId || draft.stage !== stage || draft.qty !== qty) continue;
+    if (field.options && !Array.from(field.options).some(option => option.value === draft.value)) {
+      field.value = '';
+      continue;
+    }
+    field.value = draft.value;
+    if (draft.focused) field.focus({preventScroll:true});
+  }
   for(const b of data.batches) if(+b.stage===4&&document.getElementById('s4_mat_metal_'+b.id)) calcTheoreticalMetal(b.id);
 
   const doneGroups = {};

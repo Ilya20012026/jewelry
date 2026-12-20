@@ -2,7 +2,7 @@ const KEY = "jewelry_v2";
 const EMPTY_DATA = {
   materials: [], products: [], cycles: [], opokas: [],
   batches: [], stock: [], archive: [],
-  tasks: [], employees: [], groups: [],
+  tasks: [], employees: [], groups: [], supplies: [], contractors: [], contractor_categories: [],
   chats: [], messages: [], chat_participants: [], chat_reads: [],
   boards: [], columns: [], board_tasks: [],
   notifications: [],
@@ -47,7 +47,12 @@ function save(immediate = false) {
     return false;
   });
 }
-function uid() { return Date.now() + Math.floor(Math.random()*1000); }
+let lastGeneratedId = 0;
+function uid() {
+  // Несколько строк документа могут создаваться в одну миллисекунду.
+  lastGeneratedId = Math.max(lastGeneratedId + 1, Date.now() + Math.floor(Math.random()*1000));
+  return lastGeneratedId;
+}
 
 /* ============================================================
    НОВОЕ: Красивые уведомления (Toasts) вместо alert

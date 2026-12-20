@@ -54,6 +54,12 @@ async function openSeoCardDetails(nmId, title) {
 
     // Показываем модальное окно
     const modal = document.getElementById('seo_card_modal');
+    const ask = document.getElementById('seo_ask');
+    if (ask) {
+      ask.hidden = getCurrentUser()?.role !== 'admin';
+      ask.dataset.article = card.vendor_code || '';
+      ask.dataset.nm = String(nmId);
+    }
     modal.style.display = 'flex';
     modal.onclick = event => { if (event.target === modal) closeSeoCardModal(); };
     if (!window._seoModalEscapeBound) {
@@ -74,12 +80,12 @@ function closeSeoCardModal() {
   if (modal) modal.style.display = 'none';
 }
 
-// Функция для запроса к Энигме (заглушка)
-function askEnigma() {
-  alert('Отправка в Энигму... Эта функция будет реализована в ближайшем обновлении');
-  // В будущем здесь будет интеграция с DeepSeek API
+function askAboutWbCard() {
+  const ask = document.getElementById('seo_ask');
+  if (!ask?.dataset.nm || getCurrentUser()?.role !== 'admin') return;
+  if (typeof window.prepareAssistantQuestion !== 'function')
+    return showToast('Помощник ещё загружается. Попробуйте снова.', 'warn');
+  const code = ask.dataset.article || 'номером WB ' + ask.dataset.nm;
+  closeSeoCardModal();
+  return window.prepareAssistantQuestion('Какие заказы, выкупы и остатки на WB у товара ' + code + ' за последние 7 дней? Укажи период и источник.');
 }
-
-/* ============================================================
-   СИСТЕМА ПОСТАВОК
-   ============================================================ */

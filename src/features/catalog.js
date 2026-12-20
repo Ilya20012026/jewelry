@@ -362,6 +362,8 @@ function addProduct() {
 function delProduct(id) {
   if (data.batches.some(b=>!b.finished && String(b.productId)===String(id)) || data.stock.some(r=>String(r.productId)===String(id))) return alert('Изделие есть на складе или в производстве.');
 
+  if (data.tasks?.some(t => !t.done && !t.batch_created && String(t.product_id) === String(id)))
+    return alert("Изделие есть в плане. Сначала измените план в календаре.");
   if (!confirm("Удалить изделие?")) return;
   markDeleted(data, "products", id); save(); renderProducts(); renderBatchProductSelect();
 }
@@ -458,7 +460,12 @@ function renderProducts() {
 
 /* Справочники */
 function addCycle() {saveReference('c')}
-function delCycle(id) { markDeleted(data, "cycles", id); save(); renderCycles(); }
+function delCycle(id) {
+  if (!confirm("Удалить цикл прокалки из справочника?")) return;
+  markDeleted(data, "cycles", id);
+  if (document.getElementById('c_name').dataset.editId === String(id)) editReference('c');
+  save(); renderCycles(); renderBatches();
+}
 
 function editCycle(id) {editReference('c',data.cycles.find(c=>String(c.id)===String(id)))}
 function renderCycles() {
@@ -472,7 +479,12 @@ function renderCycles() {
   }).join("");
 }
 function addOpoka() {saveReference('o')}
-function delOpoka(id) { markDeleted(data, "opokas", id); save(); renderOpokas(); }
+function delOpoka(id) {
+  if (!confirm("Удалить опоку из справочника?")) return;
+  markDeleted(data, "opokas", id);
+  if (document.getElementById('o_name').dataset.editId === String(id)) editReference('o');
+  save(); renderOpokas(); renderBatches();
+}
 
 function editOpoka(id) {editReference('o',data.opokas.find(o=>String(o.id)===String(id)))}
 function renderOpokas() {

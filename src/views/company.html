@@ -19,7 +19,7 @@
               <option value="new_item">Новая позиция</option>
             </select>
             <select id="task_product" style="flex:1;"></select>
-            <input id="task_qty" type="number" placeholder="Кол-во, шт" style="width:110px;">
+            <input id="task_qty" type="number" min="1" step="1" placeholder="Кол-во, шт" style="width:110px;">
           </div>
           <div class="row">
             <input id="task_title" placeholder="Название задачи" style="flex:2;">
@@ -286,10 +286,10 @@
         </div>
 
         <div id="wb-stocks" class="tab" hidden>
-          <p class="hint">Сравнение остатков на Wildberries и на вашем складе</p>
+          <p class="hint">Для поставок FBS сравниваем остаток продавца с готовой продукцией РУСИЧЪ. FBO уже находится на складах WB.</p>
           <div class="row" style="margin-bottom:16px;">
-            <button class="action" onclick="renderWbStocks()" style="width:auto; background: #cb11ab; border-color: #cb11ab; color: white; box-shadow: 0 4px 12px rgba(203, 17, 171, 0.3);">🔄 Обновить все</button>
-            <button class="action" onclick="alert('Запустите python wb_api.py, чтобы обновить данные')" style="width:auto; background: #cb11ab; border-color: #cb11ab; color: white; box-shadow: 0 4px 12px rgba(203, 17, 171, 0.3);">🔄 Синхронизировать с WB</button>
+            <button class="action" onclick="renderWbStocks()" style="width:auto; background: #cb11ab; border-color: #cb11ab; color: white; box-shadow: 0 4px 12px rgba(203, 17, 171, 0.3);">Обновить из облака</button>
+            <span class="wb-data-status" role="status" id="wb_stocks_time"></span>
           </div>
           <div style="overflow-x:auto;">
             <table>

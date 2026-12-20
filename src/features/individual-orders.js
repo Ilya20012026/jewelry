@@ -3,7 +3,9 @@ let _individualOrderCompletionInFlight = false;
 
 function renderIndividualOrderMaterialSelect() {
   const select = document.getElementById('io_material'); if (!select) return;
+  const selected = select.value;
   select.innerHTML = '<option value="">— Материал для списания —</option>' + (data.materials || []).map(m => `<option value="${escapeHtml(String(m.id))}">${escapeHtml(m.name)} · ${escapeHtml(m.unit || '')}</option>`).join('');
+  if (selected) select.value = selected;
 }
 
 function addIndividualOrderMaterial() {
@@ -11,6 +13,8 @@ function addIndividualOrderMaterial() {
   const qty = Number(document.getElementById('io_material_qty').value);
   const material = data.materials.find(m => String(m.id) === String(materialId));
   if (!material || !Number.isFinite(qty) || qty <= 0) return showToast('Выберите материал и укажите положительное количество', 'error');
+  if (RusichAccounting.roundQuantity(qty,3) !== qty)
+    return showToast('Допустимо до трёх знаков после запятой.', 'warn');
   _individualOrderMaterials.push({ materialId: material.id, name: material.name, unit: material.unit, qty });
   document.getElementById('io_material_qty').value = '';
   renderIndividualOrderMaterialRows();
@@ -30,6 +34,8 @@ function createIndividualOrder() {
   const prepayment = Number(document.getElementById('io_prepay').value || 0);
   const weight = Number(document.getElementById('io_weight').value || 0);
   if ([total, prepayment, weight].some(n => !Number.isFinite(n) || n < 0) || prepayment > total) return showToast('Проверьте вес, стоимость и предоплату', 'error');
+  if ([total,prepayment].some(value => RusichAccounting.roundMoney(value)!==value))
+    return showToast('Стоимость и предоплату указывайте до копейки.', 'warn');
   const now = new Date().toISOString();
   const receiptDate = new Date();
   const receiptDay = `${receiptDate.getFullYear()}${String(receiptDate.getMonth() + 1).padStart(2, '0')}${String(receiptDate.getDate()).padStart(2, '0')}`;
@@ -60,7 +66,7 @@ function completeIndividualOrder(id) {
         Math.abs(+row.qty - RusichAccounting.roundQuantity(+row.qty, 3)) > 1e-9) return showToast('В заказе некорректное количество материала. Допустимо до трёх знаков после запятой.', 'error');
     const key = String(row.materialId);
     const item = requested.get(key) || { materialId: row.materialId, qty: 0 };
-    item.qty += +row.qty;
+    item.qty = RusichAccounting.roundQuantity(item.qty + Number(row.qty),3);
     requested.set(key, item);
   }
   const rows = [...requested.values()].map(row => ({...row, material: data.materials.find(m => String(m.id) === String(row.materialId))}));

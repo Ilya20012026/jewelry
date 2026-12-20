@@ -623,8 +623,17 @@
       }));
     } catch (err) { body.replaceChildren(); notice(err.message); }
   }
+  window.prepareAssistantQuestion = async question => {
+    currentTab = 'chat';
+    await launcher.onclick();
+    const input = body.querySelector('.ai-compose textarea');
+    if (!input || !dialog.open) return;
+    input.value = question;
+    input.focus();
+  };
   launcher.onclick = async () => {
-    dialog.showModal(); body.replaceChildren(el('p', 'Проверяем доступ…', 'ai-notice'));
+    if (!dialog.open) dialog.showModal();
+    body.replaceChildren(el('p', 'Проверяем доступ…', 'ai-notice'));
     try { await ensureOwner(); await renderTab(currentTab); }
     catch (err) {
       const user = getCurrentUser();

@@ -1,5 +1,6 @@
 // Isolated browser smoke audit. Install playwright-core and set PLAYWRIGHT_CORE_PATH if needed.
 const { chromium } = require(process.env.PLAYWRIGHT_CORE_PATH || 'playwright-core');
+const assert = require('node:assert/strict');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -19,52 +20,142 @@ const server = http.createServer((req, res) => {
   const url = `http://127.0.0.1:${server.address().port}/`;
   const browser = await chromium.launch({ executablePath: process.env.EDGE_PATH, headless: true });
   let failures = 0;
+  const invoked = new Set();
+  function fail() { failures++; console.error('FAIL', new Error().stack.split('\n')[2]); }
+  const sources = ['index.html', ...fs.readdirSync(path.join(root,'src'), {recursive:true})
+    .filter(name => /\.(html|js)$/.test(name)).map(name => 'src/'+name.replaceAll('\\','/'))].sort();
+  const handlers = {};
+  for (const file of sources) {
+    const source = fs.readFileSync(path.join(root,file),'utf8');
+    // Include secondary calls inside compound event handlers, ignoring template expressions.
+    const calls = [...source.matchAll(/\bon\w+=(["'])(.*?)\1/g)].flatMap(m =>
+      [...m[2].replace(/\x24\{[^}]*\}/g,'').matchAll(/(?<![.\w])(\w+)\s*\(/g)]
+        .map(call => call[1]).filter(name => !['if','String'].includes(name)));
+    const names = [...new Set(calls)].sort();
+    if (names.length) handlers[file] = names;
+  }
+  const names = [...new Set(Object.values(handlers).flat())];
+  if (process.env.QA_MAP) fs.writeFileSync(process.env.QA_MAP, Object.entries(handlers).map(([file,list]) =>
+    '### '+file+' ('+list.length+')\n\n'+list.map(n=>'«'+n+'»').join(', ')).join('\n\n')+'\n');
   try {
-    for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+    for (const viewport of [{ width: 1280, height: 800 }, { width: 768, height: 1024 }, { width: 320, height: 640 }, { width: 390, height: 844 }]) {
       const context = await browser.newContext({ viewport, serviceWorkers: 'block' });
       await context.route('**/*', route => route.request().url().startsWith(url) ? route.continue() : route.abort());
       const page = await context.newPage();
+      page.setDefaultTimeout(4500);
       const errors = [];
-      page.on('pageerror', e => errors.push(e.message));
+      page.on('pageerror', e => {errors.push(e.message);console.error(e.message)});
       page.on('dialog', d => d.accept());
+      if (process.env.QA_MAP) await page.coverage.startJSCoverage({resetOnNavigation:false});
       await page.goto(url);
-      await page.waitForFunction(() => typeof saveData === 'function' && typeof EMPTY_DATA !== 'undefined' && document.getElementById('login_screen').style.display !== 'none');
+      await page.waitForFunction(() => typeof initApp === 'function' && !document.getElementById('splash_screen'));
       await page.evaluate(async () => {
         const fixture = structuredClone(EMPTY_DATA);
-        fixture.employees = [{ id: 'audit-user', name: 'Тестовый руководитель', role: 'admin', pin: '1234', shift_settings: { enabled: false } }];
+        fixture.employees = [{ id: 'audit-user', name: 'Тестовый руководитель', role: 'admin', shift_settings: { enabled: false } }];
         fixture.chats = Array.from({ length: 35 }, (_, i) => ({ id: `audit-chat-${i}`, title: `Тестовый чат ${i}`, type: 'custom' }));
         fixture.messages = [{ id: 'audit-msg', chat_id: 'audit-chat-20', sender_id: 'audit-user', sender_name: 'Тест', text: 'Проверка', created_at: new Date().toISOString() }];
         fixture.stock = [{ id: 'audit-stock', productId: 'p1', productName: 'Кольцо', batchId: 'b1', remaining: 5, remainingValue: 500, costPerUnit: 100 }];
-        fixture.contractors = [{ id: 'audit-contractor', name: 'Тестовый контрагент' }];
+        fixture.contractor_categories = [{id:'cat-1',name:"О'Брайен & Ко"},{id:'cat-2',name:'Другая категория'}];
+        fixture.contractors = [{ id: 'audit-contractor', category_id:'cat-1',name: 'Тестовый контрагент' },
+          {id:'other',category_id:'cat-2',name:'Другой'},{id:'lost',category_id:null,name:'Без группы'}];
         fixture.supplies = [{ id: 'audit-supply', title: 'Тестовая поставка', status: 'new', items: [{ stockId: 'audit-stock', qty: 2, productName: 'Кольцо' }] }];
         await saveData(fixture);
-        localStorage.setItem('jewelry_auth', JSON.stringify(fixture.employees[0]));
+        // Exercise the current session restore with an isolated Supabase adapter.
+        const fakeAccess={active:true,employee_id:'audit-user',access_role:'owner',username:'audit'};
+        window.initCloud=async()=>({
+          auth:{signOut:async opts=>{window.logoutScope=opts.scope;return {};},getSession:async()=>({data:{session:{user:{id:'qa'}}}})},
+          from(table){
+            const rows=table==='employees_app'?fixture.employees.map(employee=>({employee})):structuredClone(fixture[table]||[]);
+            const result={data:rows,error:null};
+            result.eq = (key,id) => {
+              if (table==='contractors') result.data = rows.filter(row=>String(row[key])===String(id));
+              return query;
+            };
+            const query=new Proxy(result,{get:(target,k)=>k==='then'?undefined:k==='maybeSingle'?()=>({data:table==='rusich_app_access'?fakeAccess:result.data[0]||null}):k==='single'?()=>({data:result.data[0],error:null}):k in target?target[k]:()=>query});
+            return query;
+          },
+          rpc:async(name,args)=>{
+            if(name==='rusich_chat_preferences_save')window.prefs=args.p_preferences;
+            return {data:{ok:true,preferences:window.prefs||{folders:[],pins:[]}}};
+          }
+        });
+        window.fixtureCloud=window.initCloud;
+        window.initRealtime=window.runAutosync=window.scheduleAutosync=()=>{};
+        window.pushAll=async()=>({ok:true});
+        await initApp();
       });
-      await page.reload();
       await page.waitForFunction(() => document.getElementById('app_main').style.display !== 'none');
+      const missing = await page.evaluate(names => names.filter(n => typeof window[n] !== 'function'), names);
+      console.log('Handlers', names.length, 'missing', missing);
+      if (missing.length) fail();
       const checks = [];
       if (process.env.UI_AUDIT_SCREENSHOTS) {
         fs.mkdirSync(process.env.UI_AUDIT_SCREENSHOTS, { recursive: true });
         await page.screenshot({ path: path.join(process.env.UI_AUDIT_SCREENSHOTS, 'workspace-' + viewport.width + '.png') });
       }
       const routes = page.locator('.workspace-route');
+      assert.equal(await routes.count(),18);
       for (let i = 0; i < await routes.count(); i++) {
         if (viewport.width <= 900) await page.locator('#navigation_toggle').click();
         const button = routes.nth(i);
         try {
           await button.click({ timeout: 5000 });
+          if(await button.getAttribute('data-main')==='video'){
+            await page.locator('#video_conference_close').click();
+            checks.push('OK video');continue;
+          }
           await page.waitForFunction(el => el.getAttribute('aria-current') === 'page', await button.elementHandle());
-          checks.push('OK ' + await button.innerText());
+          const route = await button.evaluate(b=>b.dataset.tab || b.dataset.main);
+          const invalid = await page.evaluate(() => {
+            const ids = [...document.querySelectorAll('[id]')].map(e=>e.id);
+            return [...new Set(ids.filter((id,i)=>id && ids.indexOf(id)!==i))];
+          });
+          if(invalid.length) throw Error('Duplicate ids '+invalid.join(','));
+          const overflow=await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth);
+          if(overflow>2) throw Error(route+' page overflow '+overflow);
+          checks.push('OK ' + route);
         } catch (error) {
+          console.error(error.message.slice(0,200));
           checks.push('FAIL route ' + i + ': ' + error.message.split('\n')[0]);
-          failures++;
+          fail();
         }
       }
+      await page.evaluate(() => { showMain('company'); showCompanyTab('calendar'); });
+      await page.locator('#company-calendar details > summary').first().click();
+      await page.fill('#task_title',"Сверка О'Брайен & Ко");
+      await page.fill('#task_date_start','2030-01-02');
+      await page.fill('#task_date_end','2030-01-01');
+      await page.click('[onclick="addTask()"]');
+      assert.equal(await page.evaluate(()=>data.tasks.length),0);
+      await page.fill('#task_date_end','2030-01-02');
+      await page.selectOption('#task_repeat','weekly');
+      await page.click('[onclick="addTask()"]');
+      await page.evaluate(()=>selectDay('2030-01-02'));
+      const taskButton = page.locator('#day_tasks_list button[onclick^="toggleTaskDone"]');
+      await taskButton.click();
+      assert.deepEqual(await page.evaluate(()=>['2030-01-02','2030-01-09'].map(d=>getTasksForDay(d)[0]?.done)),[true,false]);
+      await taskButton.click();
+      assert.equal(await page.evaluate(()=>getTasksForDay('2030-01-02')[0].done),false);
+      await page.evaluate(()=>{window.originalChat=openTaskChat;window.openTaskChat=(id,title)=>window.testTitle=title;});
+      await page.locator('#day_tasks_list [data-link]').click();
+      assert.equal(await page.evaluate(()=>window.testTitle),"Сверка О'Брайен & Ко");
+      await page.evaluate(()=>{window.openTaskChat=window.originalChat;showMain('contractors');});
+      await page.click('#categories_list button[data-id="cat-1"]');
+      await page.waitForFunction(()=>document.getElementById('contractors_table').textContent.includes('Тестовый контрагент'));
+      assert.equal(await page.evaluate(()=>data.contractors.length),3);
+      assert.equal(await page.locator('#contractors_table tr').count(),1);
+      assert.ok((await page.textContent('#current_category_title')).includes("О'Брайен & Ко"));
+      await page.click('[onclick="backToCategories()"]');
+      await page.click('#categories_list button[data-id=""]');
+      await page.waitForFunction(()=>document.getElementById('contractors_table').textContent.includes('Без группы'));
+      await page.evaluate(()=>editContractor('lost'));
+      await page.selectOption('#edit_contractor_category','cat-2');
+      await page.evaluate(()=>closeContractorModal());
       await page.evaluate(() => { showMain('company'); showCompanyTab('analytics'); });
       for (const tab of ['overview', 'stocks', 'seo', 'prices', 'reports']) {
         await page.evaluate(id => showWbTab(id, document.getElementById('wb_tab_' + id)), tab);
         const visibleWbTabs = await page.locator('#company-analytics .card > .tab:visible').evaluateAll(nodes => nodes.map(node => node.id));
-        if (visibleWbTabs.length !== 1 || visibleWbTabs[0] !== 'wb-' + tab) failures++;
+        if (visibleWbTabs.length !== 1 || visibleWbTabs[0] !== 'wb-' + tab) fail();
       }
       await page.evaluate(() => { showMain('service'); showTab('sku'); window.open = () => null; });
       await page.locator('#sku .workspace-form-details > summary').click();
@@ -77,15 +168,15 @@ const server = http.createServer((req, res) => {
       await page.locator('#sku button[onclick="addMaterial()"]').click();
       const materialTools = page.locator('[data-collection-tools="materials"]');
       await materialTools.locator('input').fill('Тестовый металл');
-      if (!(await page.locator('#materials_cards .workspace-entity').first().isVisible())) failures++;
+      if (!(await page.locator('#materials_cards .workspace-entity').first().isVisible())) fail();
       await page.locator('#materials_cards button[onclick^="editMaterialAppearance"]').first().click();
       await page.locator('#material_edit_picker [data-icon="ring"]').click();
       await page.locator('#material_edit_picker [data-color="#5b8fe8"]').click();
       await page.locator('#material_appearance_save').click();
       const appearance = await page.evaluate(() => ({ key: data.materials[0].iconKey, color: data.materials[0].iconColor }));
-      if (appearance.key !== 'ring' || appearance.color !== '#5b8fe8') failures++;
+      if (appearance.key !== 'ring' || appearance.color !== '#5b8fe8') fail();
       await materialTools.locator('[data-mode="table"]').click();
-      if (!(await page.locator('#m_table').isVisible())) failures++;
+      if (!(await page.locator('#m_table').isVisible())) fail();
       await materialTools.locator('[data-mode="cards"]').click();
       await materialTools.locator('input').fill('');
       await page.evaluate(() => { showMain('production'); showTab('individual-orders'); });
@@ -104,37 +195,34 @@ const server = http.createServer((req, res) => {
         completeIndividualOrder(order.id);
         return { status: order.status, stock: data.materials[0].stock, archiveCount: data.individual_order_archive.length, cost: data.individual_order_archive[0]?.totalCost };
       });
-      if (individual.status !== 'done' || individual.stock !== 8 || individual.archiveCount !== 1 || individual.cost !== 100) failures++;
+      if (individual.status !== 'done' || individual.stock !== 8 || individual.archiveCount !== 1 || individual.cost !== 100) fail();
       await page.evaluate(() => { showMain('production'); showTab('supplies'); });
       await page.locator('#supplies details summary').click();
       await page.locator('#sup_title').fill('Поставка проверки');
-      await page.evaluate(() => {
-        const select = document.getElementById('sup_counterparty');
-        select.replaceChildren(new Option('Тестовый контрагент', 'audit-contractor', true, true));
-      });
+      await page.selectOption('#sup_category','cat-1');
+      await page.selectOption('#sup_counterparty','audit-contractor');
+      await page.evaluate(()=>loadCategoriesToSelects());
+      assert.equal(await page.inputValue('#sup_counterparty'),'audit-contractor');
+      assert.equal(await page.locator('#sup_counterparty option').count(),2);
+      await page.locator('.supply-stock-select').first().selectOption('audit-stock');
       await page.locator('.supply-qty').first().fill('2');
       await page.locator('#supplies button[onclick="addSupply()"]').click();
       const createdSupply = await page.evaluate(() => {
         const supply = data.supplies.find(s => s.title === 'Поставка проверки');
         return { id: supply?.id, calendar: (data.tasks || []).some(t => t.supplyId === supply?.id) };
       });
-      if (!createdSupply.id || !createdSupply.calendar) failures++;
+      if (!createdSupply.id || !createdSupply.calendar) fail();
       await page.evaluate(() => { showMain('company'); showCompanyTab('chat'); });
       await page.locator('#chat_notifications_button').click();
-      if (!(await page.locator('#rusich_push_panel').isVisible())) failures++;
-      if (!(await page.locator('#rusich_push_panel').evaluate(panel => panel.matches(':modal')))) failures++;
+      if (!(await page.locator('#rusich_push_panel').isVisible())) fail();
+      if (!(await page.locator('#rusich_push_panel').evaluate(panel => panel.matches(':modal')))) fail();
       const pushHeader = await page.locator('.messenger-sidebar-heading').evaluate(heading => {
         const title = heading.firstElementChild.getBoundingClientRect();
         const actions = heading.querySelector('.messenger-heading-actions').getBoundingClientRect();
         return { separated: title.right <= actions.left };
       });
-      if (!pushHeader.separated) failures++;
-      if (!(await page.locator('#rusich_push_status').textContent()).trim()) failures++;
-      if (await page.locator('#rusich_push_submit').isEnabled()) {
-        await page.locator('#rusich_push_pin').fill('12');
-        await page.locator('#rusich_push_submit').click();
-        if (!(await page.locator('#rusich_push_status').textContent()).includes('PIN')) failures++;
-      }
+      if (!pushHeader.separated) fail();
+      if (!(await page.locator('#rusich_push_status').textContent()).trim()) fail();
       await page.locator('#rusich_push_panel button[onclick="closeRusichPushPanel()"]').click();
       await page.locator('.chat-folder-manage').click();
       if(await page.locator('#folder_create').isVisible()) await page.locator('#folder_create').click();
@@ -142,9 +230,9 @@ const server = http.createServer((req, res) => {
       await page.locator('#chat_folder_members label').filter({ hasText: 'Тестовый чат 20' }).locator('input').check();
       await page.locator('#folder_submit').click();
       await page.locator('#chat_folder_tabs button').filter({ hasText: 'Проект проверки' }).click();
-      if (await page.locator('#chats_list .chat-item').count() !== 1) failures++;
+      if (await page.locator('#chats_list .chat-item').count() !== 1) fail();
       await page.locator('#chats_list .chat-list-action').first().click();
-      if (!(await page.locator('#chats_list .chat-list-action').first().getAttribute('aria-label')).includes('Открепить')) failures++;
+      if (!(await page.locator('#chats_list .chat-list-action').first().getAttribute('aria-label')).includes('Открепить')) fail();
       await page.locator('#chat_folder_tabs button').filter({ hasText: 'Все папки' }).click();
       const chatResult = await page.evaluate(() => {
         showMain('company'); showCompanyTab('chat');
@@ -158,8 +246,8 @@ const server = http.createServer((req, res) => {
         finishSupply(id);
         return { remaining: data.stock[0]?.remaining, archived: data.archive.filter(x => x.stockItemId === 'audit-stock').length, status: data.supplies.find(s => s.id === id)?.status };
       }, createdSupply.id);
-      if (viewport.width > 900 && chatResult.before !== chatResult.after) failures++;
-      if (!chatResult.messages || supply.remaining !== 3 || supply.archived !== 1 || supply.status !== 'done') failures++;
+      if (viewport.width > 900 && chatResult.before !== chatResult.after) fail();
+      if (!chatResult.messages || supply.remaining !== 3 || supply.archived !== 1 || supply.status !== 'done') fail();
       const fbs = await page.evaluate(() => {
         const order = { id: 'audit-fbs', wbOrderId: '123', wbOrderKey: 'test-key', status: 'new', items: [{ stockId: null, qty: 1 }] };
         data.supplies.push(order);
@@ -174,14 +262,14 @@ const server = http.createServer((req, res) => {
         return { cancelled, status: order.status, remaining: data.stock[0].remaining,
           linked: data.archive.some(row => row.wbOrderId === '123' && row.wbOrderKey === 'test-key') };
       });
-      if (!fbs.cancelled || fbs.status !== 'done' || fbs.remaining !== 2 || !fbs.linked) failures++;
+      if (!fbs.cancelled || fbs.status !== 'done' || fbs.remaining !== 2 || !fbs.linked) fail();
       const restoredScroll = await page.evaluate(() => {
         closeChatWindow();
         const scroll = document.getElementById('chats_list').scrollTop;
         openChat('audit-chat-20');
         return scroll;
       });
-      if (restoredScroll !== chatResult.before) failures++;
+      if (restoredScroll !== chatResult.before) fail();
       if (process.env.UI_AUDIT_SCREENSHOTS) {
         fs.mkdirSync(process.env.UI_AUDIT_SCREENSHOTS, { recursive: true });
         await page.screenshot({ path: path.join(process.env.UI_AUDIT_SCREENSHOTS, `chat-${viewport.width}.png`) });
@@ -191,20 +279,17 @@ const server = http.createServer((req, res) => {
       await page.locator('#chat_send_btn').click();
       await page.waitForFunction(() => document.getElementById('chat_messages').textContent.includes('Проверка отправки в изолированной среде'));
       await page.locator('#chat_messages .chat-message-reply').last().click();
-      if (!(await page.locator('#chat_reply_preview').isVisible())) failures++;
+      if (!(await page.locator('#chat_reply_preview').isVisible())) fail();
       await page.locator('#chat_input').fill('Ответ проверки');
       await page.locator('#chat_send_btn').click();
       await page.waitForFunction(() => document.getElementById('chat_messages').textContent.includes('Ответ проверки'));
-      if (!(await page.locator('#chat_messages .chat-message-quote').count())) failures++;
+      if (!(await page.locator('#chat_messages .chat-message-quote').count())) fail();
       await page.evaluate(() => { window.initCloud = async () => ({ rpc: async () => ({ data: { ok: true }, error: null }) }); });
       await page.evaluate(() => requestChatDestruction('clear'));
-      await page.locator('#chat_confirm_pin').fill('12');
-      await page.locator('#chat_confirm_submit').click();
-      if (!(await page.locator('#chat_confirm_error').textContent()).includes('PIN')) failures++;
-      await page.locator('#chat_confirm_pin').fill('1234');
+      await page.locator('#chat_confirm_dialog').waitFor();
       await page.locator('#chat_confirm_submit').click();
       await page.waitForFunction(() => !document.getElementById('chat_confirm_dialog').open);
-      if (!(await page.evaluate(() => data.chats.some(c => c.id === 'audit-chat-20') && !data.messages.some(m => m.chat_id === 'audit-chat-20')))) failures++;
+      if (!(await page.evaluate(() => data.chats.some(c => c.id === 'audit-chat-20') && !data.messages.some(m => m.chat_id === 'audit-chat-20')))) fail();
       await page.evaluate(() => {
         closeChatWindow();
         data.chats.push({ id: 'audit-task-chat', type: 'task', title: 'Задача проверки', responsible_id: 'audit-user' });
@@ -215,16 +300,39 @@ const server = http.createServer((req, res) => {
       });
       await page.locator('#chat_responsible_filter').selectOption('audit-user');
       const filteredIds = await page.locator('#chats_list .chat-item').evaluateAll(items => items.map(item => item.dataset.chatId));
-      if (filteredIds.join(',') !== 'announcements,general,audit-task-chat') failures++;
-      if (await page.locator('#chats_list .chat-item').first().locator('button').count()) failures++;
+      if (filteredIds.join(',') !== 'audit-task-chat') fail();
       await page.locator('#chat_responsible_filter').selectOption('');
       await page.evaluate(() => setChatFilter('pinned'));
       const pinnedIds = await page.locator('#chats_list .chat-item').evaluateAll(items => items.map(item => item.dataset.chatId));
-      if (pinnedIds[0] !== 'announcements' || pinnedIds[1] !== 'general') failures++;
-      if (errors.length) failures++;
+      if (pinnedIds[0] !== 'announcements' || pinnedIds[1] !== 'general') fail();
+      const fixed = page.locator('#chats_list .chat-item').first();
+      if (await fixed.locator('.chat-fixed-pin').count() !== 1 || !await fixed.locator('.chat-more').isVisible()) fail();
+      await page.evaluate(require('./workflow-actions.cjs'));
+      await page.evaluate(()=>{closeChatWindow();showMain('company');showCompanyTab('calendar');window.__rusichAppUser.role='master';applyRoleRestrictions(getCurrentUser());});
+      const masterRestricted = await routes.evaluateAll(items=>items.filter(b=>b.dataset.restricted==='true' && getComputedStyle(b).display!=='none').map(b=>b.dataset.tab));
+      assert.deepEqual(masterRestricted,[]);
+      await page.evaluate(()=>{showMain('service');showServiceTab('backup');showCompanyTab('employees');});
+      assert.ok(await page.locator('#company-calendar').isVisible());
+      await page.evaluate(async()=>{window.initCloud=window.fixtureCloud;await doLogout();});
+      assert.equal(await page.evaluate(()=>getCurrentUser()),null);
+      if (process.env.QA_MAP) {
+        for (const script of await page.coverage.stopJSCoverage()) {
+          for (const fn of script.functions) if (fn.ranges[0].count) invoked.add(fn.functionName);
+        }
+      }
+      if (errors.length) fail();
       console.log(JSON.stringify({ viewport, checks, individual, createdSupply, chatResult, restoredScroll, supply, fbs, errors }, null, 2));
       await context.close();
     }
   } finally { await browser.close(); server.close(); }
+  if (process.env.QA_MAP) {
+    const other=names.filter(name=>!invoked.has(name));
+    console.log('Other handlers',other.join(','));
+    if (other.length) fail();
+    fs.appendFileSync(process.env.QA_MAP,'\n## Покрытие основного прогона Edge\n\n'+
+      'В scripts/ui-audit.cjs зафиксирован вызов '+(names.length-other.length)+' из '+names.length+
+      ' имён. Считаются и вызовы с отказом или отменой. Отдельные прогоны производства, сообщений, помощника и модульные тесты сюда не входят.\n\n'+
+      'Без зарегистрированного вызова в этом прогоне — '+(other.join(', ')||'нет')+'.\n');
+  }
   if (failures) process.exitCode = 1;
 })().catch(error => { console.error(error); server.close(); process.exitCode = 1; });

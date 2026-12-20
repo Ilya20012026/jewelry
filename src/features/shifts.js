@@ -1,12 +1,31 @@
+const shiftDefaults = {work_start:'09:30', lunch_start:'13:00', lunch_end:'13:45', work_end:'16:40'};
+
+function shiftSchedule(employee) {
+  const profile = data.employees?.find(row => String(row.id) === String(employee?.id)) || employee;
+  const settings = profile?.shift_settings || {};
+  const schedule = { ...settings };
+  for (const [key, fallback] of Object.entries(shiftDefaults))
+    schedule[key] = (settings[key] || data.settings?.[0]?.[key] || fallback).slice(0,5);
+  return schedule;
+}
+
+function readShiftSchedule(prefix) {
+  const times = Object.fromEntries(Object.keys(shiftDefaults).map(key =>
+    [key, document.getElementById(prefix + key).value]));
+  const {work_start:start, lunch_start:from, lunch_end:to, work_end:end} = times;
+  if (!start || !from || !to || !end || start >= end || from < start || to < from || to > end) {
+    showToast("Проверьте время смены. Обед должен быть внутри рабочего дня.", "warn");
+    return null;
+  }
+  return times;
+}
+
 async function saveShiftSettings() {
-  const st = data.settings[0] || { id: "main" };
-  st.work_start = document.getElementById("set_work_start").value;
-  st.lunch_start = document.getElementById("set_lunch_start").value;
-  st.lunch_end = document.getElementById("set_lunch_end").value;
-  st.work_end = document.getElementById("set_work_end").value;
-  st.updatedAt = new Date().toISOString();
-  data.settings = [st];
-  save();
+  const times = readShiftSchedule('set_');
+  if (!times) return;
+  data.settings = [{id:'main', ...data.settings[0], ...times, updatedAt:new Date().toISOString()}];
+  if (await save() === false) return;
+  renderShiftSettingsEmployees();
   showToast("✅ Настройки сохранены", "success");
 }
 
@@ -33,6 +52,7 @@ function addChecklistItem() {
   const st = data.settings[0] || { id: "main", checklist: [] };
   if (!st.checklist) st.checklist = [];
   st.checklist.push(val);
+  st.updatedAt = new Date().toISOString();
   data.settings = [st];
   document.getElementById("new_checklist_item").value = "";
   save(); renderShiftSettings();
@@ -45,7 +65,7 @@ function renderShiftSettingsEmployees() {
 
   const emps = data.employees || [];
   tbody.innerHTML = emps.map(emp => {
-    const ss = emp.shift_settings || {};
+    const ss = shiftSchedule(emp);
     const isEnabled = ss.enabled !== false;
     const work = (ss.work_start || "09:30") + " – " + (ss.work_end || "16:40");
     const lunch = (ss.lunch_start || "13:00") + " – " + (ss.lunch_end || "13:45");
@@ -72,7 +92,7 @@ function openShiftSettingsModal(empId) {
   if (!emp) return;
   _currentShiftEmpId = empId;
 
-  const ss = emp.shift_settings || {};
+  const ss = shiftSchedule(emp);
 
   document.getElementById("shift_emp_modal_title").textContent = "Настройки смены: " + emp.name;
   document.getElementById("shift_emp_enabled").checked = ss.enabled !== false;
@@ -90,15 +110,15 @@ function saveShiftEmpSettings() {
   const emp = (data.employees || []).find(e => String(e.id) === String(_currentShiftEmpId));
   if (!emp) return;
 
+  const enabled = document.getElementById("shift_emp_enabled").checked;
+  const times = enabled ? readShiftSchedule("shift_emp_") : {};
+  if (!times) return;
   emp.shift_settings = {
-    enabled: document.getElementById("shift_emp_enabled").checked,
-    work_start: document.getElementById("shift_emp_work_start").value || "09:30",
-    work_end: document.getElementById("shift_emp_work_end").value || "16:40",
-    lunch_start: document.getElementById("shift_emp_lunch_start").value || "13:00",
-    lunch_end: document.getElementById("shift_emp_lunch_end").value || "13:45",
+    ...emp.shift_settings, ...times, enabled,
     checklist: document.getElementById("shift_emp_checklist").value.split(",").map(s => s.trim()).filter(Boolean)
   };
 
+  emp.updatedAt = new Date().toISOString();
   save(true);
   renderShiftSettingsEmployees();
   document.getElementById("shift_emp_modal").style.display = "none";
@@ -108,6 +128,7 @@ function saveShiftEmpSettings() {
 function delChecklistItem(index) {
   const st = data.settings[0];
   st.checklist.splice(index, 1);
+  st.updatedAt = new Date().toISOString();
   save(); renderShiftSettings();
 }
 
@@ -139,7 +160,7 @@ function checkShiftStart() {
   // Если уже зарегистрирована или сотрудник выбрал «Просто зашел» — не повторяем плашку.
   if (existingShift && ["active", "closed", "passing"].includes(existingShift.status)) return;
 
-  const ss = user.shift_settings || {};
+  const ss = shiftSchedule(user);
   if (ss.enabled === false) return; // Если контроль выключен — ничего не показываем
 
   const workStart = ss.work_start || "09:30";
@@ -287,7 +308,7 @@ setInterval(() => {
   const user = getCurrentUser();
   if (!user) return;
 
-  const ss = user.shift_settings || {};
+  const ss = shiftSchedule(user);
   if (ss.enabled === false) return;
   const st = {
     lunch_start: ss.lunch_start || "13:00",
@@ -332,8 +353,8 @@ function renderShiftEndModal(shift) {
 
   document.getElementById("shift_end_tasks").innerHTML = myTasks.map(t => `
     <div style="display:flex; align-items:center; gap:10px; margin-bottom:8px;">
-      <input type="checkbox" id="end_task_${escapeHtml(String(t.id))}" data-task-id="${escapeHtml(String(t.id))}" ${t.done ? 'checked disabled' : ''}>
-      <label for="end_task_${escapeHtml(String(t.id))}">${escapeHtml(t.title || t.product_name || "Без названия")}</label>
+      <input type="checkbox" id="end_task_${escapeHtml(String(t.id))}" data-task-id="${escapeHtml(String(t.id))}" ${t.done ? 'checked disabled' : typeof isSupplyPlan === 'function' && isSupplyPlan(t) ? 'disabled' : ''}>
+      <label for="end_task_${escapeHtml(String(t.id))}">${escapeHtml(t.title || t.product_name || "Без названия")}${typeof isSupplyPlan === 'function' && isSupplyPlan(t) ? ' · закрывается в поставках' : ''}</label>
     </div>
   `).join("") || "<p>Задач не было.</p>";
 
@@ -392,7 +413,12 @@ function closeWorkDay() {
 
   // Отмеченные задачи закрываются в календаре именно на дату этой смены.
   document.querySelectorAll("#shift_end_tasks input[data-task-id]:checked:not(:disabled)").forEach(input => {
-    toggleTaskDone(input.dataset.taskId, today);
+    const task = typeof getTasksForDay === 'function'
+      ? getTasksForDay(today).find(row => String(row.id) === input.dataset.taskId)
+      : null;
+    if (!task?.done && (!task || task.responsible === shift.employee_name)) {
+      toggleTaskDone(input.dataset.taskId, today);
+    }
   });
 
   // Сохраняем снимок чек-листа вместе со сменой, включая невыполненные пункты.
@@ -419,7 +445,7 @@ function renderShiftsHistory() {
   list.innerHTML = shifts.map(s => `
     <div class="card" style="margin-bottom:8px; background:#222;">
       <b>${escapeHtml(s.employee_name)}</b> — ${s.date} (${s.start_time} - ${s.end_time || '...'})
-      <span style="color:${s.status === 'closed' ? '#4ade80' : '#fbbf24'};">${s.status === 'closed' ? 'Закрыта' : 'Активна'}</span>
+      <span style="color:${s.status === 'closed' ? '#4ade80' : '#fbbf24'};">${s.status === 'closed' ? 'Закрыта' : s.status === 'passing' ? 'Без начала смены' : 'Активна'}</span>
     </div>
   `).join("") || "<p>Нет смен.</p>";
 }

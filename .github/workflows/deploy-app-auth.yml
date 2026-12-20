@@ -3,10 +3,10 @@ name: Deploy РУСИЧЪ app-auth migration
 on:
   push:
     branches: [main]
+    # This one-time migration drops the former PIN column. A client or
+    # workflow-only edit must not replay it against the current schema.
     paths:
       - 'supabase/migrations/20261217000001_use_app_auth_instead_of_pin.sql'
-      - '.github/workflows/deploy-app-auth.yml'
-      - 'src/features/app-auth.js'
   workflow_dispatch:
 
 permissions:

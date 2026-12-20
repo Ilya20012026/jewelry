@@ -76,6 +76,8 @@ async function addEmployee() {
   if (!name) return alert("Введите ФИО сотрудника");
   const email = (document.getElementById("emp_email")?.value || "").trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return alert("Введите email сотрудника для приглашения.");
+  if (data.employees?.some(row => String(row.email || '').trim().toLowerCase() === email))
+    return alert("Сотрудник с такой почтой уже есть. Откройте его карточку для повторного приглашения.");
   const role = document.getElementById("emp_role").value;
 
   let avatar_url = null;
@@ -89,8 +91,9 @@ async function addEmployee() {
   }
 
   data.employees = data.employees || [];
+  const employeeId = uid();
   data.employees.push({
-    id: uid(),
+    id: employeeId,
     name,
     role,
     email,
@@ -112,7 +115,9 @@ async function addEmployee() {
   renderEmployees();
   try {
     if (!sync.ok) throw new Error("Профиль пока не синхронизирован с облаком. Повторите приглашение после синхронизации.");
-    await inviteRusichEmployee(data.employees[data.employees.length - 1].id, email);
+    const saved = data.employees.find(row => String(row.id) === String(employeeId));
+    if (saved?.email !== email) throw Error("После синхронизации профиль изменился. Проверьте карточку.");
+    await inviteRusichEmployee(employeeId, email);
     showToast("Сотрудник добавлен, ссылка для входа отправлена на почту.", "success");
   } catch (error) {
     showToast("Профиль создан, но приглашение не отправлено: " + (error.message || "ошибка почты"), "warn");
@@ -120,6 +125,7 @@ async function addEmployee() {
 }
 
 async function delEmployee(id) {
+  if (String(getCurrentUser()?.id) === String(id)) return showToast("Нельзя удалить собственную учётную запись", "warn");
   const employee = (data.employees || []).find(item => String(item.id) === String(id));
   if (!confirm(`Уволить / удалить ${employee?.name || 'сотрудника'}? Карточка исчезнет из приложения, а вход в систему по его логину будет отозван.`)) return;
 
@@ -280,6 +286,7 @@ async function inviteCurrentEmployee() {
 }
 
 async function revokeCurrentEmployeeAccess() {
+  if (String(getCurrentUser()?.id) === String(_currentEditEmployeeId)) return showToast("Нельзя отозвать собственный доступ", "warn");
   if (!_currentEditEmployeeId) return;
   if (!confirm('Отозвать email-доступ к приложению у этого сотрудника?')) return;
   const status = document.getElementById('edit_emp_invite_status');
@@ -399,22 +406,33 @@ function hideApp() {
   document.body.classList.remove("is-master", "is-admin");
 }
 
-async function doLogout() {
-  if (!confirm("Выйти из приложения?")) return;
-  if (typeof detachRusichPushOnLogout === 'function') detachRusichPushOnLogout();
+async function endRusichSession(localOnly = false) {
+  const sb = await initCloud();
+  if (!sb?.auth) throw Error('Служба входа недоступна');
+  const {error} = await sb.auth.signOut({scope:localOnly ? 'local' : 'global'});
+  if (error) throw Error('Не удалось завершить сеанс. Проверьте подключение.');
+  window.__rusichAppAuthReady = false;
+  window.__rusichAppUser = null;
+  clearAuthSession();
+  if (typeof _syncTimer !== 'undefined') clearTimeout(_syncTimer);
+  if (typeof cancelVoice === 'function') cancelVoice(true);
+  if (typeof _currentChatId !== 'undefined') _currentChatId = null;
+  if (typeof detachRusichPushOnLogout === 'function') await detachRusichPushOnLogout();
   if (window._realtimeChannel) {
     window._realtimeChannel.unsubscribe();
     window._realtimeChannel = null;
   }
-  try { const sb = await initCloud(); if (sb?.auth) await sb.auth.signOut(); } catch (error) { console.warn("Не удалось завершить Auth-сессию:", error); }
-  window.__rusichAppAuthReady = false;
-  window.__rusichAppUser = null;
-  clearAuthSession();
   for (const id of ["login_username", "login_password", "setup_username", "setup_password", "setup_password_confirm"]) {
     const input = document.getElementById(id); if (input) input.value = "";
   }
   const status = document.getElementById("login_error"); if (status) status.textContent = "";
   hideApp();
+}
+
+async function doLogout() {
+  if (!confirm("Выйти из приложения?")) return;
+  try { await endRusichSession(); }
+  catch { showToast('Не удалось выйти. Проверьте подключение и повторите попытку.', 'error'); }
 }
 
 function checkSession() {
@@ -434,3 +452,8 @@ function checkSession() {
     hideApp();
   }
 }
+  if (typeof switchChatDraft === 'function') {
+    switchChatDraft(null);
+    chatDrafts.clear();
+    _pendingChatFile = null;
+  }

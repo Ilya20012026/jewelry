@@ -35,6 +35,10 @@ function renderBoards() {
     positions.set('board:'+board.dataset.boardId, board.querySelector('.kanban-columns').scrollLeft);
     for (const col of board.querySelectorAll('.kanban-column')) {
       positions.set('column:'+col.dataset.columnId, col.querySelector('.kanban-column-cards').scrollTop);
+      const input = col.querySelector('.kanban-quick-add input');
+      if (input?.value || input === document.activeElement) {
+        positions.set('input:'+col.dataset.columnId, {value:input.value,focused:input===document.activeElement});
+      }
     }
   }
   listEl.innerHTML = boards.map(board => {
@@ -64,6 +68,12 @@ function renderBoards() {
     board.querySelector('.kanban-columns').scrollLeft = positions.get('board:'+board.dataset.boardId) || 0;
     for (const col of board.querySelectorAll('.kanban-column')) {
       col.querySelector('.kanban-column-cards').scrollTop = positions.get('column:'+col.dataset.columnId) || 0;
+      const draft = positions.get('input:'+col.dataset.columnId);
+      if (draft) {
+        const input = col.querySelector('.kanban-quick-add input');
+        input.value = draft.value;
+        if (draft.focused) input.focus({preventScroll:true});
+      }
     }
   }
 }
@@ -272,6 +282,10 @@ function openTaskModal(taskId) {
   const task = (data.board_tasks || []).find(t => String(t.id) === String(taskId));
   if (!task) return;
   _currentTaskId = taskId;
+  for (const id of ['modal_task_photo','modal_task_file']) {
+    const field = document.getElementById(id);
+    if (field) field.value = '';
+  }
 
   document.getElementById("modal_task_title").value = task.title || "";
   document.getElementById("modal_task_note").value = task.note || "";
@@ -325,7 +339,8 @@ function saveTaskFromModal() {
 }
 
 async function uploadTaskPhoto(input) {
-  const file = input.files[0]; if (!file) return;
+  const taskId = _currentTaskId;
+  const file = input.files[0]; if (!file || !taskId) return;
   const preview = document.getElementById("modal_task_photo_preview");
   preview.innerHTML = "Загрузка...";
 
@@ -337,20 +352,21 @@ async function uploadTaskPhoto(input) {
     if (error) throw error;
     const { data: urlData } = sb.storage.from('product-photos').getPublicUrl(fileName);
 
-    const task = (data.board_tasks || []).find(t => String(t.id) === String(_currentTaskId));
+    const task = (data.board_tasks || []).find(t => String(t.id) === String(taskId));
     if (task) {
       task.photo = urlData.publicUrl;
       task.updatedAt = new Date().toISOString();
       save();
       renderBoards();
-      preview.innerHTML = `<img src="${escapeHtml(task.photo)}" style="max-height:150px; border-radius:4px;">`;
+      if (String(_currentTaskId) === String(taskId)) preview.innerHTML = `<img src="${escapeHtml(task.photo)}" style="max-height:150px; border-radius:4px;">`;
       showToast("✅ Фото обновлено", "success");
     }
   } catch (e) { console.error(e); showToast("❌ Ошибка загрузки фото", "error"); }
 }
 
 async function uploadTaskFile(input) {
-  const file = input.files[0]; if (!file) return;
+  const taskId = _currentTaskId;
+  const file = input.files[0]; if (!file || !taskId) return;
   const filesList = document.getElementById("modal_task_files_list");
 
   try {
@@ -361,13 +377,13 @@ async function uploadTaskFile(input) {
     if (error) throw error;
     const { data: urlData } = sb.storage.from('chat-files').getPublicUrl(fileName);
 
-    const task = (data.board_tasks || []).find(t => String(t.id) === String(_currentTaskId));
+    const task = (data.board_tasks || []).find(t => String(t.id) === String(taskId));
     if (task) {
       task.files = task.files || [];
       task.files.push({ url: urlData.publicUrl, name: file.name });
       task.updatedAt = new Date().toISOString();
       save();
-      filesList.innerHTML = task.files.map(f => `<div>📎 <a href="${escapeHtml(f.url)}" target="_blank">${escapeHtml(f.name)}</a></div>`).join("");
+      if (String(_currentTaskId) === String(taskId)) filesList.innerHTML = task.files.map(f => `<div>📎 <a href="${escapeHtml(f.url)}" target="_blank">${escapeHtml(f.name)}</a></div>`).join("");
       showToast("✅ Файл прикреплен", "success");
     }
   } catch (e) { console.error(e); showToast("❌ Ошибка загрузки файла", "error"); }
@@ -381,14 +397,20 @@ function sendTaskToCalendar() {
   const dateVal = document.getElementById("modal_task_date").value || localDateKey();
   const respVal = document.getElementById("modal_task_responsible").value;
 
+  const title = document.getElementById("modal_task_title").value.trim().slice(0,160);
+  if (!title) return showToast("Введите название задачи", "warn");
+  const note = document.getElementById("modal_task_note").value;
+  if (data.tasks?.some(t => !t.done && t.type === "task" && t.title === title && t.date_start === dateVal &&
+      (t.responsible || "") === respVal && (t.note || "") === note) &&
+      !confirm("Такая задача уже есть в календаре на эту дату. Добавить ещё одну?")) return;
   const newTask = {
     id: uid(),
     type: "task",
-    title: task.title,
+    title,
     date_start: dateVal,
     date_end: dateVal,
     responsible: respVal,
-    note: task.note || "",
+    note,
     done: false,
     updatedAt: new Date().toISOString()
   };

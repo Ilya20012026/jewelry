@@ -226,10 +226,26 @@ function importData() {
         throw new Error("В файле не найдены разделы данных РУСИЧЪ.");
       }
       for (const [key, value] of entries) {
+        if (key.startsWith('_') || ['constructor','prototype'].includes(key))
+          throw Error('Копия содержит служебные поля. Выберите экспорт из раздела резервного копирования.');
         if (key === "deleted") {
           if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Раздел удалённых записей повреждён.");
         } else if (!Array.isArray(value)) {
           throw new Error(`Раздел «${key}» должен быть списком. Текущие данные не изменены.`);
+        } else {
+          const seen = new Set();
+          for (const row of value) {
+            if (!row || typeof row !== 'object' || Array.isArray(row))
+              throw Error('Повреждена запись в разделе «' + key + '».');
+            if (key === 'tasks' && row.completed_dates != null && !Array.isArray(row.completed_dates))
+              throw Error('Повреждены даты выполнения задачи.');
+            if (key.startsWith('wb_')) continue;
+            const id = key === 'chat_participants' && row.chat_id != null && row.employee_id != null
+              ? JSON.stringify([String(row.chat_id),String(row.employee_id)]) : row.id;
+            if (id == null || !String(id).trim() || seen.has(String(id)))
+              throw Error('Отсутствует или повторяется номер записи в разделе «' + key + '».');
+            seen.add(String(id));
+          }
         }
       }
       if (obj.deleted && Object.values(obj.deleted).some(ids=>!Array.isArray(ids)))
@@ -240,11 +256,18 @@ function importData() {
       if (!restored.deleted) restored.deleted = {};
       if (!confirm("Заменить все текущие данные?")) return;
       await syncTail;
-      if (data._syncOutbox?.length) throw Error('Сначала завершите ожидающую отправку.');
+      if (data._syncOutbox?.length || data._syncMoves?.length) throw Error('Сначала завершите ожидающую отправку.');
       await dbSet('before-import',data);
       await saveData(restored);
+      const previous = data;
       data = restored;
-      renderAll();
+      try { renderAll(); }
+      catch (error) {
+        data = previous;
+        await saveData(previous);
+        renderAll();
+        throw error;
+      }
       alert('Копия загружена на устройство. При первом обмене существующие облачные записи имеют приоритет.');
     } catch (err) { alert("Ошибка чтения файла: " + err.message); }
   };
@@ -255,12 +278,12 @@ async function clearAll() {
   if (!confirm("Точно очистить локальную копию и выйти из учётной записи?")) return;
   try {
     if (typeof syncTail !== 'undefined') await syncTail;
-    if (data._syncOutbox?.length) throw Error('Сначала завершите ожидающую отправку.');
+    if (data._syncOutbox?.length || data._syncMoves?.length) throw Error('Сначала завершите ожидающую отправку.');
+    if (typeof endRusichSession === 'function') await endRusichSession(true);
     await clearData();
     localStorage.removeItem(KEY);
     if (typeof clearAuthSession === "function") clearAuthSession();
     data = JSON.parse(JSON.stringify(EMPTY_DATA));
-    renderAll();
     if (typeof hideApp === "function") hideApp();
     showToast("Локальная копия очищена. Облачные данные не удалялись.", "success");
   } catch (error) {
@@ -272,6 +295,26 @@ function renderAll() {
   renderMaterials(); renderAllMaterialSelects(); renderProducts(); renderBatchProductSelect(); renderBatchResponsibleSelect();
   renderCycles(); renderOpokas(); renderBatches(); renderStock();
   if (typeof renderChats === "function") renderChats();
+  if (typeof renderNotifications === "function") renderNotifications();
+  if (typeof renderCalendar === "function") {
+    renderCalendar();
+    if (typeof _calSelectedDay !== 'undefined' && _calSelectedDay) renderDayTasks(_calSelectedDay);
+    renderResponsibleSelect();
+    onTaskTypeChange();
+  }
+  if (typeof renderIndividualOrderMaterialSelect === "function") {
+    renderIndividualOrderMaterialSelect();
+    renderIndividualOrders();
+    renderIndividualOrderArchive();
+  }
+  const active = id => document.getElementById(id)?.classList?.contains('active');
+  if (active('company-boards')) renderBoards();
+  if (active('company-employees')) renderEmployees();
+  if (active('service-archive_chats')) renderArchivedChats();
+  if (active('service-shift_settings')) {
+    renderShiftSettingsEmployees();
+    renderShiftsHistory();
+  }
   if (typeof renderCategories === "function") renderCategories();
   if (typeof renderContractors === "function") renderContractors();
   if (typeof renderSupplies === "function") renderSupplies();

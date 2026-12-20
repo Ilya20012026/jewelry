@@ -24,6 +24,9 @@ const { chromium } = require(process.env.PLAYWRIGHT_CORE_PATH || 'playwright-cor
     await page.evaluate(()=>{window.openLedger=mode=>window.ledgerMode=mode});
     await page.addScriptTag({ path: 'src/features/assistant-operations.js' });
     await page.addScriptTag({ path: 'src/features/ai-assistant.js' });
+    await page.evaluate(()=>window.prepareAssistantQuestion('Проверка WB К-002'));
+    assert.equal(await page.getByPlaceholder('Спросите помощника…').inputValue(),'Проверка WB К-002');
+    await page.locator('[data-ai-close]').click();
     await page.getByRole('button', { name: 'Открыть ИИ-помощника' }).click();
     await page.getByPlaceholder('Спросите помощника…').fill('Что заканчивается?');
     await page.getByRole('button', { name: 'Отправить' }).click();

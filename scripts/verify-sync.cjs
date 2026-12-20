@@ -54,15 +54,24 @@ const fs=require('node:fs'), assert=require('node:assert/strict');
       live[t]=[{id:['boards','board_tasks','supplies','columns'].includes(t)?1:'1'}];
     }
     live.materials=[{id:'m',stock:10,price:3,name:'silver'}];
+    live.tasks=[{id:'1',type:'task',repeat:'weekly',date_start:'2026-12-01'}];
     live.notifications=[{id:'1',is_read:false}];
     live.chat_reads=[{id:'1',read_at:'2026-01-01T10:00:00Z'}];
     live.individual_orders=[{id:2,status:'new',customer:'LOCAL',phone:'123',updatedAt:'2026-01-01T10:00:00Z'}];
+    await sync();
+ });
+ await db.exec(fs.readFileSync('supabase/migrations/'+fs.readdirSync('supabase/migrations').find(f=>f.endsWith('_rusich_recurring_tasks.sql')),'utf8'));
+ await a.evaluate(async()=>{
+    live.tasks[0].completed_dates=['2026-12-01'];
     await sync();
  });
  await b.evaluate(async()=>{
     await sync();
     for(const t of ATOMIC_TABLES) if(!ORDER_LISTS[t] && live[t].length!==1)throw Error('missing '+t);
     if(live.individual_orders[0].customer || live.individual_orders[0].phone)throw Error('contacts sent');
+    if (live.tasks[0].completed_dates?.[0] !== '2026-12-01') throw Error('missing recurring task completion');
+    live.tasks[0].completed_dates=[];
+    await sync();
     live.individual_orders[0].status='done';
     live.individual_order_archive=[{id:2,orderId:2,totalCost:9}];
     live.materials[0].stock=7;
@@ -81,6 +90,7 @@ const fs=require('node:fs'), assert=require('node:assert/strict');
     await sync();
     const d=await loadData();
     if(d.individual_orders[0].customer!=='LOCAL'||d.individual_orders[0].status!=='done'||d.individual_order_archive.length!==1)throw Error('receipt');
+    if(d.tasks[0].completed_dates?.length !== 0) throw Error('recurring task still completed');
     if(!d.notifications[0].is_read || Date.parse(d.chat_reads[0].read_at)!==Date.parse('2026-01-01T11:00:00Z'))throw Error('read');
     markDeleted(live,'stock','1');
     await sync();

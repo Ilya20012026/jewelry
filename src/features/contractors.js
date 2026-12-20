@@ -142,7 +142,10 @@ async function renderCategories() {
         // Сохраняем в локальные данные
         data.contractor_categories = categories || [];
 
-        if (!categories || categories.length === 0) {
+        const unassigned = (data.contractors || []).filter(c => !c.category_id);
+        const groups = [...data.contractor_categories];
+        if (unassigned.length) groups.push({id:'',name:'Без категории',contractors:unassigned});
+        if (!groups.length) {
             listEl.innerHTML = '<p class="hint">Категорий пока нет. Добавьте первую!</p>';
             return;
         }
@@ -150,23 +153,23 @@ async function renderCategories() {
         const user = getCurrentUser();
         const isAdminUser = user && user.role === 'admin';
 
-        listEl.innerHTML = categories.map(category => {
+        listEl.innerHTML = groups.map(category => {
             const contractorsCount = category.contractors ? category.contractors.length : 0;
-            const deleteButton = isAdminUser ? `
+            const deleteButton = isAdminUser && category.id ? `
                 <button class="action danger master-hidden" onclick="deleteCategory('${category.id}')" style="padding: 4px 8px; font-size: 12px;">× Удалить</button>
             ` : '';
 
             return `
                 <div class="card" style="margin-bottom: 12px; cursor: pointer;">
                     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                        <h4 style="margin: 0; flex: 1;" onclick="openCategory('${category.id}', '${escapeHtml(category.name)}')">${escapeHtml(category.name)}</h4>
+                        <h4 style="margin: 0; flex: 1;" data-id="${escapeHtml(category.id)}" data-name="${escapeHtml(category.name)}" onclick="openCategory(this.dataset.id, this.dataset.name)">${escapeHtml(category.name)}</h4>
                         ${deleteButton}
                     </div>
                     <div style="display: flex; justify-content: space-between; align-items: center;">
                         <span style="font-size: 12px; color: #666;">
                             ${contractorsCount} контрагентов
                         </span>
-                        <button class="action" onclick="openCategory('${category.id}', '${escapeHtml(category.name)}')" style="padding: 4px 12px; font-size: 12px;">Открыть</button>
+                        <button class="action" data-id="${escapeHtml(category.id)}" data-name="${escapeHtml(category.name)}" onclick="openCategory(this.dataset.id, this.dataset.name)" style="padding: 4px 12px; font-size: 12px;">Открыть</button>
                     </div>
                 </div>
             `;
@@ -178,7 +181,9 @@ async function renderCategories() {
     }
 }
 
-async function renderContractors(categoryId = null) {
+let contractorRequest = 0;
+async function renderContractors(categoryId = _currentCategoryId) {
+    const request = ++contractorRequest;
     const tableEl = document.getElementById("contractors_table");
     if (!tableEl) return;
 
@@ -186,23 +191,21 @@ async function renderContractors(categoryId = null) {
         const sb = await initCloud();
         if (!sb) throw new Error('Нет подключения к Supabase');
 
-        let query = sb
+        const query = sb
             .from('contractors')
             .select(`
                 *,
                 contractor_categories (name)
             `);
 
-        if (categoryId) {
-            query = query.eq('category_id', categoryId);
-        }
-
-        const { data: contractors, error } = await query.order('name');
-
+        const { data: rows, error } = await query.order('name');
+        if (request !== contractorRequest) return;
         if (error) throw error;
 
-        // Сохраняем в локальные данные
-        data.contractors = contractors || [];
+        // Справочник общий для поставок, помощника и резервной копии.
+        data.contractors = rows || [];
+        const contractors = categoryId == null ? data.contractors :
+            data.contractors.filter(row => String(row.category_id ?? '') === String(categoryId));
 
         if (!contractors || contractors.length === 0) {
             if (typeof renderWorkspaceCards === 'function') renderWorkspaceCards('contractors', [], 'В категории пока нет контрагентов');
@@ -280,11 +283,7 @@ async function loadCategoriesToSelects() {
         data.contractor_categories = categories || [];
 
         // Заполняем все селекты с категориями
-        const categorySelects = [
-            'contractor_category',
-            'filter_category',
-            'sup_counterparty' // для поставок
-        ];
+        const categorySelects = ['filter_category'];
 
         categorySelects.forEach(selectId => {
             const select = document.getElementById(selectId);
@@ -311,6 +310,7 @@ let _currentCategoryName = null;
 async function openCategory(categoryId, categoryName) {
     _currentCategoryId = categoryId;
     _currentCategoryName = categoryName;
+    document.querySelector('#contractors-list-view details').hidden = !categoryId;
 
     // Записываем ID категории в скрытое поле
     document.getElementById('current_category_id').value = categoryId;
@@ -320,7 +320,7 @@ async function openCategory(categoryId, categoryName) {
     document.getElementById('contractors-list-view').style.display = 'block';
 
     // Устанавливаем заголовок
-    document.getElementById('current_category_title').textContent = `Контрагенты в категории: ${escapeHtml(categoryName)}`;
+    document.getElementById('current_category_title').textContent = `Контрагенты в категории: ${categoryName}`;
 
     // Загружаем контрагентов этой категории
     await renderContractors(categoryId);
@@ -335,7 +335,7 @@ function backToCategories() {
 }
 
 async function renderContractorsInCategory() {
-    if (!_currentCategoryId) return;
+    if (_currentCategoryId == null) return;
     await renderContractors(_currentCategoryId);
 }
 
@@ -361,7 +361,10 @@ async function deleteCategory(categoryId) {
         if (error) throw error;
 
         // Обновляем локальные данные
-        data.contractor_categories = (data.contractor_categories || []).filter(c => c.id !== categoryId);
+        for (const row of data.contractors || []) {
+            if (String(row.category_id) === String(categoryId)) row.category_id = null;
+        }
+        data.contractor_categories = (data.contractor_categories || []).filter(c => String(c.id) !== String(categoryId));
         save();
 
         renderCategories();
@@ -404,7 +407,7 @@ async function deleteContractor(contractorId) {
         if (error) throw error;
 
         // Удаляем из локальных данных
-        data.contractors = (data.contractors || []).filter(c => c.id !== contractorId);
+        data.contractors = (data.contractors || []).filter(c => String(c.id) !== String(contractorId));
         save();
 
         renderContractorsInCategory();
@@ -433,6 +436,12 @@ async function editContractor(contractorId) {
         return;
     }
 
+    const category = document.getElementById('edit_contractor_category');
+    category.replaceChildren(new Option('Без категории', ''), ...(data.contractor_categories || [])
+        .map(row => new Option(row.name, row.id)));
+    if (contractor.category_id && !Array.from(category.options).some(o => o.value === String(contractor.category_id)))
+        category.add(new Option('Текущая категория', contractor.category_id));
+    category.value = contractor.category_id || '';
     // Заполняем поля модального окна
     document.getElementById('edit_contractor_id').value = contractor.id;
     document.getElementById('edit_contractor_name').value = contractor.name || '';
@@ -463,6 +472,7 @@ function closeContractorModal() {
 }
 
 async function saveContractorFromModal() {
+    if (getCurrentUser()?.role !== 'admin') return showToast('Нужны права руководителя', 'warn');
     const contractorId = document.getElementById('edit_contractor_id').value;
     if (!contractorId) return showToast('Ошибка: ID контрагента не найден', 'error');
 
@@ -470,6 +480,7 @@ async function saveContractorFromModal() {
     if (!contractor) return showToast('Контрагент не найден', 'error');
 
     const updatedContractor = {
+        category_id: document.getElementById('edit_contractor_category').value || null,
         name: document.getElementById('edit_contractor_name').value.trim(),
         address: document.getElementById('edit_contractor_address').value.trim(),
         phone: document.getElementById('edit_contractor_phone').value.trim(),
@@ -478,7 +489,6 @@ async function saveContractorFromModal() {
         inn: document.getElementById('edit_contractor_inn').value.trim(),
         status: document.getElementById('edit_contractor_status').value,
         notes: document.getElementById('edit_contractor_notes').value.trim()
-        // updatedAt УБРАТЬ, его нет в базе
     };
 
     if (!updatedContractor.name) return showToast('Введите название контрагента', 'warn');
@@ -487,10 +497,11 @@ async function saveContractorFromModal() {
         const sb = await initCloud();
         if (!sb) throw new Error('Нет подключения к Supabase');
 
-        const { error } = await sb.from('contractors').update(updatedContractor).eq('id', contractorId);
+        const { error } = await sb.from('contractors').update(updatedContractor).eq('id', contractorId).select('id').single();
         if (error) throw error;
 
-        Object.assign(contractor, updatedContractor);
+        const latest = data.contractors.find(row => String(row.id) === String(contractorId));
+        if (latest) Object.assign(latest, updatedContractor);
         save();
         closeContractorModal();
         if (typeof renderContractorsInCategory === 'function') renderContractorsInCategory();
