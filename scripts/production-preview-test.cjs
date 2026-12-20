@@ -5,10 +5,11 @@ const assert=require('node:assert/strict'),fs=require('node:fs');
  try {
  const page=await browser.newPage({viewport:{width:360,height:800}});
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.route('**/*',r=>r.fulfill({contentType:'text/css',body:''}));
+ await page.route('**/*',r=>r.fulfill({contentType:'text/html',body:'<html></html>'}));
+ await page.goto('https://rusich.test');
  await page.setContent('<div id="app_main">'+['production','service','modals'].map(v=>fs.readFileSync('src/views/'+v+'.html','utf8')).join('')+'</div>');
  for(const path of ['src/styles.css','src/workspace.css'])await page.addStyleTag({path});
- for(const name of ['domain/accounting','features/core','features/workspace-sections','features/material-appearance','features/catalog','features/batches','features/production-preview']) await page.addScriptTag({path:'src/'+name+'.js'});
+ for(const name of ['domain/accounting','features/core','features/workspace-sections','features/material-appearance','features/catalog','features/batches','features/supplies','features/production-preview']) await page.addScriptTag({path:'src/'+name+'.js'});
  await page.evaluate(()=>{
    document.body.className='is-admin';
    window.save=window.showToast=()=>{};
@@ -36,6 +37,10 @@ const assert=require('node:assert/strict'),fs=require('node:fs');
  });
  for(const width of [320,390,1280]){
   await page.setViewportSize({width,height:820});
+  await page.evaluate(()=>editProduct(1));
+  if(process.env.PRODUCTION_PREVIEW && width===320) await page.screenshot({path:process.env.PRODUCTION_PREVIEW+'-editor.png'});
+  assert.equal(await page.locator('#product_modal>div').evaluate(el=>el.scrollWidth<=el.clientWidth+1),true,'editor '+width);
+  await page.evaluate(()=>closeProductModal());
   for(const id of ['products','refs','batches','supplies']){
    const issues=await page.evaluate(id=>{
     document.querySelectorAll('.main-section,.tab').forEach(t=>t.classList.remove('active'));
@@ -44,10 +49,104 @@ const assert=require('node:assert/strict'),fs=require('node:fs');
     tab.querySelectorAll('details').forEach(d=>d.open=true);
     return [tab.clientWidth,tab.scrollWidth,...Array.from(tab.querySelectorAll('.production-grid,.norm-grid,.reference-grid,.batch-plan')).filter(n=>n.scrollWidth>n.clientWidth+2).map(n=>n.className)];
    },id);
+   if(process.env.PRODUCTION_PREVIEW && width===390) await page.screenshot({path:process.env.PRODUCTION_PREVIEW+'-'+id+'.png'});
    if(issues[0]<10||issues[1]>issues[0]+3||issues.length>2) assert.fail(JSON.stringify({width,id,issues}));
   }
  }
  assert.equal(await page.locator('[id^=s1_wax_]').inputValue(),'1');
+ assert.equal(await page.locator('#edit_n_metal_mat,#n_metal_mat').count(),0);
+ assert.equal(await page.locator('.batch-product').first().inputValue(),'');
+ const flow=await page.evaluate(async()=>{
+   const el=id=>document.getElementById(id);
+   let uploads=0;
+   window.initCloud=async()=>({storage:{from:()=>({
+     upload:async(path,blob)=>{if(blob.type!=='image/jpeg'||!blob.size) throw Error('jpeg');uploads++;return {}},
+     getPublicUrl:path=>({data:{publicUrl:'https://test.invalid/'+path}})
+   })}});
+   const canvas=document.createElement('canvas');
+   const blob=await new Promise(r=>canvas.toBlob(r));
+   const file=new File([blob],'test.png',{type:'image/png'});
+   const transfer=new DataTransfer();transfer.items.add(file);
+   el('p_name').value='Цепочка';el('p_article').value='Ц-1';
+   el('n_wax').value='1.5';el('n_wax_mat').value='1';
+   addProduct();
+   const p=data.products[1];
+   editProduct(p.id);
+   el('edit_p_photo_camera').files=transfer.files;
+   el('edit_p_photo_camera').dispatchEvent(new Event('change'));
+   closeProductModal();
+   if(p.photo||uploads) throw Error('cancel uploaded');
+   editProduct(p.id);
+   const pasted=new DataTransfer();pasted.items.add(file);
+   document.dispatchEvent(new ClipboardEvent('paste',{clipboardData:pasted}));
+   if(!productPhotos.edit_.file) throw Error(JSON.stringify([pasted.files.length,el('edit_p_photo_status').getClientRects().length,el('product_modal').parentElement.id,el('product_modal').style.display]));
+   await saveProductFromModal();
+   if(!p.photo) throw Error(el('edit_p_photo_status').textContent);
+   const url=p.photo;
+   editProduct(p.id);
+   el('edit_p_photo_file').files=transfer.files;
+   el('edit_p_photo_file').dispatchEvent(new Event('change'));
+   el('edit_p_photo_reset').click();
+   await saveProductFromModal();
+   data.stock=[{id:'one',productName:'Цепочка',batchId:'1',remaining:3,costPerUnit:5}];
+   renderSupplyStockSelect();
+   return [uploads,p.photo===url,p.normWax,'matMetal' in p,document.querySelector('.supply-stock-select').value];
+ });
+ assert.deepEqual(flow,[1,true,1.5,false,'']);
+ await page.setViewportSize({width:320,height:820});
+ const cycle=await page.evaluate(()=>{
+   window.getCurrentUser=()=>({id:'1',name:'Тест',role:'admin'});
+   window.renderCalendar=window.renderStock=()=>{};
+   window.confirm=()=>true;
+   window.alert=message=>{throw Error(message)};
+   const el=id=>document.getElementById(id);
+   const fill=(id,v)=>{el(id).value=v;el(id).dispatchEvent(new Event('change',{bubbles:true}))};
+   fill('m_type','energy');
+   if(!el('m_infinite').checked || !el('m_stock').disabled) throw Error('Energy default');
+   fill('m_name','Электроэнергия');fill('m_price','5');addMaterial();
+   const energy=data.materials.at(-1);
+   fill('m_type','water');fill('m_name','Вода');fill('m_stock',999999);addMaterial();
+   if(!data.materials.at(-1).infinite) throw Error('Legacy unlimited');
+   editCycle(2);fill('c_energy_mat',energy.id);addCycle();
+   editOpoka(8);fill('o_gating',1);addOpoka();
+   document.querySelectorAll('.main-section,.tab').forEach(t=>t.classList.remove('active'));
+   el('batches').closest('.main-section').classList.add('active');el('batches').classList.add('active');
+   const b=data.batches[0],id=b.id;
+   for(const stage of [1,2,3,4,5,5.5,6,7,7.5,8]){
+     if(b.stage!==stage)throw Error('wrong stage '+b.stage);
+     if(el('active_batches').scrollWidth>el('active_batches').clientWidth+2)throw Error('stage overflow '+stage);
+     if(stage===1)fill('s1_'+id,9);
+     if(stage===2)fill('s2_opoka_'+id,8);
+     if(stage===3)fill('s3_'+id,2);
+     if(stage===4){
+       if(el('s4_mat_metal_'+id).value)throw Error('preset metal');
+       fill('s4_mat_metal_'+id,5);fill('s4_used_'+id,11);fill('s4_ret_'+id,4);
+     }
+     if(stage===8)fill('reject_'+id,1);
+     if(stage<5)window['completeStage'+stage](id);else completeStageN(id,stage);
+   }
+   return [energy.infinite,energy.stock,b.stageCosts[3],b.stages[3].kwh,b.stages[4].net,b.totalCost,data.stock.at(-1).remaining];
+ });
+ assert.deepEqual(cycle,[true,999999,30,6,7,61,2]);
+ const shipment=await page.evaluate(async()=>{
+   window.renderChats=window.renderArchive=()=>{};
+   data.contractors=[{id:7,name:'Тест'}];
+   const el=id=>document.getElementById(id);
+   el('sup_title').value='Отгрузка';
+   el('sup_date').value='2026-12-19';
+   el('sup_counterparty').replaceChildren(new Option('Тест','7'));
+   renderSupplyStockSelect();
+   const select=document.querySelector('.supply-stock-select');
+   const lot=data.stock.at(-1);
+   select.value=lot.id;
+   if(!select.selectedOptions[0].textContent.includes('metal')) throw Error('missing metal');
+   await addSupply();
+   const supply=data.supplies.at(-1);
+   supply.status='sent';
+   finishSupply(supply.id);
+   return [supply.status,lot.remaining,lot.remainingValue,data.archive.at(-1).cost,data.tasks.at(-1).done];
+ });
+ assert.deepEqual(shipment,['done',1,30.5,30.5,true]);
  assert.deepEqual(errors,[]);
  console.log('Production forms passed');
  }finally{await browser.close()}

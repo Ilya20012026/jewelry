@@ -19,13 +19,19 @@ function sortByArticle(a, b) {
 
 /* Склад материалов */
 
+function toggleUnlimitedMaterial() {
+  const unlimited=document.getElementById('m_infinite').checked;
+  for(const key of ['m_stock','m_min_stock']) document.getElementById(key).disabled=unlimited;
+}
 function addMaterial() {
   const name = document.getElementById("m_name").value.trim();
   if (!name) return alert("Введите название");
 
   const price = Number(document.getElementById("m_price").value || 0);
-  const stockVal = Number(document.getElementById("m_stock").value || 0);
-  const minStock = Number(document.getElementById("m_min_stock").value || 0);
+  const entered=Number(document.getElementById("m_stock").value||0);
+  const infinite=document.getElementById("m_infinite").checked || entered>=999999;
+  const stockVal=infinite?Math.max(999999,entered):entered;
+  const minStock = infinite?0:Number(document.getElementById("m_min_stock").value || 0);
   const type=document.getElementById('m_type').value||'';
   const field=document.getElementById('m_density');
   if(castingMaterial(type)&&field.validity?.badInput) return field.reportValidity();
@@ -36,18 +42,20 @@ function addMaterial() {
   if (!Number.isFinite(density) || density < 0) return alert("Плотность должна быть неотрицательным числом");
 
   if (RusichAccounting.roundQuantity(stockVal,3)!==stockVal) return alert('Допустимо до трёх знаков после запятой.');
-  const receiptQty = stockVal >= 999999 ? null : stockVal;
+  const receiptQty = infinite ? null : stockVal;
+  const unit=document.getElementById('m_unit').value.trim();
+  if(!unit) return alert('Укажите единицу измерения.');
+  if(!validStageUnit(type,unit)) return alert('Проверьте единицы. Воск, металл и формомасса — г, вода — мл или г, электроэнергия — кВт·ч.');
 
   data.materials.push({
     id: uid(), name,
     brand: document.getElementById("m_brand").value.trim(),
-    unit: document.getElementById("m_unit").value || "г",
+    unit,
     price,
     stock: stockVal || 0,
     minStock: RusichAccounting.roundQuantity(minStock, 3),
     lastAddedQty: receiptQty,
-    // Если ввели 999999 или больше - считаем материал бесконечным
-    infinite: (stockVal >= 999999),
+    infinite,
     type,
     density,
     iconKey: newMaterialAppearance.key,
@@ -58,6 +66,9 @@ function addMaterial() {
   ["m_name","m_brand", "m_price","m_stock","m_density"].forEach(id => document.getElementById(id).value = "");
   document.getElementById("m_min_stock").value = "0";
   document.getElementById("m_type").value = "";
+  document.getElementById('m_infinite').checked=false;
+  toggleUnlimitedMaterial();
+  document.getElementById('m_unit').value='г';
   updateDensityField('');
   resetNewMaterialPicker();
   save(); renderMaterials(); renderAllMaterialSelects();
@@ -71,7 +82,7 @@ function delMaterial(id) {
     return;
   }
   if (!m.infinite && +m.stock!==0) return alert('Сначала спишите или пересчитайте остаток с указанием причины.');
-  const used = [...data.products,...data.cycles,...data.opokas,...data.batches.filter(b=>!b.finished).map(b=>b.stages?.[1]?.recipe||{})].some(row=>['matWax','matMetal','matProc','matGalv','matBlk','matPack','matEnergy','matMass','matWater'].some(k=>row[k]!=null && String(row[k])===String(id)));
+  const used = [...data.products,...data.cycles,...data.opokas,...data.batches.filter(b=>!b.finished).map(b=>b.stages?.[1]?.recipe||{})].some(row=>['matWax','matProc','matGalv','matBlk','matPack','matEnergy','matMass','matWater'].some(k=>row[k]!=null && String(row[k])===String(id)));
   if(used || (data.individual_orders||[]).some(o=>o.status!=='done' && o.materials?.some(r=>String(r.materialId)===String(id)))) return alert('Материал используется в нормативах или открытом заказе.');
   if (!confirm("Удалить материал?")) return;
   markDeleted(data, "materials", id);
@@ -158,11 +169,11 @@ function setMaterialMinStock(id, rawValue) {
 function fillSelect(id) {
   const sel = document.getElementById(id); if (!sel) return;
   const v=sel.value;
-  const type={n_wax_mat:'wax',n_metal_mat:'metal',o_mass_mat_sel:'formomass',o_water_mat_sel:'water',c_energy_mat:'energy'}[id.replace(/^edit_/,'')];
-  sel.innerHTML='<option value="">Выберите материал</option>'+data.materials.filter(m=>!type||m.type===type).map(m=>'<option value="'+escapeHtml(m.id)+'">'+escapeHtml(m.name)+' · '+escapeHtml(m.unit)+'</option>').join('');
+  const type={n_wax_mat:'wax',o_mass_mat_sel:'formomass',o_water_mat_sel:'water',c_energy_mat:'energy'}[id.replace(/^edit_/,'')];
+  sel.innerHTML='<option value="">Выберите материал</option>'+data.materials.filter(m=>type?m.type===type:m.type!=='metal').map(m=>'<option value="'+escapeHtml(m.id)+'">'+escapeHtml(m.name)+' · '+escapeHtml(m.unit)+'</option>').join('');
   if(v) sel.value=v;
   const unit=sel.closest('tr')?.cells[2];
-  if(unit&&id.includes('n_')&&!id.includes('metal')){
+  if(unit&&id.includes('n_')){
     sel.onchange=()=>{unit.textContent=matById(sel.value)?.unit||'—'};
     sel.onchange();
   }
@@ -170,10 +181,10 @@ function fillSelect(id) {
 
 
 function renderAllMaterialSelects() {
-  ["n_wax_mat","n_proc_mat","n_galv_mat","n_blk_mat","n_pack_mat","n_metal_mat","c_energy_mat","o_mass_mat_sel","o_water_mat_sel"].forEach(fillSelect);
+  ["n_wax_mat","n_proc_mat","n_galv_mat","n_blk_mat","n_pack_mat","c_energy_mat","o_mass_mat_sel","o_water_mat_sel"].forEach(fillSelect);
 }
 
-let _pendingPhotoUrl = null;
+const productPhotos={ '':{}, edit_:{} };
 
 async function uploadStagePhoto(bid, stageNum, input) {
   const file = input.files[0]; if (!file) return;
@@ -196,36 +207,91 @@ async function uploadStagePhoto(bid, stageNum, input) {
   } catch (e) { console.error(e); showToast("❌ Ошибка загрузки фото", "error"); }
 }
 
-async function uploadProductPhoto(input) {
-  const file = input.files[0]; if (!file) return;
-  const statusEl = document.getElementById("p_photo_status"); const previewEl = document.getElementById("p_photo_preview");
-  statusEl.textContent = "Загрузка..."; statusEl.style.color = "#b7791f";
+function photoField(prefix,key) {return document.getElementById(prefix+'p_photo_'+key)}
+function resetProductPhoto(prefix,original=productPhotos[prefix].original) {
+  const d=productPhotos[prefix];
+  if(d.url) URL.revokeObjectURL(d.url);
+  productPhotos[prefix]={original};
+  const img=photoField(prefix,'preview');
+  if(original) img.src=original; else img.removeAttribute('src');
+  img.hidden=!original;
+  photoField(prefix,'reset').hidden=true;
+  photoField(prefix,'status').textContent='Можно вставить фото через Ctrl+V';
+}
+function chooseProductPhoto(prefix,file) {
+  if(!file || productPhotos[prefix].busy) return;
+  resetProductPhoto(prefix);
+  const d=productPhotos[prefix],status=photoField(prefix,'status');
+  if(!file.type.startsWith('image/') || file.type==='image/svg+xml' || file.size>20*1024*1024) {
+    status.textContent='Выберите фотографию до 20 МБ';
+    return;
+  }
+  d.file=file;
+  d.url=URL.createObjectURL(file);
+  const img=photoField(prefix,'preview');
+  img.src=d.url;
+  img.hidden=false;
+  const reset=photoField(prefix,'reset');
+  reset.textContent=d.original?'Отменить замену':'Убрать фото';
+  reset.hidden=false;
+  status.textContent='Фото загрузится при сохранении изделия';
+}
+document.addEventListener?.('paste',event=>{
+  const file=Array.from(event.clipboardData?.files||[]).find(f=>f.type.startsWith('image/'));
+  if(!file) return;
+  const prefix=document.getElementById('product_modal')?.style.display==='flex'?'edit_':'';
+  if(!photoField(prefix,'status')?.getClientRects().length) return;
+  event.preventDefault();
+  chooseProductPhoto(prefix,file);
+});
+async function storeProductPhoto(prefix,submit) {
+  const d=productPhotos[prefix];
+  if(d.busy) return;
+  d.busy=true;
+  const status=photoField(prefix,'status');
+  status.textContent='Загружаем фото…';
+  let ok=false;
   try {
-    const sb = await initCloud(); if (!sb) throw new Error("Нет клиента Supabase");
-    const ext = file.name.split('.').pop() || 'jpg';
-    const fileName = "p_" + Date.now() + "_" + Math.floor(Math.random()*1000) + "." + ext;
-    const { data: uploadData, error: uploadError } = await sb.storage.from('product-photos').upload(fileName, file, { cacheControl: '3600', upsert: false });
-    if (uploadError) throw uploadError;
-    const { data: urlData } = sb.storage.from('product-photos').getPublicUrl(fileName);
-    _pendingPhotoUrl = urlData.publicUrl;
-    previewEl.src = _pendingPhotoUrl; previewEl.style.display = "block";
-    statusEl.textContent = "✅ Фото загружено"; statusEl.style.color = "#2f855a";
-  } catch (e) { console.error("Ошибка загрузки фото:", e); statusEl.textContent = "❌ Ошибка: " + e.message; statusEl.style.color = "#c53030"; }
+    const img=photoField(prefix,'preview');
+    await img.decode();
+    const scale=Math.min(1,1920/Math.max(img.naturalWidth,img.naturalHeight));
+    const canvas=document.createElement('canvas');
+    canvas.width=Math.max(1,Math.round(img.naturalWidth*scale));
+    canvas.height=Math.max(1,Math.round(img.naturalHeight*scale));
+    const ctx=canvas.getContext('2d');
+    ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.drawImage(img,0,0,canvas.width,canvas.height);
+    const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',0.9));
+    if(!blob) throw Error('jpeg');
+    if(d!==productPhotos[prefix]) return;
+    const bucket=(await initCloud()).storage.from('product-photos');
+    const path='p_'+crypto.randomUUID()+'.jpg';
+    const {error}=await bucket.upload(path,blob,{contentType:'image/jpeg',upsert:false});
+    if(error) throw error;
+    if(d!==productPhotos[prefix]) return;
+    d.saved=bucket.getPublicUrl(path).data.publicUrl;
+    ok=true;
+    status.textContent='Фото загружено';
+  } catch {
+    if(d===productPhotos[prefix]) status.textContent='Фото не загружено. Проверьте формат и соединение. Повторите сохранение.';
+  } finally {d.busy=false}
+  if(ok) return submit();
 }
 
 function readProductSpec(prefix) {
   const spec={};
-  for(const [key,title] of [['wax','Восковки'],['proc','Обработка'],['galv','Гальваника'],['blk','Чернение'],['pack','Упаковка'],['metal','Литьё']]){
+  for(const [key,title] of [['wax','Восковки'],['proc','Обработка'],['galv','Гальваника'],['blk','Чернение'],['pack','Упаковка']]){
     const suffix=key[0].toUpperCase()+key.slice(1);
     const id=document.getElementById(prefix+'n_'+key+'_mat').value;
     const m=id?matById(id):null;
+    if(m?.type==='metal') {alert('Металл выбирается на этапе литья.');return null}
     const input=document.getElementById(prefix+'n_'+key);
     const qty=Number(input?.value||0);
     if(input?.validity?.badInput||qty<0||RusichAccounting.roundQuantity(qty,3)!==qty||qty>0&&!m){
       alert(title+' — укажите материал и неотрицательную норму с точностью до 0,001.');return null;
     }
-    if(m&&['wax','metal'].includes(key)&&!stageMaterial(m.id,key)){alert(title+' — нужен материал в граммах.');return null}
-    if(key!=='metal') spec['norm'+suffix]=qty;
+    if(m&&key==='wax'&&!stageMaterial(m.id,key)){alert(title+' — нужен материал в граммах.');return null}
+    spec['norm'+suffix]=qty;
     spec['mat'+suffix]=m?.id??null;
   }
   return spec;
@@ -269,7 +335,7 @@ function editReference(kind,r){
   if(r) {
     const button=document.createElement('button');button.className='action ref-cancel';button.textContent='Отмена';
     button.onclick=()=>editReference(kind);form.append(button);
-    name.closest('details').open=true;name.focus();name.scrollIntoView({block:'center'});
+    const section=name.closest('details');if(section) section.open=true;name.focus();name.scrollIntoView({block:'center'});
   }
   name.dispatchEvent(new Event('input',{bubbles:true}));
 }
@@ -277,15 +343,15 @@ function addProduct() {
   const name = document.getElementById("p_name").value.trim();
   if (!name) return alert("Введите название");
   const spec=readProductSpec(''); if(!spec) return;
+  if(productPhotos[''].file&&!productPhotos[''].saved) return storeProductPhoto('',addProduct);
   data.products.push({
-    id: uid(), article: document.getElementById("p_article").value.trim(), name, category: document.getElementById("p_cat").value.trim(), photo: _pendingPhotoUrl || null,
+    id: uid(), article: document.getElementById("p_article").value.trim(), name, category: document.getElementById("p_cat").value.trim(), photo: productPhotos[''].saved || null,
     ...spec
   });
   document.querySelectorAll('#products [id^="n_"]').forEach(el=>el.value='');
   ["p_article","p_name","p_cat"].forEach(id => document.getElementById(id).value = "");
-  _pendingPhotoUrl = null; const previewEl = document.getElementById("p_photo_preview"); if (previewEl) { previewEl.src = ""; previewEl.style.display = "none"; }
-  const statusEl = document.getElementById("p_photo_status"); if (statusEl) statusEl.textContent = "";
-  document.getElementById('p_photo_file').value='';
+  renderAllMaterialSelects();
+  resetProductPhoto('',null);
   save(); renderProducts(); renderBatchProductSelect();
 }
 function delProduct(id) {
@@ -299,6 +365,7 @@ function editProduct(id) {
   const p = data.products.find(x => String(x.id) === String(id));
   if (!p) return;
 
+  resetProductPhoto('edit_',p.photo||null);
   document.getElementById('edit_p_id').value = p.id;
   document.getElementById('edit_p_article').value = p.article || '';
   document.getElementById('edit_p_name').value = p.name || '';
@@ -310,16 +377,23 @@ function editProduct(id) {
   document.getElementById('edit_n_blk').value = p.normBlk || '';
   document.getElementById('edit_n_pack').value = p.normPack || '';
 
-  for(const key of ['Wax','Proc','Galv','Blk','Pack','Metal']) {
+  for(const key of ['Wax','Proc','Galv','Blk','Pack']) {
     const id='edit_n_'+key.toLowerCase()+'_mat';
-    fillSelect(id);document.getElementById(id).value=p['mat'+key]??'';
-    document.getElementById(id).onchange?.();
+    fillSelect(id);
+    const select=document.getElementById(id);
+    select.value=p['mat'+key]??'';
+    if(!select.value && +p['norm'+key]>0) {
+      select.options[0].textContent='Выберите замену · прежний материал недоступен';
+      select.value='';
+    }
+    select.onchange?.();
   }
 
   document.getElementById('product_modal').style.display = 'flex';
 }
 
 function closeProductModal() {
+  resetProductPhoto('edit_',null);
   document.getElementById('product_modal').style.display = 'none';
 }
 
@@ -333,6 +407,8 @@ function saveProductFromModal() {
   if (!name) return alert("Введите название");
 
   const spec=readProductSpec('edit_'); if(!spec) return;
+  if(productPhotos.edit_.file&&!productPhotos.edit_.saved) return storeProductPhoto('edit_',saveProductFromModal);
+  if(productPhotos.edit_.saved) p.photo=productPhotos.edit_.saved;
   p.article = document.getElementById('edit_p_article').value.trim();
   p.name = name;
   p.category = document.getElementById('edit_p_cat').value.trim();

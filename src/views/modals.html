@@ -57,6 +57,15 @@
       <input id="edit_p_cat" placeholder="Категория" style="width:140px">
     </div>
 
+    <div class="product-photo">
+          <img id="edit_p_photo_preview" alt="Фото изделия" hidden>
+          <input id="edit_p_photo_file" type="file" accept="image/*" hidden onchange="chooseProductPhoto('edit_',this.files[0]);this.value=''">
+          <input id="edit_p_photo_camera" type="file" accept="image/*" capture="environment" hidden onchange="chooseProductPhoto('edit_',this.files[0]);this.value=''">
+          <button type="button" class="action" onclick="document.getElementById('edit_p_photo_file').click()">Выбрать фото</button>
+          <button type="button" class="action" onclick="document.getElementById('edit_p_photo_camera').click()">Камера</button>
+          <button type="button" class="action" id="edit_p_photo_reset" onclick="resetProductPhoto('edit_')" hidden>Отменить замену</button>
+          <small id="edit_p_photo_status" role="status">Можно вставить фото через Ctrl+V</small>
+        </div>
     <table style="margin-top:16px;">
       <thead><tr><th>Этап / параметр</th><th>Норма на 1 шт</th><th>Ед.</th><th>Материал</th></tr></thead>
       <tbody>
@@ -75,13 +84,11 @@
         <tr><td>Упаковка</td>
           <td><input id="edit_n_pack" type="number" step="0.001"></td>
           <td>шт</td><td><select id="edit_n_pack_mat"></select></td></tr>
-        <tr><td>Литьё — материал (металл)</td>
-          <td colspan="2"></td><td><select id="edit_n_metal_mat"></select></td></tr>
       </tbody>
     </table>
 
     <div style="display:flex; gap:10px; justify-content:flex-end; margin-top:20px;">
-      <button class="action ok" onclick="saveProductFromModal()">💾 Сохранить</button>
+      <button class="action ok" onclick="saveProductFromModal()">Сохранить</button>
       <button class="action danger" onclick="closeProductModal()">Отмена</button>
     </div>
   </div>

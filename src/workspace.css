@@ -420,3 +420,18 @@ table th { letter-spacing:.3px; }
 #voice_dialog audio {width:100%;margin-bottom:10px}
 #voice_send,#voice_stop {background:#a11e37;color:white}
 @media(max-width:420px){#chat_active_view .messenger-composer {gap:3px;margin:0 4px}#chat_input {padding:8px 3px}}
+
+.product-photo {display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:12px 0;padding:12px;background:#8881;border:1px dashed #8887;border-radius:12px}
+.product-photo [hidden] {display:none!important}
+.product-photo img {width:74px;height:74px;object-fit:contain;border-radius:9px}
+.product-photo .action {width:auto;min-height:42px;padding:8px 12px;margin:0}
+.product-photo small {flex-basis:100%;font-size:13px;opacity:.8}
+@media(max-width:560px){#product_modal {padding:6px!important}#product_modal>div {box-sizing:border-box;padding:12px!important}#product_modal .action {max-width:100%;width:auto;white-space:normal}}
+.unlimited-material {display:flex;align-items:center;gap:8px;font-size:13px;flex-basis:100%}
+#m_infinite {width:20px!important;height:20px;min-height:0;flex:none;margin:0;accent-color:#b22b42}
+#product_modal .row.production-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(185px,100%),1fr));gap:10px}
+#product_modal>div>div:has(>button[onclick="saveProductFromModal()"]) {position:sticky;bottom:-12px;background:#19191e;padding:10px 0;z-index:1}
+#product_modal .production-field {color:#ced0d9!important}
+#product_modal .production-field input {width:100%!important}
+#active_batches .stage-info label {margin-top:8px}
+#active_batches .stage-info :is(select,input){width:100%;min-width:0;margin:0;box-sizing:border-box}

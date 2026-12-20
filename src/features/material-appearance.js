@@ -98,6 +98,13 @@ function resetNewMaterialPicker(type = '') {
   mountMaterialPicker(document.getElementById('material_new_appearance'), newMaterialAppearance, value => {newMaterialAppearance = value; newMaterialAppearanceTouched = true;});
 }
 function changeNewMaterialType(type) {
+  const unlimited=document.getElementById('m_infinite');
+  if(unlimited) {
+    unlimited.checked=type==='energy';
+    toggleUnlimitedMaterial();
+  }
+  const unit=document.getElementById('m_unit');
+  if(unit) unit.value=({energy:'кВт·ч',water:'мл',metal:'г',wax:'г',formomass:'г',packaging:'шт.'})[type]||'';
   updateDensityField(type);
   if (!newMaterialAppearanceTouched) resetNewMaterialPicker(type);
 }

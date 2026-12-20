@@ -33,7 +33,8 @@ async function importWbFbsOrders() {
         continue;
       }
       const product = findProductByWbArticle(data.products || [], order.article);
-      const stockItem = product && [...(data.stock || [])].sort((a,b)=>String(a.receivedAt || '').localeCompare(String(b.receivedAt || ''))).find(st => String(st.productId) === String(product.id) && +st.remaining >= 1);
+      const candidates = (data.stock||[]).filter(st=>product && String(st.productId)===String(product.id) && +st.remaining>=1);
+      const stockItem=candidates.length===1?candidates[0]:null;
       const date = order.created_at ? localDateKey(new Date(order.created_at)) : localDateKey();
       const id = uid();
       const title = `Поставка ФБС · заказ WB ${order.id}`;
@@ -142,16 +143,16 @@ async function addSupply() {
   rows.forEach(row => {
     const stockId = row.querySelector(".supply-stock-select").value;
     const qty = Number(row.querySelector(".supply-qty").value);
-    if (!stockId) return;
+    if (!stockId) {invalidQuantity=true;return;}
     if (!Number.isSafeInteger(qty) || qty <= 0) { invalidQuantity = true; return; }
     const stockItem = data.stock.find(s => String(s.id) === String(stockId));
-    if (!stockItem) return;
+    if (!stockItem) {invalidQuantity=true;return;}
     const product = data.products.find(p => stockItem.productId!=null ? String(p.id)===String(stockItem.productId) : p.name===stockItem.productName);
     const article = product ? product.article : stockItem.productName;
     items.push({ stockId, qty, productName: article });
   });
 
-  if (invalidQuantity) return alert("Количество изделий в поставке должно быть целым положительным числом");
+  if (invalidQuantity) return alert("В каждой строке выберите партию и укажите целое количество больше нуля.");
   if (items.length === 0) return alert("Добавьте хотя бы одно изделие из списка");
   const requested=new Map();
   for(const item of items) {
@@ -161,7 +162,7 @@ async function addSupply() {
     requested.set(item.stockId,need);
   }
 
-  recordSupply({title,date,counterparty,responsible,items,pdf:_pendingSupplyPdf});
+  recordSupply({title,date,counterparty,responsible,items,pdf:_pendingSupplyPdf,photos:_pendingSupplyPhotos});
   document.getElementById("sup_title").value = "";
   document.getElementById("sup_counterparty").value = "";
   document.getElementById("sup_pdf").value = "";
@@ -176,7 +177,7 @@ async function addSupply() {
   showToast("✅ Поставка создана", "success");
 }
 
-function recordSupply({title,date,counterparty,responsible,items,pdf}) {
+function recordSupply({title,date,counterparty,responsible,items,pdf,photos=[]}) {
   data.supplies = data.supplies || [];
   const newSupply = {
     id: uid(),
@@ -189,7 +190,7 @@ function recordSupply({title,date,counterparty,responsible,items,pdf}) {
     items: items,
     pdfUrl: pdf?.url || null,
     pdfName: pdf?.name || null,
-    photos: [],
+    photos: [...photos],
     photoBox: null,
     photoSent: null,
     note: '',
@@ -319,12 +320,12 @@ function renderSupplyStockSelect() {
 
   // Each option refers to a specific stock row and its own available quantity.
   const options = (data.stock || []).filter(s => Number(s.remaining) > 0).map(s =>
-    `<option value="${escapeHtml(s.id)}">${escapeHtml(s.productName)} · партия ${escapeHtml(s.batchId || '—')} · ${escapeHtml(s.remaining)} шт</option>`
+    `<option value="${escapeHtml(s.id)}">${escapeHtml(RusichAccounting.lotLabel(data,s))} · партия ${escapeHtml(s.batchId || '—')} · ${escapeHtml(s.remaining)} шт</option>`
   ).join("");
 
   selects.forEach(sel => {
     const cur = sel.value;
-    sel.innerHTML = options || `<option value="">Нет товаров на складе</option>`;
+    sel.innerHTML = options ? '<option value="">Выберите складскую партию</option>'+options : `<option value="">Нет товаров на складе</option>`;
     if (cur) sel.value = cur;
   });
 }
@@ -388,12 +389,12 @@ function renderSupplies() {
             <h4 style="margin:0 0 4px 0; color: #09090b;">${escapeHtml(s.title)}</h4>
             <div style="font-size:12px; color:#666; margin-bottom:8px; color: #09090b;">${s.date} • ${escapeHtml(counterpartyName)} ${s.responsible ? '• Отв: ' + escapeHtml(s.responsible) : ''}</div>
             <div style="font-size:13px; margin-bottom:8px; color: #09090b;">
-              <b>Состав:</b> ${(s.items || []).map(i => `${escapeHtml(i.productName)} × ${i.qty}`).join(', ')}
+              <b>Состав:</b> ${(s.items || []).map(i => `${escapeHtml(RusichAccounting.lotLabel(data,data.stock.find(row=>String(row.id)===String(i.stockId))||i))} × ${i.qty}`).join(', ')}
             </div>
             ${s.wbOrderId ? (s.items || []).map((item, index) => `<label style="display:block;color:#222;font-size:12px">Складская партия для списания
               <select aria-label="Складская партия" data-supply-id="${escapeHtml(s.id)}" onchange="setFbsSupplyStock(this.dataset.supplyId, ${index}, this.value)">
                 <option value="" ${!item.stockId ? 'selected' : ''}>Выберите партию</option>
-                ${(data.stock || []).filter(row => Number(row.remaining) >= Number(item.qty)).map(row => `<option value="${escapeHtml(row.id)}" ${String(row.id) === String(item.stockId) ? 'selected' : ''}>${escapeHtml(row.productName)} · ${escapeHtml(row.batchId || '—')} · ${escapeHtml(row.remaining)} шт</option>`).join('')}
+                ${(data.stock || []).filter(row => Number(row.remaining) >= Number(item.qty)).map(row => `<option value="${escapeHtml(row.id)}" ${String(row.id) === String(item.stockId) ? 'selected' : ''}>${escapeHtml(RusichAccounting.lotLabel(data,row))} · ${escapeHtml(row.batchId || '—')} · ${escapeHtml(row.remaining)} шт</option>`).join('')}
               </select></label>`).join('') : ''}
             ${s.wbOrderId ? `<div style="font-size:12px;color:#444;margin-bottom:8px;"><b>Заказ WB:</b> #${escapeHtml(s.wbOrderId)} · ${s.wbArticle ? `артикул ${escapeHtml(s.wbArticle)} · ` : ''}${(+s.wbPrice || 0).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2})} ${String(s.wbCurrencyCode || 643)==='643'?'₽':`(валюта ${escapeHtml(s.wbCurrencyCode)})`}${s.items?.some(i => !i.stockId) ? ' · <b style="color:#c53030">Не сопоставлен остаток — списание заблокировано</b>' : ''}</div>` : ''}
             ${s.pdfUrl ? `<a href="${s.pdfUrl}" target="_blank" style="font-size:12px; color:#2b6cb0;">📎 Скачать PDF</a>` : ''}
@@ -660,7 +661,7 @@ function finishSupply(id) {
     allocations.set(key, allocation);
   }
 
-  const details=[...requestedByStock.values()].map(({stockItem:r,qty})=>r.productName+' · '+r.batchId+' · '+r.remaining+' → '+(r.remaining-qty)+' шт.');
+  const details=[...requestedByStock.values()].map(({stockItem:r,qty})=>RusichAccounting.lotLabel(data,r)+' · '+r.batchId+' · '+r.remaining+' → '+(r.remaining-qty)+' шт.');
   if (!confirm(['Списать со склада готовой продукции?',...details,'Себестоимость · '+RusichAccounting.sumMoney(archiveItems.map(i=>i.cost))+' ₽'].join('\n'))) return;
 
   const now = new Date();

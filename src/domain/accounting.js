@@ -171,8 +171,13 @@
     return {old,qty,diff,change,total:roundMoney(before+change)};
   }
 
+  function lotLabel(data,lot) {
+    const stage=(data.batches||[]).find(b=>String(b.id)===String(lot.batchId))?.stages?.[4];
+    const metal=stage?.metalName||stage?.consumption?.[0]?.name;
+    return [lot.productName,metal].filter(Boolean).join(' · ');
+  }
   return Object.freeze({
-    issueCost, movement, countLine,
+    lotLabel, issueCost, movement, countLine,
     roundMoney,
     roundQuantity,
     materialCost,

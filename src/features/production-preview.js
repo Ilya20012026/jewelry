@@ -2,6 +2,14 @@
 (function productionPreview(){
   const by=id=>document.getElementById(id);
   const number=id=>Number(by(id)?.value||0);
+  for(const prefix of ['','edit_']){
+    for(const [key,title] of [['article','Артикул'],['name','Название'],['cat','Категория']]){
+      const field=by(prefix+'p_'+key);if(!field) continue;
+      const label=document.createElement('label');
+      label.className='production-field';label.textContent=title;
+      field.before(label);label.append(field);label.closest('.row')?.classList.add('production-grid');
+    }
+  }
   function output(parent,html){
     let el=parent.querySelector(':scope > .production-preview');
     if(!el){el=document.createElement('div');el.className='production-preview';el.setAttribute('aria-live','polite');parent.append(el)}
@@ -32,9 +40,10 @@
         const id=row.querySelector('select').value;
         records.set(id,(records.get(id)||0)+Number(row.querySelector('input').value));
       }
+      const balance=new Map();
       output(container,[...records].map(([id,count])=>{
         const product=data.products.find(r=>String(r.id)===id);
-        return product?batchPlan(product,count):'';
+        return product?batchPlan(product,count,1,balance):'';
       }).join(''));
     }else{
       const demand=new Map();
@@ -47,7 +56,7 @@
         const lot=data.stock.find(r=>String(r.id)===key);if(!lot) continue;
         const value=RusichAccounting.remainingInventoryValue(lot.remaining,lot.costPerUnit,lot.remainingValue);
         const cost=Number.isSafeInteger(n)&&n>0&&n<=lot.remaining&&value!=null?RusichAccounting.allocateInventoryCost(lot.remaining,value,n):null;
-        lines.push('<div class="'+(cost==null?'plan-short':'')+'"><span>'+escapeHtml(lot.productName)+' · '+escapeHtml(lot.batchId)+'</span><b>'+lot.remaining+' → '+(lot.remaining-n)+' шт. · '+(cost==null?'Проверьте количество':fmt(cost)+' ₽')+'</b></div>');
+        lines.push('<div class="'+(cost==null?'plan-short':'')+'"><span>'+escapeHtml(RusichAccounting.lotLabel(data,lot))+' · '+escapeHtml(lot.batchId)+'</span><b>'+lot.remaining+' → '+(lot.remaining-n)+' шт. · '+(cost==null?'Проверьте количество':fmt(cost)+' ₽')+'</b></div>');
       }
       output(container,lines.length?'<div class="batch-plan"><strong>Остаток после поставки · себестоимость</strong>'+lines.join('')+'</div>':'');
     }
@@ -70,11 +79,15 @@
     const count=number('flasks_'+id);
     if(o)output(stage,'Всего · '+fmt(o.mass*count,3)+' г смеси · '+fmt(o.water*count,3)+' мл воды');
     if(c)output(stage,'Расход · '+fmt(c.kw*c.hours*number('cycles_'+id),3)+' кВт·ч');
-    if(b.stage===4)output(stage,'Чистый расход металла · '+fmt(number('s4_used_'+id)-number('s4_ret_'+id),3)+' г');
+    if(b.stage===4) {
+      const used=number('s4_used_'+id),returned=number('s4_ret_'+id);
+      output(stage,returned<0||returned>used?'Проверьте возврат металла':used>0?'Чистый расход металла · '+fmt(used-returned,3)+' г':'');
+    }
     if(b.stage===8){
       const good=b.qty-number('reject_'+id),p=batchProduct(b);
-      const packs=RusichAccounting.roundQuantity(good*(p.normPack||0),3);
-      output(stage,good<0||!Number.isInteger(good)?'Проверьте количество брака':'Годных · '+good+' шт.  /  Упаковка · '+packs+' '+escapeHtml(matById(p.matPack)?.unit||'шт.'));
+      const replace=by('replacement_'+id);
+      const packs=RusichAccounting.roundQuantity(good*(replace?number('replacement_norm_'+id):p.normPack||0),3);
+      output(stage,good<0||!Number.isInteger(good)?'Проверьте количество брака':'Годных · '+good+' шт.  /  Упаковка · '+packs+' '+escapeHtml(matById(replace?replace.value:p.matPack)?.unit||'шт.'));
     }
   });
 })();

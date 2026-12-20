@@ -30,7 +30,7 @@ function renderStock() {
     return `<article class="workspace-entity ${low ? 'is-low' : ''}">
       <div class="entity-heading">
         ${product?.photo ? `<img class="entity-thumbnail" src="${escapeHtml(product.photo)}" alt="" loading="lazy">` : '<span class="entity-symbol">◇</span>'}
-        <div><h4>${escapeHtml(item.productName)}</h4><small>${escapeHtml(product?.article || 'Готовая продукция')} · партия ${escapeHtml(String(item.batchId))}</small></div>
+        <div><h4>${escapeHtml(RusichAccounting.lotLabel(data,item))}</h4><small>${escapeHtml(product?.article || 'Готовая продукция')} · партия ${escapeHtml(String(item.batchId))}</small></div>
       </div>
       <div class="entity-value">${fmt(item.remaining, 0)} <small>шт.</small></div>
       <div class="entity-meta"><span>Стоимость остатка</span><b>${fmt(item.totalCost)} ₽</b></div>
@@ -42,7 +42,7 @@ function renderStock() {
   table.innerHTML = groupedItems.length ? groupedItems.map(s => {
     const avgCost = s.remaining > 0 ? (s.totalCost / s.remaining) : 0;
     const product = s.productId == null ? null : data.products.find(p => String(p.id) === String(s.productId));
-    const productLabel = product && product.article ? `${s.productName} (${product.article})` : s.productName;
+    const productLabel = RusichAccounting.lotLabel(data,s)+(product?.article?' ('+product.article+')':'');
     const lowRows = s.stockRows.filter(row => RusichAccounting.isLowRelativeToBaseline(row.remaining, row.lastReceiptQty));
     const photo = product?.photo ? `<img class="stock-product-photo" src="${escapeHtml(product.photo)}" alt="Фото ${escapeHtml(productLabel)}" loading="lazy" onclick="window.open(this.src,'_blank','noopener')">` : '';
     const lowBadge = lowRows.length ? `<span class="stock-low-badge">Низкий остаток · ${lowRows.length} парт.</span>` : '';
@@ -70,7 +70,7 @@ function openWriteOff(stockId) {
   const s = data.stock.find(x => String(x.id) === String(stockId)); if (!s) return;
   writeOffStockId = stockId;
   document.getElementById("writeoff_card").style.display = "block";
-  document.getElementById("w_product").innerHTML = `<option value="${s.id}">${escapeHtml(s.productName)} (партия #${s.batchId}, осталось ${s.remaining} шт)</option>`;
+  document.getElementById("w_product").innerHTML = `<option value="${s.id}">${escapeHtml(RusichAccounting.lotLabel(data,s))} (партия #${s.batchId}, осталось ${s.remaining} шт)</option>`;
   document.getElementById("w_qty").value = 1; document.getElementById("w_price").value = (+s.costPerUnit).toFixed(2); document.getElementById("w_result").innerHTML = "";
 }
 function closeWriteOff() {
@@ -152,7 +152,7 @@ function renderArchive() {
       : hasPrice ? `${fmt(wbOperation ? Math.abs(Number(a.price)) : a.price)} ₽` : a.channel === 'WB FBS' ? 'Нет цены заказа' : 'Нет данных';
     const priceAction = a.channel === 'ВБ' && !(Number(a.price) > 0) && !a.wbOrderKey
       ? `<button class="action master-hidden" onclick="setLegacyWbArchivePrice('${escapeHtml(a.id)}')">Указать цену</button>` : '';
-    return `<tr><td>${escapeHtml(a.date)}</td><td>${escapeHtml(a.productName)} <small>(${escapeHtml(origin)})</small></td><td>${a.qty}</td><td>${priceLabel} ${priceAction}</td><td>${a.sum == null ? '—' : `${fmt(a.sum)} ₽`}</td><td>${costKnown ? `${fmt(a.cost)} ₽` : '—'}</td><td class="${costKnown ? profitCls : ''}">${costKnown && a.profit != null ? `${fmt(a.profit)} ₽` : '—'}</td><td>${escapeHtml(a.channel)}</td><td>${escapeHtml(a.note) || "—"}</td><td>${deleteAction}</td></tr>`;
+    return `<tr><td>${escapeHtml(a.date)}</td><td>${escapeHtml(RusichAccounting.lotLabel(data,a))} <small>(${escapeHtml(origin)})</small></td><td>${a.qty}</td><td>${priceLabel} ${priceAction}</td><td>${a.sum == null ? '—' : `${fmt(a.sum)} ₽`}</td><td>${costKnown ? `${fmt(a.cost)} ₽` : '—'}</td><td class="${costKnown ? profitCls : ''}">${costKnown && a.profit != null ? `${fmt(a.profit)} ₽` : '—'}</td><td>${escapeHtml(a.channel)}</td><td>${escapeHtml(a.note) || "—"}</td><td>${deleteAction}</td></tr>`;
   }).join("");
 
   const totalQty = list.reduce((s,a) => s + (+a.qty || 0), 0);
