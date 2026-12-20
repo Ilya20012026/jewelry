@@ -304,3 +304,33 @@ test('К-001 · удалённая операция заменяется тол�
   assert.equal(data.materials[0].stock,999999);
   assert.equal(b.stages[1].recipe.matProc,123);
 });
+
+test('Удаление задания сохраняет историю, чужие планы и общую запись до последней партии',async()=>{
+  const data={groups:[{id:'g',title:'Тест'}],tasks:[{id:7,note:'Создано из раздела Партии'},{id:8,title:'Тест'}],
+    batches:[1,2].map(id=>({id,groupId:'g',calTaskId:7,stage:1,stages:{1:{done:false}},stageCosts:{}}))};
+  const c=createAppContext(data);
+  loadFeature(c,'batches.js');
+  c.renderBatches=()=>{};
+  const admin=c.getCurrentUser;
+  c.getCurrentUser=()=>({role:'employee'});
+  await c.deleteGroup('g');
+  c.getCurrentUser=admin;
+  const second=data.batches[1];
+  second.stages[1].consumption=[{qty:1}];
+  await c.deleteGroup('g');
+  assert.equal(c.saves,0);
+  assert.equal(data.batches.length,2);
+  delete second.stages[1].consumption;
+  data.stock=[{batchId:'2'}];
+  await c.deleteGroup('g');
+  assert.equal(c.saves,0);
+  data.stock=[];
+  await c.deleteBatch('1');
+  assert.equal(data.batches.length,1);
+  assert.equal(data.groups.length,1);
+  assert.equal(data.tasks.length,2);
+  await c.deleteBatch('2');
+  assert.deepEqual(data.deleted,{batches:['1','2'],groups:['g'],tasks:['7']});
+  assert.equal(data.tasks[0].id,8);
+  assert.equal(c.saves,2);
+});

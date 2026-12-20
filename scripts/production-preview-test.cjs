@@ -80,6 +80,11 @@ const assert=require('node:assert/strict'),fs=require('node:fs');
    const pasted=new DataTransfer();pasted.items.add(file);
    document.dispatchEvent(new ClipboardEvent('paste',{clipboardData:pasted}));
    if(!productPhotos.edit_.file) throw Error(JSON.stringify([pasted.files.length,el('edit_p_photo_status').getClientRects().length,el('product_modal').parentElement.id,el('product_modal').style.display]));
+   const cloud=window.initCloud;
+   window.initCloud=async()=>({storage:{from:()=>({upload:async()=>({error:{statusCode:'403'}})})}});
+   await saveProductFromModal();
+   if(p.photo||!el('edit_p_photo_status').textContent.includes('Нет доступа')||el('product_modal').style.display!=='flex') throw Error('failed upload lost draft');
+   window.initCloud=cloud;
    await saveProductFromModal();
    if(!p.photo) throw Error(el('edit_p_photo_status').textContent);
    const url=p.photo;
@@ -147,6 +152,22 @@ const assert=require('node:assert/strict'),fs=require('node:fs');
    return [supply.status,lot.remaining,lot.remainingValue,data.archive.at(-1).cost,data.tasks.at(-1).done];
  });
  assert.deepEqual(shipment,['done',1,30.5,30.5,true]);
+ const removal=await page.evaluate(async()=>{
+   window.markDeleted=(state,key,id)=>{state[key]=state[key].filter(row=>String(row.id)!==String(id))};
+   const original=data.batches.length,groupCount=data.groups.length;
+   recordProduction({title:'Проверка удаления',dateStart:'2026-12-19',items:[1,2].map(qty=>({productId:1,productName:'Крест',qty}))});
+   renderBatches();
+   const button=document.querySelector('#active_batches button[onclick^="deleteGroup"]');
+   window.confirm=()=>false;
+   button.click();
+   if(data.batches.length!==original+2)throw Error('cancel removed batches');
+   window.confirm=()=>true;
+   button.click();
+   await Promise.resolve();
+   return [data.batches.length-original,data.groups.length-groupCount,data.tasks.filter(t=>t.note==='Создано из раздела Партии').length,
+     document.querySelectorAll('#done_batches button[onclick^="deleteBatch"]').length];
+ });
+ assert.deepEqual(removal,[0,0,0,0]);
  assert.deepEqual(errors,[]);
  console.log('Production forms passed');
  }finally{await browser.close()}

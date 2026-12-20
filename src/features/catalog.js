@@ -272,8 +272,13 @@ async function storeProductPhoto(prefix,submit) {
     d.saved=bucket.getPublicUrl(path).data.publicUrl;
     ok=true;
     status.textContent='Фото загружено';
-  } catch {
-    if(d===productPhotos[prefix]) status.textContent='Фото не загружено. Проверьте формат и соединение. Повторите сохранение.';
+  } catch(error) {
+    if(d!==productPhotos[prefix]) return;
+    const denied=[401,403].includes(Number(error?.statusCode||error?.status)) || /row.level security|unauthorized/i.test(error?.message||'');
+    status.textContent=denied?'Нет доступа к загрузке фото. Проверьте вход и права сотрудника.':
+      error?.name==='EncodingError'?'Не удалось открыть фото. Выберите JPEG или PNG.':
+      'Фото не загружено. Проверьте соединение и повторите сохранение.';
+    status.scrollIntoView({block:'nearest'});
   } finally {d.busy=false}
   if(ok) return submit();
 }
@@ -397,7 +402,7 @@ function closeProductModal() {
   document.getElementById('product_modal').style.display = 'none';
 }
 
-function saveProductFromModal() {
+async function saveProductFromModal() {
   const id = document.getElementById('edit_p_id').value;
   if (!id) return;
   const p = data.products.find(x => String(x.id) === String(id));
@@ -415,11 +420,11 @@ function saveProductFromModal() {
 
   Object.assign(p,spec);
   p.updatedAt = new Date().toISOString();
-  save();
+  const saved=save(true);
   renderProducts();
   renderBatchProductSelect();
   closeProductModal();
-  showToast("✅ Изделие обновлено", "success");
+  if(await saved) showToast("Изделие обновлено", "success");
 }
 function renderProducts() {
   const searchInput = document.getElementById("p_search");
