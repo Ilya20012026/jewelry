@@ -603,3 +603,24 @@ body.is-master #company-employees .entity-actions,body.is-master #employees_tabl
  #company-chat .messenger-shell {height:calc(100dvh - 132px);min-height:300px}
  #company-chat .chat-item-actions>* {width:34px;height:32px}
 }
+
+.history-viewport {position:relative;display:flex;flex-direction:column;flex:1;min-height:0}
+#chat_latest:not([hidden]) {display:grid;place-items:center;position:absolute;bottom:12px;right:14px;width:40px;height:40px;border-radius:50%;border:1px solid #575761;background:#30303bf5;color:white;box-shadow:0 4px 14px #0007;font-size:21px;cursor:pointer}
+#chat_latest:hover {background:#773147}
+#chat_pins button:not(:first-child) {width:38px;min-height:38px}
+.doc-progress:not([hidden]) {margin:0 0 15px;padding:12px;background:#26334a;color:#c5dafa;border-radius:10px;font-size:13px;overflow-wrap:anywhere}
+.doc-row.doc-pending {border:1px dashed #9b7236;background:#30281e}
+.doc-row.doc-pending small {color:#ffd391}
+.doc-row button span:last-child,.doc-row a span:last-child {min-width:0}
+.doc-tools .doc-upload:disabled {opacity:.55;cursor:progress}
+.doc-modal .doc-options button {min-height:42px}
+.doc-modal .doc-options button:hover {background:#383842}
+.doc-modal output:empty {display:none}
+@media(max-width:600px){
+  .docs-panel .doc-filters {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
+  .docs-panel .doc-filters button {min-height:36px;font-size:11px;padding:4px 1px}
+  .docs-panel .doc-filters .doc-refresh {margin:0;grid-column:1/3;text-align:left}
+  .docs-panel .doc-filters .doc-refresh+button {grid-column:3/6;text-align:right}
+  .doc-tools button {min-height:44px}
+  #chat_messages .chat-message-reply {min-height:33px;font-size:12px}
+}

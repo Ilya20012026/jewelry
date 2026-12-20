@@ -18,6 +18,7 @@ insert into rusich_app_access values('a','00000000-0000-0000-0000-000000000001',
 insert into chats values('room','custom');insert into messages values('m','room');
 set test.uid='00000000-0000-0000-0000-000000000001';set test.session='first';`);
 await db.exec(require('fs').readFileSync('supabase/migrations/20261220213718_workspace_documents_pins.sql','utf8'));
+await db.exec(require('fs').readFileSync('supabase/migrations/20261220215211_workspace_upload_recovery.sql','utf8'));
 await db.exec('set role authenticated');
 const rpc=async(op,args={})=>(await db.query('select rusich_documents($1,$2) r',[op,JSON.stringify(args)])).rows[0].r;
 const folder=(title,parent,password)=>rpc('create',{title,parent,password,kind:'folder'});
@@ -27,9 +28,17 @@ assert.equal((await rpc('unlock',{id:top.id,password:'wrong'})).error,'password'
 await rpc('unlock',{id:top.id,password:secret});
 const child=await folder('child',top.id);
 await assert.rejects(rpc('move',{id:top.id,parent:child.id}),/INVALID_DESTINATION/);
+const interrupted=await rpc('create',{title:'incomplete',kind:'file',parent:child.id});
+assert.equal((await rpc('list')).find(r=>r.id===interrupted.id).pending,true);
+await rpc('discard',{id:interrupted.id});
 const file=await rpc('create',{title:'file',kind:'file',parent:child.id});
 await db.query("insert into storage.objects values ('rusich-docs',$1)",[file.key]);
-await rpc('create',{title:'table',kind:'link',parent:child.id,url:'https://docs.google.com/spreadsheets/d/demo'});
+await assert.rejects(rpc('discard',{id:file.id}),/ALREADY_UPLOADED/);
+assert.equal((await rpc('list')).find(r=>r.id===file.id).pending,false);
+const sheet=await rpc('create',{title:'table',kind:'link',parent:child.id,url:'https://docs.google.com/spreadsheets/d/demo'});
+await assert.rejects(rpc('rename',{id:sheet.id,title:'edited',url:'javascript:void(0)'}),/INVALID_URL/);
+await rpc('rename',{id:sheet.id,title:'edited',url:'https://docs.google.com/spreadsheets/d/new'});
+assert.equal((await rpc('list')).find(r=>r.id===sheet.id).url,'https://docs.google.com/spreadsheets/d/new');
 assert.equal((await rpc('list')).length,4);
 await db.exec("set test.session='other'");
 assert.equal((await rpc('list')).length,1);

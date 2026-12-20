@@ -1,6 +1,6 @@
 // Documents stay out of the offline store. Only the server resolves folder grants.
 const documentsHub=(()=>{
-  let items=[],folder=null,account='',query='',filter='all',timer,revision=0;
+  let items=[],folder=null,account='',query='',filter='all',timer,revision=0,uploading=false,session=0;
   const host=()=>document.getElementById('company-documents');
   const current=()=>getCurrentUser()?.authUserId||getCurrentUser()?.id;
   const byId=id=>items.find(row=>row.id===id);
@@ -35,21 +35,22 @@ const documentsHub=(()=>{
     return !!account && current()===account && tabAllowed('documents');
   }
   function clear(){
-    revision++;
+    revision++;session++;uploading=false;
     clearTimeout(timer);
     items=[];folder=null;account='';query='';filter='all';
     document.querySelectorAll('dialog.doc-modal').forEach(el=>el.close());
     host()?.replaceChildren();
   }
   async function rpc(op,args={}){
-    const id=account;
+    const id=account,token=session;
     if(!valid())throw Error('Нет доступа к документации');
     const client=await initCloud();
+    if(token!==session||!valid())throw Error('Сеанс изменился');
     const {data:result,error}=await client.rpc('rusich_documents',{op,args});
-    if(!valid()||id!==account)throw Error('Сеанс изменился');
+    if(!valid()||id!==account||session!==token)throw Error('Сеанс изменился');
     const code=error?.message||result?.error;
     if(code){
-      const messages={password:'Неверный пароль',limit:'Слишком много попыток. Повторите через 5 минут.',NOT_EMPTY:'Сначала перенесите содержимое папки.',DENIED:'Доступ закрыт. Обновите список или откройте папку заново.',INVALID_DESTINATION:'Папку нельзя переместить в себя или внутрь неё.',INVALID_PASSWORD:'Пароль должен содержать минимум 8 символов и не более 72 байт.',INVALID_URL:'Проверьте адрес ссылки.'};
+      const messages={ALREADY_UPLOADED:'Файл уже загружен. Обновите список.',password:'Неверный пароль',limit:'Слишком много попыток. Повторите через 5 минут.',NOT_EMPTY:'Сначала перенесите содержимое папки.',DENIED:'Доступ закрыт. Обновите список или откройте папку заново.',INVALID_DESTINATION:'Папку нельзя переместить в себя или внутрь неё.',INVALID_PASSWORD:'Пароль должен содержать минимум 8 символов и не более 72 байт.',INVALID_URL:'Проверьте адрес ссылки.'};
       throw Error(messages[code]||'Не удалось выполнить операцию. Обновите список.');
     }
     return result;
@@ -67,6 +68,17 @@ const documentsHub=(()=>{
     const expiry=Math.min(...items.filter(r=>r.expires).map(r=>Date.parse(r.expires)));
     if(Number.isFinite(expiry))timer=setTimeout(()=>{clear();if(host()?.classList.contains('active'))open();},Math.max(500,expiry-Date.now()+200));
     draw();
+  }
+  // A failed list request does not mean that the preceding write failed.
+  async function afterSave(next=folder){
+    const token=session;
+    try{await refresh(next);}
+    catch{
+      if(token!==session)return;
+      items=[];
+      host().innerHTML='<div class="card">Изменения сохранены. Не удалось обновить список. <button class="action">Повторить обновление</button></div>';
+      host().querySelector('button').onclick=open;
+    }
   }
   async function open(){
     if(!tabAllowed('documents')||!current())return clear();
@@ -102,6 +114,7 @@ const documentsHub=(()=>{
       catch(err){form.querySelector('output').textContent=err.message;save.disabled=false;}
     };
     modal.showModal();
+    modal.querySelector('input')?.focus();
     return modal;
   }
   const password='<label>Пароль<input type="password" autocomplete="new-password" name="password" minlength="8" placeholder="Минимум 8 символов"></label>';
@@ -119,18 +132,23 @@ const documentsHub=(()=>{
     folder=id;filter='all';query='';draw();
   }
   const urlField='<label>Адрес<input type="url" required name="url" placeholder="https://docs.google.com/…"></label>';
+  function validate(values){
+    values.title=values.title.trim();
+    if(!values.title)throw Error('Укажите название');
+    if(values.url!==undefined){
+      let url;
+      try{url=new URL(values.url);}catch{throw Error('Проверьте адрес ссылки.');}
+      if(!['http:','https:'].includes(url.protocol)||url.username||url.password)throw Error('Нужна ссылка HTTP или HTTPS без пароля.');
+      values.url=url.href;
+    }
+  }
   function create(kind){
     const parent=folder;
     dialog(kind==='folder'?'Новая папка':'Добавить ссылку',nameInput('')+(kind==='link'?urlField:
       manager()?password+'<small>Оставьте пароль пустым для обычной папки.</small>':''),async values=>{
-      if(!values.title.trim())throw Error('Укажите название');
-      if(kind==='link'){
-        const url=new URL(values.url);
-        if(!['http:','https:'].includes(url.protocol)||url.username||url.password)throw Error('Нужна ссылка HTTP или HTTPS без пароля.');
-        values.url=url.href;
-      }
+      validate(values);
       await rpc('create',{kind,parent,...values});
-      query='';filter='all';await refresh(parent);
+      query='';filter='all';await afterSave(parent);
     },'Добавить');
   }
   function move(item){
@@ -145,7 +163,7 @@ const documentsHub=(()=>{
         const target=path(dest.id);
         if(path(item.parent).some(f=>f.protected&&!target.some(t=>t.id===f.id))&&!confirm('Объект выйдет из защищённой папки. Продолжить?'))return;
         await rpc('move',{id:item.id,parent:dest.id});
-        modal.close();await refresh();showToast('Перенесено в «'+dest.title+'»','success');
+        modal.close();await afterSave();showToast('Перенесено в «'+dest.title+'»','success');
       }));
     }
     if(!options.childElementCount)options.textContent='Создайте другую папку для переноса.';
@@ -154,45 +172,77 @@ const documentsHub=(()=>{
     const modal=dialog(item.title,'<div class="doc-options"></div>');
     const add=(name,action)=>modal.querySelector('.doc-options').append(button(name,()=>{modal.close();return action();}));
     const id=item.id;
+    if(item.pending){
+      add('Проверить загрузку',()=>refresh());
+      if((item.mine||manager())&&!uploading)add('Убрать незавершённую загрузку',async()=>{
+        if(!confirm('Убрать незавершённую загрузку «'+item.title+'»? Убедитесь, что передача файла не продолжается на другом устройстве.'))return;
+        await rpc('discard',{id});await afterSave();
+      });
+      return;
+    }
     if(item.locked){add('Открыть по паролю',()=>navigate(id));return;}
     if(item.kind==='link')add('Копировать ссылку',async()=>{await navigator.clipboard.writeText(item.url);showToast('Ссылка скопирована','success');});
     if(item.kind!=='folder'||manager()||item.mine)add('Переместить',()=>move(item));
-    if(item.mine||manager())add('Переименовать',()=>dialog('Переименовать',nameInput(item.title),async values=>{
-      if(!values.title.trim())throw Error('Укажите название');
-      await rpc('rename',{id,title:values.title});await refresh();
-    }));
+    if(item.mine||manager()){
+      const label=item.kind==='link'?'Изменить ссылку':'Переименовать';
+      add(label,()=>{
+        const editor=dialog(label,nameInput(item.title)+(item.kind==='link'?urlField:''),async values=>{
+          validate(values);
+          await rpc('rename',{id,...values});await afterSave();
+        });
+        if(item.kind==='link')editor.querySelector('[name=url]').value=item.url;
+      });
+    }
     if(manager()&&item.kind==='folder')add(item.protected?'Изменить пароль':'Установить пароль',()=>dialog('Защита папки',password+'<small>Пустое поле снимает защиту.</small>',async values=>{
       if(!values.password&&!confirm('Снять защиту с папки?'))return;
-      await rpc('password',{id,password:values.password});await refresh();
+      await rpc('password',{id,password:values.password});await afterSave();
     }));
     if(item.mine||manager())add('Убрать из документации',async()=>{
       if(!confirm('Убрать «'+item.title+'» из документации для всех?'))return;
-      await rpc('remove',{id});await refresh();
+      await rpc('remove',{id});await afterSave();
     });
   }
+  function progress(text=''){
+    const status=host()?.querySelector('.doc-progress');
+    if(status){status.textContent=text;status.hidden=!text;}
+    const button=host()?.querySelector('.doc-upload');
+    if(button)button.disabled=uploading;
+  }
   async function upload(files){
-    const parent=folder,who=account;
     if(!files.length)return;
-    const client=await initCloud();
+    if(uploading)return showToast('Дождитесь окончания загрузки','info');
+    const parent=folder,token=session;
     let done=0;
-    for(const file of files){
-      if(who!==account||!valid())return;
-      try{
-        if(file.size>52428800||!file.size||file.name.length>180)throw Error('Нужен непустой файл до 50 МБ с названием до 180 символов.');
-        const row=await rpc('create',{kind:'file',title:file.name,parent});
-        const {error}=await client.storage.from('rusich-docs').upload(row.key,file,{cacheControl:'0',upsert:false,contentType:'application/octet-stream'});
-        if(error)throw Error('Загрузка не удалась. Повторите попытку.');
-        done++;
-      }catch(e){showToast(file.name+' · '+e.message,'error');}
+    uploading=true;
+    progress('Подготовка файлов…');
+    try{
+      const client=await initCloud();
+      for(const [i,file] of files.entries()){
+        if(token!==session||!valid())return;
+        progress('Загрузка '+(i+1)+' из '+files.length+' · '+file.name);
+        try{
+          if(file.size>52428800||!file.size||file.name.length>180)throw Error('Нужен непустой файл до 50 МБ с названием до 180 символов.');
+          const row=await rpc('create',{kind:'file',title:file.name,parent});
+          const {error}=await client.storage.from('rusich-docs').upload(row.key,file,{cacheControl:'0',upsert:false,contentType:'application/octet-stream'});
+          if(error)throw Error('Проверьте загрузку в списке файлов.');
+          done++;
+        }catch(e){if(token===session)showToast(file.name+' · '+e.message,'error');}
+      }
+    }finally{
+      if(token===session){
+        uploading=false;
+        progress();
+        if(done)showToast('Загружено файлов — '+done,'success');
+        if(folder===parent){query='';filter='all';}
+        await afterSave();
+      }
     }
-    if(!valid()||who!==account)return;
-    if(done)showToast('Загружено файлов — '+done,'success');
-    query='';filter='all';await refresh();
   }
   async function download(row){
+    const token=session;
     const client=await initCloud();
     const {data:blob,error}=await client.storage.from('rusich-docs').download(row.key);
-    if(error||!valid())throw Error('Файл недоступен. Проверьте доступ к папке.');
+    if(error||!valid()||token!==session)throw Error('Файл недоступен. Проверьте доступ к папке.');
     const a=document.createElement('a');
     a.href=URL.createObjectURL(blob);a.download=row.title;a.click();
     setTimeout(()=>URL.revokeObjectURL(a.href),60000);
@@ -206,14 +256,15 @@ const documentsHub=(()=>{
       const [type,info]=classify(row);
       const line=document.createElement('div');line.className='doc-row';
       const link=row.kind==='link';
-      const main=link?document.createElement('a'):button('',()=>row.kind==='folder'?navigate(row.id):download(row));
+      if(row.pending)line.classList.add('doc-pending');
+      const main=link?document.createElement('a'):button('',()=>row.pending?actions(row):row.kind==='folder'?navigate(row.id):download(row));
       if(link){
         if(!/^https?:\/\//i.test(row.url))continue;
         main.href=row.url;main.target='_blank';main.rel='noopener noreferrer';
       }
       main.innerHTML='<span class="doc-icon '+type+'">'+icon(type)+(link?'<i>'+icon('link')+'</i>':'')+'</span><span><b></b><small></small></span>';
       main.querySelector('b').textContent=row.title;
-      main.querySelector('small').textContent=info+(query?' · '+titleOf(row.parent):'');
+      main.querySelector('small').textContent=(row.pending?'Загрузка не завершена':info)+(query?' · '+(path(row.parent).map(f=>f.title).join(' / ')||'Документация'):'');
       const more=button('•••',()=>actions(row),'doc-more');
       more.setAttribute('aria-label','Действия — '+row.title);
       line.append(main,more);area.append(line);
@@ -222,7 +273,7 @@ const documentsHub=(()=>{
   }
   function draw(){
     const panel=host();
-    panel.innerHTML='<section class="docs-panel"><nav aria-label="Путь к папке"></nav><div class="doc-tools"><input type="search" placeholder="Поиск по доступным папкам" aria-label="Поиск в документации"><input type="file" multiple hidden></div><div class="doc-filters"></div><div class="doc-list"></div></section>';
+    panel.innerHTML='<section class="docs-panel"><nav aria-label="Путь к папке"></nav><div class="doc-tools"><input type="search" placeholder="Поиск по доступным папкам" aria-label="Поиск в документации"><input type="file" multiple hidden></div><div class="doc-filters"></div><div class="doc-progress" role="status" hidden></div><div class="doc-list"></div></section>';
     const nav=panel.querySelector('nav'),tools=panel.querySelector('.doc-tools'),filters=panel.querySelector('.doc-filters');
     nav.append(button('Документация',()=>navigate(null)));
     for(const item of path(folder))nav.append(document.createTextNode(' / '),button(item.title,()=>navigate(item.id)));
@@ -237,6 +288,7 @@ const documentsHub=(()=>{
     }
     filters.append(button('Обновить',()=>refresh(),'doc-refresh'));
     if(items.some(row=>row.protected&&!row.locked))filters.append(button('Закрыть доступ',async()=>{await rpc('lock');clear();await open();}));
+    if(uploading)progress('Загрузка файлов…');
     panel.ondragover=e=>{e.preventDefault();};
     panel.ondrop=e=>{e.preventDefault();const files=Array.from(e.dataTransfer.files);run(()=>upload(files));};
     list();

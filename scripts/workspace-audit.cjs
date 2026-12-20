@@ -12,7 +12,10 @@ module.exports=async function checkWorkspace(page,width){
     window.initCloud=async()=>({
       rpc:async(name,{op,args})=>{
         if(name!=='rusich_documents')return {data:[]};
-        if(op==='list')return {data:structuredClone(rows)};
+        if(op==='list'){
+          if(window.failRead){window.failRead=false;return {error:{message:'offline'}};}
+          return {data:structuredClone(rows)};
+        }
         if(op==='create'){
           const row={...args,id:String(rows.length+1),mine:true,protected:!!args.password,locked:!!args.password};
           delete row.password;
@@ -22,9 +25,15 @@ module.exports=async function checkWorkspace(page,width){
         const item=rows.find(r=>r.id===args.id);
         if(op==='unlock')item.locked=false;
         if(op==='move')item.parent=args.parent;
+        if(op==='rename')Object.assign(item,args);
+        if(op==='discard')rows.splice(rows.indexOf(item),1);
         return {data:{}};
       },
-      storage:{from:()=>({upload:async()=>({})})}
+      storage:{from:()=>({upload:async key=>{
+        if(!window.failUpload)return {};
+        rows.find(row=>row.id===key).pending=true;
+        return {error:{message:'offline'}};
+      }})}
     });
     showMain('company');showCompanyTab('documents');
   });
@@ -56,5 +65,23 @@ module.exports=async function checkWorkspace(page,width){
   await doc.getByText('Отчёт WB').waitFor({state:'hidden'});
   await click('Планы');
   await doc.locator('a .sheet i').waitFor();
+  await doc.getByLabel('Действия — Отчёт WB').click();
+  await modal.getByText('Изменить ссылку').click();
+  await modal.locator('[name=url]').fill('https://docs.google.com/spreadsheets/d/revised');
+  await submit();
+  await doc.locator('a[href$="revised"]').waitFor();
+  await page.evaluate(()=>window.failRead=true);
+  await click('+ Папка');
+  await modal.locator('[name=title]').fill('Только одна');
+  await submit();
+  await click('Повторить обновление');
+  await doc.getByText('Только одна').waitFor();
+  assert.equal(await doc.getByText('Только одна').count(),1);
+  await page.evaluate(()=>window.failUpload=true);
+  await doc.locator('input[type=file]').setInputFiles({name:'Прервано.pdf',mimeType:'application/pdf',buffer:Buffer.from('fixture')});
+  await doc.locator('.doc-pending').waitFor();
+  await click('Прервано.pdf');
+  await modal.getByText('Убрать незавершённую загрузку').click();
+  await doc.locator('.doc-pending').waitFor({state:'detached'});
   await page.evaluate(()=>{documentsHub.clear();window.initCloud=window.fixtureCloud;showCompanyTab('calendar');});
 };

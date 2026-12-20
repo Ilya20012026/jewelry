@@ -335,6 +335,20 @@ const server = http.createServer((req, res) => {
         window.pinClient=window.initCloud;
         window.initCloud=async()=>({rpc:async(name,args)=>({data:args.pin?[args.msg_id]:[]})});
       });
+      await page.evaluate(()=>{
+        const pane=document.getElementById('chat_messages');
+        const start=Date.now()-120000;
+        for(let i=0;i<24;i++) data.messages.push({id:'qa-history-'+i,chat_id:_currentChatId,sender_id:'audit-user',sender_name:'Тест',text:'Сообщение '+i,created_at:new Date(start+i*1000).toISOString()});
+        renderChatMessages(_currentChatId);
+        pane.scrollTop=pane.scrollHeight;
+      });
+      await page.locator('#chat_messages').evaluate(el=>{el.scrollTop=0;});
+      await page.locator('#chat_latest').click();
+      assert.ok(await page.locator('#chat_messages').evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight<3));
+      await page.evaluate(()=>{
+        data.messages=data.messages.filter(m=>!String(m.id).startsWith('qa-history-'));
+        renderChatMessages(_currentChatId);
+      });
       await page.locator('#chat_messages .pin-toggle').last().click();
       await page.locator('#chat_pins:not([hidden])').waitFor();
       await page.locator('#chat_pins button').first().click();

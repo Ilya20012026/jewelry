@@ -612,7 +612,7 @@ function renderChatMessages(chatId) {
     const avatarHtml = senderEmp ? getAvatarHtml(senderEmp, 28) : getAvatarHtml({id: m.sender_id, name: m.sender_name || "—"}, 28);
     const replied = m.reply_to && messageById.get(String(m.reply_to));
     const quote = replied ? `<button type="button" class="chat-message-quote" data-id="${escapeHtml(String(replied.id))}" onclick="roomPins.jumpTo(this.dataset.id)"><b>${escapeHtml(replied.sender_name || 'Сотрудник')}</b><span>${escapeHtml((replied.text || replied.file_name || 'Вложение').slice(0, 120))}</span></button>` : '';
-    const waiting=isOwn&&chatAssistant.tag.test(m.text||'')&&!messageById.has('ai_'+m.id);
+    const waiting=isOwn&&(typeof tabAllowed!=='function'||tabAllowed('ai'))&&chatAssistant.tag.test(m.text||'')&&!messageById.has('ai_'+m.id);
     const retry=waiting?(pendingAssistant.has(m.id)?'<small class="chat-ai-status">'+escapeHtml(chatAssistant.name)+' готовит ответ…</small>':
       '<button class="chat-message-reply" type="button" data-id="'+escapeHtml(m.id)+'" onclick="askChatAssistant(this.dataset.id)">Повторить вопрос для @'+escapeHtml(chatAssistant.name)+'</button>'):'';
     const bot=m.sender_id==='rusich_ai'&&m.id==='ai_'+m.reply_to;
@@ -629,6 +629,7 @@ function renderChatMessages(chatId) {
     if(audio) button.replaceWith(audio);
   }
   el.scrollTop = keepScroll ? previousTop : el.scrollHeight;
+  if(typeof roomPins!=="undefined") roomPins.refreshJump();
   if (String(_currentChatId) === String(chatId)) markChatRead(chatId, messages);
 }
 function startChatReply(id) {

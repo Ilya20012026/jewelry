@@ -173,7 +173,10 @@
               </div></details>
             </header>
             <div id="chat_pins" hidden></div>
-            <div id="chat_messages" class="messenger-messages" aria-live="polite"></div>
+            <div class="history-viewport">
+              <div id="chat_messages" class="messenger-messages" aria-live="polite"></div>
+              <button id="chat_latest" type="button" hidden aria-label="Перейти к последним сообщениям" title="К последним сообщениям">↓</button>
+            </div>
             <button type="button" class="action" id="chat_mention_jump" hidden onclick="jumpToMention()"></button>
             <div id="chat_reply_preview" class="chat-reply-preview" hidden><span id="chat_reply_text"></span><button type="button" class="chat-list-action" onclick="cancelChatReply()" aria-label="Отменить ответ">×</button></div>
             <div id="chat_person_hints" hidden aria-label="Участники для упоминания"></div>
