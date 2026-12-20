@@ -435,3 +435,14 @@ table th { letter-spacing:.3px; }
 #product_modal .production-field input {width:100%!important}
 #active_batches .stage-info label {margin-top:8px}
 #active_batches .stage-info :is(select,input){width:100%;min-width:0;margin:0;box-sizing:border-box}
+
+#batch_return {box-sizing:border-box;overflow-wrap:anywhere;width:min(510px,calc(100vw - 20px));font-size:14px}
+#batch_return h3 {text-transform:none;letter-spacing:0;font-size:20px}
+#batch_return h4 {margin:18px 0 4px;color:#edb4bf}
+#batch_return .return-line {display:flex;justify-content:space-between;align-items:center;gap:12px;padding:9px 0;border-bottom:1px solid #ffffff20}
+#batch_return b {text-align:right;flex-shrink:0}
+#batch_return small {display:block;margin-top:3px;color:#c4c4ce;font-size:12px;font-weight:400}
+#batch_return footer {display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+#batch_return button {width:auto;min-height:44px;margin:0;padding:10px 12px;white-space:normal}
+#batch_return [hidden] {display:none!important}
+@media(max-width:500px){#batch_return button {width:100%}#active_batches .stage-title>div:has([onclick^="openBatchReturn"]) {grid-template-columns:1fr}}

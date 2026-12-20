@@ -168,6 +168,40 @@ const assert=require('node:assert/strict'),fs=require('node:fs');
      document.querySelectorAll('#done_batches button[onclick^="deleteBatch"]').length];
  });
  assert.deepEqual(removal,[0,0,0,0]);
+ await page.addScriptTag({path:'src/features/batch-return.js'});
+ await page.evaluate(()=>{
+   const b=structuredClone(data.batches[0]);
+   b.id='preview';b.finished=false;b.stage=8;b.totalCost=61;
+   b.stages[8]={done:false};data.batches.push(b);renderBatches();
+   window.calls=[];
+   window.initCloud=async()=>({rpc:async(method,args)=>{
+     calls.push([method,args.p_confirmation]);
+     if(args.p_confirmation==='checked')return {data:{cancelled:true,id:b.id}};
+     return {data:{id:b.id,product:b.productName,qty:b.qty,stage:b.stage,amount:b.totalCost,
+       confirmation:'checked',lines:[
+         {name:'Металл',unit:'г',qty:7,cost:7,before:13,after:20,unlimited:false},
+         {name:'Электроэнергия',unit:'кВт·ч',qty:6,cost:30,unlimited:true}
+       ]}};
+   }});
+   window.queueSync=async(state,readOnly)=>{
+     if(!readOnly||calls.at(-1)[1]!=='checked')throw Error('unexpected update');
+     state.batches=state.batches.filter(row=>row.id!==b.id);return {ok:true};
+   };
+ });
+ const startReturn=()=>page.locator('button[onclick^="openBatchReturn"]').click();
+ await startReturn();
+ const preview=page.locator('#batch_return');
+ await preview.locator('button.danger').waitFor();
+ assert.match(await preview.innerText(),/13 → 20 г/);
+ assert.ok(await preview.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+ await preview.locator('button').first().click();
+ await preview.waitFor({state:'detached'});
+ assert.equal(await page.evaluate(()=>calls.length),1);
+ await startReturn();
+ await preview.locator('button.danger').click();
+ await preview.waitFor({state:'detached'});
+ assert.deepEqual(await page.evaluate(()=>calls.map(c=>c[1])),[null,null,'checked']);
+ assert.equal(await page.locator('button[onclick^="openBatchReturn"]').count(),0);
  assert.deepEqual(errors,[]);
  console.log('Production forms passed');
  }finally{await browser.close()}

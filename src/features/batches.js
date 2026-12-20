@@ -658,7 +658,9 @@ function renderBatchCard(b) {
    <span style="display:flex;align-items:center;gap:10px;">${photoHtml}<span>Партия #${b.id} — ${escapeHtml(b.productName)} × ${b.qty} шт</span></span>
    <div style="display:flex;gap:6px;">
      <button class="action" onclick="openTaskChat('batch_${b.id}', 'Партия #${b.id} — ${escapeHtml(b.productName)}')">💬 Обсудить</button>
-     ${canDeleteBatch(b)?`<button class="action danger master-hidden" data-id="${escapeHtml(b.id)}" onclick="deleteBatch(this.dataset.id)">× Удалить партию</button>`:''}
+     ${canDeleteBatch(b)?`<button class="action danger master-hidden" data-id="${escapeHtml(b.id)}" onclick="deleteBatch(this.dataset.id)">× Удалить партию</button>`:
+       !b.finished && +b.stage>1 && +b.stage<=8 && getCurrentUser()?.role==='admin'?
+       `<button type="button" class="action danger" data-id="${escapeHtml(b.id)}" onclick="openBatchReturn(this.dataset.id)">Отменить с возвратом</button>`:''}
    </div>
  </div>
     ${progressHtml}
@@ -904,7 +906,7 @@ function renderBatches() {
     const period = group.date_start ? (group.date_end && group.date_end !== group.date_start ? group.date_start + " — " + group.date_end : group.date_start) : "—";
     const isCollapsed = !!group.collapsed;
 
-    html += `<div class="task-group"><div class="task-group-header"><div class="task-group-title">📦 ПРОИЗВОДСТВЕННОЕ ЗАДАНИЕ ${escapeHtml(title)}</div><div class="task-group-meta">Ответственный: ${escapeHtml(responsible)}</div><div class="task-group-meta">Срок: ${escapeHtml(period)}</div><div class="row" style="margin-top:8px"><button class="action" onclick="toggleGroupCollapsed('${gid}')">${isCollapsed ? "▸ РАСКРЫТЬ" : "▾ СВЕРНУТЬ"}</button><button class="action ok" onclick="finishGroup('${gid}')">✔ Завершить задание</button>${items.every(canDeleteBatch)?`<button class="action danger master-hidden" data-id="${escapeHtml(gid)}" onclick="deleteGroup(this.dataset.id)">× Удалить задание</button>`:'<small class="master-hidden">Задание содержит начатые партии. Удалить можно только незапущенные.</small>'}</div></div>`;
+    html += `<div class="task-group"><div class="task-group-header"><div class="task-group-title">📦 ПРОИЗВОДСТВЕННОЕ ЗАДАНИЕ ${escapeHtml(title)}</div><div class="task-group-meta">Ответственный: ${escapeHtml(responsible)}</div><div class="task-group-meta">Срок: ${escapeHtml(period)}</div><div class="row" style="margin-top:8px"><button class="action" onclick="toggleGroupCollapsed('${gid}')">${isCollapsed ? "▸ РАСКРЫТЬ" : "▾ СВЕРНУТЬ"}</button><button class="action ok" onclick="finishGroup('${gid}')">✔ Завершить задание</button>${items.every(canDeleteBatch)?`<button class="action danger master-hidden" data-id="${escapeHtml(gid)}" onclick="deleteGroup(this.dataset.id)">× Удалить задание</button>`:'<small class="master-hidden">Начатую партию можно отменить с возвратом до выпуска на склад.</small>'}</div></div>`;
     if (!isCollapsed) { html += `<div class="task-group-body">`; items.forEach(b => { html += renderBatchCard(b); }); html += `</div>`; }
     html += `</div>`;
   });

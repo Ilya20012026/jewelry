@@ -43,6 +43,7 @@
     'src/features/marketplace-details.js',
     'src/features/supplies.js',
     'src/features/production-preview.js',
+    'src/features/batch-return.js',
     'src/features/shift-actions.js',
     'src/features/startup.js',
   ];
