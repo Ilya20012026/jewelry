@@ -484,7 +484,7 @@ function planSync(local, cloud, markers, downloadOnly) {
         }
         const missing = {materials:['lastAddedQty'],stock:['remainingValue','lastReceiptQty'],
           batches:['fromTaskId'],tasks:['wbOrderId'],archive:['wbOrderId'],
-          supplies:['wbOrderId','wbOrderKey','wbArticle','wbNmId','wbCurrencyCode','wbPrice','shippedAt']};
+          supplies:['wbOrderId','wbOrderKey','wbArticle','wbNmId','wbCurrencyCode','wbPrice','shippedAt','carrier_id','carrier_name','carrier_phone','carrier_contact','arrival_date','transport_cost','goods_cost']};
         const restored = {...server};
         for (const field of missing[t] || []) {
           if (current[field] == null || server[field] != null) continue;

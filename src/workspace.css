@@ -360,6 +360,14 @@ table th { letter-spacing:.3px; }
 .chat-message-reply { display:block;margin:5px 0 0;padding:0;border:0;background:transparent;color:#cda2ac;font-size:10px;cursor:pointer; }
 
 /* Production workbench */
+.transport-fields {margin:16px 0 0;padding:14px;min-width:0;border:1px solid var(--line);border-radius:14px;background:#ffffff03}
+.transport-fields legend {font-size:14px;font-weight:650;padding:0 6px}
+.transport-fields small {display:block;margin-top:12px;line-height:1.45;color:var(--muted)}
+.transport-fields small.invalid {color:#ff8792}
+.transport-contact {margin-top:12px;overflow-wrap:anywhere;font-size:13px}
+.transport-contact a,.transport-summary a {color:inherit;text-decoration:underline;text-underline-offset:3px}
+.transport-summary {display:flex;flex-wrap:wrap;gap:8px 18px;font-size:13px;margin:10px 0;overflow-wrap:anywhere}
+.transport-summary small {display:block;font-size:11px;opacity:.76;margin-bottom:3px}
 #app_main .production-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(185px,100%),1fr));gap:12px;align-items:end}
 .production-field,#active_batches label {display:grid;gap:6px;min-width:0;color:#c5c6cf;font-size:13px;font-weight:500}
 .production-field :is(input,select),.norm-grid :is(input,select),#active_batches .row :is(input,select) {width:100%!important;min-width:0!important;max-width:100%;margin:0;box-sizing:border-box;min-height:42px}

@@ -36,6 +36,7 @@ function createAppContext(data, fields = {}) {
     },
     document: {
       getElementById(id) {
+        if(id==='sup_carrier') return null;
         if (!elements.has(id)) elements.set(id, { value: '', innerHTML: '', textContent: '', style: {}, files: [] });
         const element = elements.get(id);
         if (Object.hasOwn(fields, id)) element.value = fields[id];
@@ -147,6 +148,36 @@ test('flask completion is atomic when water is insufficient', () => {
   assert.equal(materials[1].stock, 2);
   assert.equal(batch.stage, 2);
   assert.equal(batch.stageCosts[2], undefined);
+});
+
+test('carrier snapshot, calendar and freight stay separate from inventory across lots',()=>{
+  const carrier={id:7,name:'ТК',contact_person:'Ольга',phone:'+7 999 1234567'};
+  const data={contractors:[carrier],employees:[],supplies:[],tasks:[],archive:[],chats:[],stock:[
+    {id:'a',batchId:'A',productName:'Крест',remaining:3,remainingValue:100,costPerUnit:33.333333},
+    {id:'b',batchId:'B',productName:'Кольцо',remaining:1,costPerUnit:10}
+  ]};
+  const c=createAppContext(data);
+  loadFeature(c,'supplies.js');
+  const date='2026-12-24';
+  assert.throws(()=>c.supplyTransport(date,7,'2026-12-23'),/раньше/);
+  assert.throws(()=>c.supplyTransport(date,9),/не найден/);
+  for(const amount of ['-2','1.123','12 34','NaN'])assert.throws(()=>c.supplyFreight(amount));
+  assert.equal(c.supplyFreight('0'),0);
+  assert.equal(c.supplyFreight(''),null);
+  const s=c.recordSupply({title:'WB FBO',date,arrival_date:'2026-12-28',carrier_id:'7',
+    transport_cost:'1 250,50',counterparty:{id:1,name:'WB'},items:['a','a','b'].map(stockId=>({stockId,qty:1}))});
+  carrier.phone='';
+  assert.equal(s.carrier_phone,'+7 999 1234567');
+  assert.equal(s.carrier_contact,'Ольга');
+  assert.equal(s.counterparty_name,'WB');
+  assert.equal(data.tasks[0].date_end,'2026-12-28');
+  assert.equal(c.plannedSupplyCost(s.items),76.67);
+  assert.equal(data.stock[0].remainingValue,100);
+  c.finishSupply(s.id);
+  assert.equal(s.goods_cost,76.67);
+  assert.equal(s.items[2].batchId,'B');
+  assert.equal(data.stock[0].remainingValue,33.33);
+  assert.match(c.supplyTransportSummary(s),/1\s327,17/);
 });
 
 test('supply completion aggregates duplicate rows, preserves final-unit cost, and writes a ledger row', () => {

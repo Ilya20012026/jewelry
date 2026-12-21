@@ -129,11 +129,21 @@
         <div style="padding: 0 24px 24px 24px; border-top: 1px solid var(--border-light);">
           <div class="row">
             <input id="sup_title" placeholder="Название поставки" style="flex:1;">
-            <input id="sup_date" type="date">
             <select id="sup_category" onchange="loadContractorsToSupplySelect(this.value)"></select>
             <select id="sup_counterparty"></select>
             <select id="sup_responsible"></select>
           </div>
+          <fieldset class="transport-fields">
+            <legend>Доставка</legend>
+            <div class="production-grid">
+              <label class="production-field">Дата отгрузки<input id="sup_date" type="date" min="1000-01-01" max="9999-12-31"></label>
+              <label class="production-field">Транспортная компания<select id="sup_carrier" onchange="showSupplyCarrier()"><option value="">Без ТК</option></select></label>
+              <label class="production-field">Дата прибытия на склад<input id="sup_arrival" type="date" max="9999-12-31"></label>
+              <label class="production-field">Стоимость ТК, ₽<input id="sup_freight" inputmode="decimal" placeholder="Не указана" maxlength="20"></label>
+            </div>
+            <div class="transport-contact" id="sup_contact" hidden></div>
+            <small id="sup_delivery_hint" aria-live="polite">Если дата отгрузки не указана, используем сегодняшний день.</small>
+          </fieldset>
           <div style="margin-top:16px; padding:16px; background:rgba(255,255,255,0.03); border-radius:var(--r-md);">
             <b style="font-size:12px; text-transform:uppercase; letter-spacing:1px; color:rgba(255,255,255,0.6);">Товары в поставке:</b>
             <div id="supply_items_rows" style="margin-top:12px;">

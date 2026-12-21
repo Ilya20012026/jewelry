@@ -179,10 +179,125 @@ async function uploadSupplyPhotos(input) {
   showToast(`✅ Загружено фото: ${urls.length}`, "success");
 }
 
+function allocateSupplyItems(archiveItems,requestedByStock){
+  const allocations = new Map();
+  for (const item of archiveItems) {
+    const key = String(item.stockItemId);
+    let allocation = allocations.get(key);
+    if (!allocation) {
+      const stockItem = requestedByStock.get(key)?.stockItem;
+      if (!stockItem) return null;
+      const value = RusichAccounting.remainingInventoryValue(stockItem.remaining, stockItem.costPerUnit, stockItem.remainingValue);
+      if (value === null) return null;
+      allocation = { remaining: +stockItem.remaining, value };
+    }
+    const cost = RusichAccounting.allocateInventoryCost(allocation.remaining, allocation.value, item.qty);
+    if (cost === null) return null;
+    item.cost = cost;
+    allocation.remaining = RusichAccounting.roundQuantity(allocation.remaining - item.qty, 3);
+    allocation.value = RusichAccounting.roundMoney(allocation.value - cost);
+    allocations.set(key, allocation);
+  }
+
+  return allocations;
+}
+
+function plannedSupplyCost(items){
+  if(!items?.length)return null;
+  const rows=items.map(i=>({stockItemId:i.stockId,qty:Number(i.qty)}));
+  if(rows.some(r=>!Number.isSafeInteger(r.qty)||r.qty<=0))return null;
+  const stock=new Map((data.stock||[]).map(r=>[String(r.id),{stockItem:r}]));
+  if(!allocateSupplyItems(rows,stock))return null;
+  return RusichAccounting.sumMoney(rows.map(r=>r.cost));
+}
+
+function supplyMoney(n){
+  return Number(n).toLocaleString('ru-RU',{maximumFractionDigits:2})+' ₽';
+}
+
+function carrierOptions(){
+  const categories=new Map((data.contractor_categories||[]).map(c=>[String(c.id),c.name]));
+  return (data.contractors||[]).map(c=>({...c,group:categories.get(String(c.category_id))||'Без категории'}))
+    .sort((a,b)=>Number(/^(тк(?:\s|$)|транспорт|перевоз)/i.test(b.group))-Number(/^(тк(?:\s|$)|транспорт|перевоз)/i.test(a.group))||
+      a.group.localeCompare(b.group,'ru')||a.name.localeCompare(b.name,'ru'));
+}
+function carrierPhone(value){
+  const number=String(value||'').replace(/[^+0-9]/g,'');
+  return /^\+?\d{5,15}$/.test(number)?'<a onclick="event.stopPropagation()" href="tel:'+number+'">'+escapeHtml(value)+'</a>':escapeHtml(value||'Телефон не указан');
+}
+function showSupplyCarrier(){
+  const contact=document.getElementById('sup_contact');
+  if(!contact)return;
+  const id=document.getElementById('sup_carrier').value;
+  const c=(data.contractors||[]).find(r=>String(r.id)===id);
+  contact.hidden=!id;
+  contact.innerHTML=c?[escapeHtml(c.contact_person||''),carrierPhone(c.phone)].filter(Boolean).join(' · '):'Проверьте перевозчика в разделе «Контрагенты».';
+}
+function renderSupplyCarriers(){
+  const select=document.getElementById('sup_carrier');
+  if(!select)return;
+  const selected=select.value;
+  select.replaceChildren(new Option('Без ТК',''));
+  let group;
+  for(const c of carrierOptions()){
+    if(!group||group.label!==c.group){
+      group=document.createElement('optgroup');group.label=c.group;select.append(group);
+    }
+    group.append(new Option(c.name,String(c.id)));
+  }
+  if(selected && !Array.from(select.options).some(o=>o.value===selected))select.add(new Option('Выберите ТК заново',selected));
+  select.value=selected;
+  showSupplyCarrier();
+}
+
+function supplyTransport(date,carrierId='',arrival='',freight='') {
+  const valid=d=>/^\d{4}-\d{2}-\d{2}$/.test(d) && d>='1000-01-01' &&
+    Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10)===d;
+  if(!valid(date)) throw Error('Проверьте дату отгрузки.');
+  if(arrival && !valid(arrival)) throw Error('Проверьте дату прибытия на склад.');
+  if(arrival && arrival<date) throw Error('Прибытие на склад не может быть раньше отгрузки.');
+  const c=carrierId?(data.contractors||[]).find(r=>String(r.id)===String(carrierId)):null;
+  if(carrierId&&!c)throw Error('Перевозчик не найден. Выберите ТК заново.');
+  return {carrier_id:c?String(c.id):null,carrier_name:c?.name||null,carrier_phone:c?.phone||null,
+    carrier_contact:c?.contact_person||null,arrival_date:arrival||null,transport_cost:supplyFreight(freight)};
+}
+
+function supplyFreight(freight){
+  const raw=String(freight??'').trim();
+  if(raw && !/^(?:\d{1,10}|\d{1,3}(?:[ \u00a0\u202f]\d{3}){1,3})(?:[.,]\d{1,2})?$/.test(raw))
+    throw Error('Укажите стоимость ТК в рублях без минуса, например 1 250,50.');
+  const amount=raw?Number(raw.replace(/\s/g,'').replace(',','.')):null;
+  if(amount>9999999999.99) throw Error('Стоимость ТК превышает допустимую сумму.');
+  return amount;
+}
+
+function supplyTransportSummary(s){
+  if(s.wbOrderId)return '';
+  const short=d=>d?String(d).split('-').reverse().join('.'):'—';
+  const fields=[['Отгрузка',short(s.date)],['ТК',s.carrier_name],['Прибытие на склад',s.arrival_date && short(s.arrival_date)],
+    ['Контакт',s.carrier_contact],['Телефон',s.carrier_phone],
+    ['Стоимость ТК',s.transport_cost==null?(s.carrier_name?'Не указана':null):supplyMoney(s.transport_cost)]];
+  const final=s.status==='done';
+  const cost=final?s.goods_cost:plannedSupplyCost(s.items);
+  if(cost!=null){
+    fields.push(['Изделия',supplyMoney(cost)]);
+    if(s.transport_cost!=null)fields.push([final?'Итого с доставкой':'План с доставкой',supplyMoney(RusichAccounting.sumMoney([cost,s.transport_cost]))]);
+  }
+  return '<span class="transport-summary">'+fields.filter(([,v])=>v).map(([label,v])=>
+    '<span><small>'+label+'</small>'+(label==='Телефон'?carrierPhone(v):escapeHtml(v))+'</span>').join('')+'</span>';
+}
+
 async function addSupply() {
   if (supplyPdfBusy) return alert("Дождитесь загрузки PDF");
   const title = document.getElementById("sup_title").value.trim();
   const date = document.getElementById("sup_date").value || localDateKey();
+  const arrival=document.getElementById('sup_arrival');
+  if(document.getElementById('sup_date').validity?.badInput || arrival?.validity?.badInput)
+    return alert('Заполните дату полностью.');
+  let delivery;
+  try {
+    delivery=supplyTransport(date,document.getElementById('sup_carrier')?.value,arrival?.value,document.getElementById('sup_freight')?.value);
+  } catch(error){return alert(error.message)}
   const counterpartyId = document.getElementById("sup_counterparty").value;
   const responsible = document.getElementById("sup_responsible") ? document.getElementById("sup_responsible").value : "";
 
@@ -218,7 +333,12 @@ async function addSupply() {
     requested.set(item.stockId,need);
   }
 
-  recordSupply({title,date,counterparty,responsible,items,pdf:_pendingSupplyPdf,photos:_pendingSupplyPhotos});
+  recordSupply({title,date,...delivery,counterparty,responsible,items,pdf:_pendingSupplyPdf,photos:_pendingSupplyPhotos});
+  for(const id of ['sup_date','sup_carrier','sup_arrival','sup_freight']){
+    const field=document.getElementById(id);
+    if(field)field.value='';
+  }
+  arrival?.dispatchEvent?.(new Event('input',{bubbles:true}));
   document.getElementById("sup_title").value = "";
   document.getElementById("sup_counterparty").value = "";
   document.getElementById("sup_pdf").value = "";
@@ -233,12 +353,14 @@ async function addSupply() {
   showToast("✅ Поставка создана", "success");
 }
 
-function recordSupply({title,date,counterparty,responsible,items,pdf,photos=[]}) {
+function recordSupply({title,date,carrier_id,arrival_date,transport_cost,counterparty,responsible,items,pdf,photos=[]}) {
+  const delivery=supplyTransport(date,carrier_id,arrival_date,transport_cost);
   data.supplies = data.supplies || [];
   const newSupply = {
     id: uid(),
     title,
     date,
+    ...delivery,
     counterparty_id: String(counterparty.id),
     counterparty_name: counterparty.name,
     responsible: responsible,
@@ -274,9 +396,10 @@ function recordSupply({title,date,counterparty,responsible,items,pdf,photos=[]})
     type: "supply_task",
     title: "Поставка: " + title,
     date_start: date,
-    date_end: date,
+    date_end: delivery.arrival_date || date,
     responsible: responsible,
-    note: "Контрагент: " + counterparty.name + " | Товаров: " + items.length,
+    note: "Контрагент: " + counterparty.name + " | Товаров: " + items.length +
+      (delivery.carrier_name ? " | ТК: "+delivery.carrier_name : ""),
     done: false,
     supplyId: newSupply.id,
     updatedAt: new Date().toISOString()
@@ -304,6 +427,7 @@ async function loadCategoriesToSupplySelect() {
     // Сохраняем категории в локальные данные
     if (categories) {
       data.contractor_categories = categories;
+      renderSupplyCarriers();
     }
 
     const currentValue = select.value;
@@ -349,6 +473,7 @@ async function loadContractorsToSupplySelect(categoryId) {
     const directory = new Map((data.contractors || []).map(c => [String(c.id), c]));
     for (const row of contractors || []) directory.set(String(row.id), row);
     data.contractors = [...directory.values()];
+    renderSupplyCarriers();
     select.innerHTML = '<option value="">— Контрагент —</option>' +
       (contractors || []).map(c =>
         `<option value="${c.id}">${escapeHtml(c.name)}</option>`
@@ -433,6 +558,7 @@ function deleteSupply(id) {
 }
 
 function renderSupplies() {
+  renderSupplyCarriers();
   const listEl = document.getElementById("supplies_active_list");
   if (!listEl) return;
   renderSupplyStockSelect();
@@ -463,7 +589,8 @@ function renderSupplies() {
         <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px;">
           <div>
             <h4 style="margin:0 0 4px 0; color: #09090b;">${escapeHtml(s.title)}</h4>
-            <div style="font-size:12px; color:#666; margin-bottom:8px; color: #09090b;">${s.date} • ${escapeHtml(counterpartyName)} ${s.responsible ? '• Отв: ' + escapeHtml(s.responsible) : ''}</div>
+            <div style="font-size:12px; color:#666; margin-bottom:8px; color: #09090b;">${s.wbOrderId ? escapeHtml(s.date)+' • ' : ''}${escapeHtml(counterpartyName)} ${s.responsible ? '• Отв: ' + escapeHtml(s.responsible) : ''}</div>
+            ${supplyTransportSummary(s)}
             <div style="font-size:13px; margin-bottom:8px; color: #09090b;">
               <b>Состав:</b> ${(s.items || []).map(i => `${escapeHtml(RusichAccounting.lotLabel(data,data.stock.find(row=>String(row.id)===String(i.stockId))||i))} × ${i.qty}`).join(', ')}
             </div>
@@ -506,7 +633,8 @@ function renderSupplies() {
       return `
       <div data-supply-id="${escapeHtml(String(s.id))}" style="padding:8px; border-bottom:1px solid #eee; font-size:13px; display:flex; align-items:center; justify-content:space-between; cursor:pointer;" onclick="openArchivedSupply('${s.id}')">
         <span>
-          ${s.status==='cancelled'?'Отменено · ':''}<s>${escapeHtml(s.title)}</s> — ${s.date} — ${escapeHtml(counterpartyName)} — ${(s.items||[]).map(i=>i.qty).reduce((a,b)=>a+b,0)} шт
+          ${s.status==='cancelled'?'Отменено · ':''}<s>${escapeHtml(s.title)}</s> — ${s.wbOrderId ? escapeHtml(s.date)+' — ' : ''}${escapeHtml(counterpartyName)} — ${(s.items||[]).map(i=>i.qty).reduce((a,b)=>a+b,0)} шт
+          ${supplyTransportSummary(s)}
         </span>
         <button class="action danger master-hidden" style="padding:2px 6px; font-size:10px; margin-left:10px;" onclick="event.stopPropagation(); deleteSupply('${s.id}')">×</button>
       </div>`;
@@ -648,7 +776,7 @@ function openArchivedSupply(supplyId) {
 
   const itemsHtml = (s.items || []).map(item => `
     <div style="padding:4px 0; border-bottom:1px solid #f0f0f0;">
-      ${escapeHtml(item.productName)} × ${item.qty} шт
+      ${escapeHtml(item.productName)} × ${item.qty} шт${item.batchId!=null?" · партия "+escapeHtml(String(item.batchId)):""}${item.cost!=null?" · "+supplyMoney(item.cost):""}
     </div>
   `).join("");
 
@@ -664,7 +792,7 @@ function openArchivedSupply(supplyId) {
   document.getElementById("archived_supply_content").innerHTML = `
     <div style="line-height:1.6;">
       <div><strong>Название:</strong> ${escapeHtml(s.title)}</div>
-      <div><strong>Дата:</strong> ${escapeHtml(s.date)}</div>
+      ${s.wbOrderId ? '<div><strong>Дата:</strong> '+escapeHtml(s.date)+'</div>' : supplyTransportSummary(s)}
       <div><strong>Статус:</strong> Завершено</div>
       <div><strong>Контрагент:</strong> ${escapeHtml(counterpartyName)}</div>
       ${counterpartyDetails}
@@ -739,26 +867,16 @@ function finishSupply(id) {
   }
 
   if (!s.wbOrderId && !fbsAllows(requestedByStock.values())) return;
-  const allocations = new Map();
-  for (const item of archiveItems) {
-    const key = String(item.stockItemId);
-    let allocation = allocations.get(key);
-    if (!allocation) {
-      const stockItem = requestedByStock.get(key).stockItem;
-      const value = RusichAccounting.remainingInventoryValue(stockItem.remaining, stockItem.costPerUnit, stockItem.remainingValue);
-      if (value === null) return alert("Не удалось проверить себестоимость складской позиции. Остатки не изменены.");
-      allocation = { remaining: +stockItem.remaining, value };
-    }
-    const cost = RusichAccounting.allocateInventoryCost(allocation.remaining, allocation.value, item.qty);
-    if (cost === null) return alert("Не удалось распределить себестоимость поставки. Остатки не изменены.");
-    item.cost = cost;
-    allocation.remaining = RusichAccounting.roundQuantity(allocation.remaining - item.qty, 3);
-    allocation.value = RusichAccounting.roundMoney(allocation.value - cost);
-    allocations.set(key, allocation);
+  const allocations = allocateSupplyItems(archiveItems,requestedByStock);
+  if (!allocations) return alert('Не удалось распределить себестоимость поставки. Остатки не изменены.');
+  const goodsCost=RusichAccounting.sumMoney(archiveItems.map(i=>i.cost));
+  const totals=['Изделия · '+supplyMoney(goodsCost)];
+  if(!s.wbOrderId && s.transport_cost!=null) {
+    totals.push('Доставка · '+supplyMoney(s.transport_cost),'Себестоимость с доставкой · '+supplyMoney(RusichAccounting.sumMoney([goodsCost,s.transport_cost])));
   }
 
   const details=[...requestedByStock.values()].map(({stockItem:r,qty})=>RusichAccounting.lotLabel(data,r)+' · '+r.batchId+' · '+r.remaining+' → '+(r.remaining-qty)+' шт.');
-  if (!confirm(['Списать со склада готовой продукции?',...details,'Себестоимость · '+RusichAccounting.sumMoney(archiveItems.map(i=>i.cost))+' ₽'].join('\n'))) return;
+  if (!confirm(['Списать со склада готовой продукции?',...details,...totals].join('\n'))) return;
 
   const now = new Date();
   const dateIso = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, "0"), String(now.getDate()).padStart(2, "0")].join("-");
@@ -774,6 +892,10 @@ function finishSupply(id) {
   }
 
   if (s.wbOrderId) s.shippedAt=now.toISOString();
+  else {
+    s.goods_cost=goodsCost;
+    s.items=s.items.map((row,i)=>({...row,batchId:archiveItems[i].batchId,cost:archiveItems[i].cost}));
+  }
   s.status = 'done';
   s.updatedAt = new Date().toISOString();
 

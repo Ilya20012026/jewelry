@@ -353,10 +353,18 @@
       if(!rows.length) return stop(supply?'На складе РУСИЧЪ нет готовых изделий для поставки. Сначала оприходуйте изделия или завершите партию. Остатки WB сюда не входят.':'Сначала добавьте изделие в каталог.',supply?'stock':'products');
       if(supply&&!data.contractors?.length) return stop('Для поставки нужен контрагент. Добавьте его в справочник.','contractors');
       const title=field('Название','text',afterColon||quoted||titles[kind]);title.maxLength=160;
-      const date=field(supply?'Дата поставки':'Дата начала','date',assistantDay(q));
-      const partner=supply&&choose('Контрагент',data.contractors,name,r=>mentioned(r.name));
+      const date=field(supply?'Дата отгрузки':'Дата начала','date',assistantDay(q));
+      const partner=supply&&choose('Получатель',data.contractors,name,r=>mentioned(r.name));
       const employee=choose('Ответственный (необязательно)',data.employees||[],name,r=>mentioned(r.name));
       employee.required=false;
+      const carrier=supply&&choose('Транспортная компания',carrierOptions(),r=>r.group+' · '+r.name);
+      const arrival=supply&&field('Прибытие на склад','date');
+      const freight=supply&&field('Стоимость ТК, ₽','text');
+      if(supply){
+        carrier.required=arrival.required=freight.required=false;
+        carrier.options[0].textContent='Без ТК';
+        freight.inputMode='decimal';
+      }
       const product=r=>supply?(data.products||[]).find(p=>r.productId!=null?String(p.id)===String(r.productId):p.name===r.productName):r;
       const label=r=>[product(r)?.article,supply?r.productName:r.name,supply?'партия '+(r.batchId||'—')+' · '+r.remaining+' шт.':''].filter(Boolean).join(' · ');
       const items=el('div');form.append(items);
@@ -388,6 +396,7 @@
         });
         const params={title:title.value.trim(),responsible,items:list};
         if(!params.title||!date.value) throw Error('Укажите название и дату.');
+        if(supply) Object.assign(params,supplyTransport(date.value,carrier.value,arrival.value,freight.value));
         return supply?()=>write(()=>recordSupply({...params,date:date.value,counterparty}),renderSupplies,'Поставка создана.','supplies'):
           ()=>write(()=>recordProduction({...params,dateStart:date.value,dateEnd:date.value}),renderBatches,'Производственное задание создано.','batches');
       };

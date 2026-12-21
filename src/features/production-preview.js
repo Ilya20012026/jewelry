@@ -15,10 +15,27 @@
     if(!el){el=document.createElement('div');el.className='production-preview';el.setAttribute('aria-live','polite');parent.append(el)}
     el.innerHTML=html;el.hidden=!html;
   }
-  for(const [id,title] of Object.entries({c_name:'Цикл',c_hours:'Время, ч',c_kw:'Мощность, кВт',c_energy_mat:'Электроэнергия',o_name:'Опока',o_mass:'Формомасса, г',o_water:'Вода, мл',o_gating:'Литник, г',o_mass_mat_sel:'Материал формы',o_water_mat_sel:'Материал воды',sup_title:'Поставка',sup_date:'Дата отгрузки',sup_category:'Категория',sup_counterparty:'Контрагент',sup_responsible:'Ответственный',b_title:'Задание',b_type:'Тип',b_responsible:'Ответственный',b_date_start:'Начало',b_date_end:'Окончание',b_note:'Комментарий'})){
+  for(const [id,title] of Object.entries({c_name:'Цикл',c_hours:'Время, ч',c_kw:'Мощность, кВт',c_energy_mat:'Электроэнергия',o_name:'Опока',o_mass:'Формомасса, г',o_water:'Вода, мл',o_gating:'Литник, г',o_mass_mat_sel:'Материал формы',o_water_mat_sel:'Материал воды',sup_title:'Поставка',sup_category:'Категория',sup_counterparty:'Получатель',sup_responsible:'Ответственный',b_title:'Задание',b_type:'Тип',b_responsible:'Ответственный',b_date_start:'Начало',b_date_end:'Окончание',b_note:'Комментарий'})){
     const field=by(id);if(!field) continue;
     const label=document.createElement('label');label.className='production-field';label.textContent=title;
     field.before(label);label.append(field);label.closest('.row')?.classList.add('production-grid');
+  }
+  const dispatch=by('sup_date'),arrival=by('sup_arrival');
+  if(dispatch && arrival){
+    function previewDelivery(){
+      const start=dispatch.value || localDateKey();
+      arrival.min=start;
+      const days=(Date.parse(arrival.value)-Date.parse(start))/86400000;
+      const hint=by('sup_delivery_hint');
+      hint.classList.toggle('invalid',days<0);
+      hint.textContent=days<0?'Прибытие не может быть раньше отгрузки.':
+        (dispatch.value?'':'Отгрузка сегодня. ')+(Number.isFinite(days)?
+          (days===0?'Прибытие в день отгрузки.':'В пути · '+days+' дн.'):'Дату прибытия и стоимость можно указать, если они известны.');
+    }
+    dispatch.addEventListener('input',previewDelivery);
+    arrival.addEventListener('input',previewDelivery);
+    previewDelivery();
+    by('sup_freight')?.addEventListener('input',()=>preview(by('supply_items_rows')));
   }
   for(const id of ['n_wax','edit_n_wax','c_table','o_table']){
     const table=by(id)?.closest('table');if(!table) continue;
@@ -57,6 +74,14 @@
         const value=RusichAccounting.remainingInventoryValue(lot.remaining,lot.costPerUnit,lot.remainingValue);
         const cost=Number.isSafeInteger(n)&&n>0&&n<=lot.remaining&&value!=null?RusichAccounting.allocateInventoryCost(lot.remaining,value,n):null;
         lines.push('<div class="'+(cost==null?'plan-short':'')+'"><span>'+escapeHtml(RusichAccounting.lotLabel(data,lot))+' · '+escapeHtml(lot.batchId)+'</span><b>'+lot.remaining+' → '+(lot.remaining-n)+' шт. · '+(cost==null?'Проверьте количество':fmt(cost)+' ₽')+'</b></div>');
+      }
+      if(lines.length){
+        try {
+          const freight=supplyFreight(by('sup_freight')?.value);
+          const items=Array.from(container.querySelectorAll('.supply-item-row'),row=>({stockId:row.querySelector('select').value,qty:Number(row.querySelector('input').value)}));
+          const total=plannedSupplyCost(items);
+          if(total!=null)lines.push('<div><span>Изделия · '+supplyMoney(total)+'</span><b>'+ (freight==null?'Доставка не указана':'С доставкой · '+supplyMoney(RusichAccounting.sumMoney([total,freight])))+'</b></div>');
+        }catch(error){lines.push('<div class="plan-short">'+escapeHtml(error.message)+'</div>')}
       }
       output(container,lines.length?'<div class="batch-plan"><strong>Остаток после поставки · себестоимость</strong>'+lines.join('')+'</div>':'');
     }
