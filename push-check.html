@@ -15,11 +15,13 @@ footer{display:flex;gap:8px;flex-wrap:wrap}button,a{border:0;border-radius:10px;
 <h1>Проверка уведомлений</h1>
 <dl id="facts"></dl>
 <p role="status" id="result"></p>
-<footer><button id="retry">Повторить</button><a href="./">Открыть РУСИЧЪ</a></footer>
-<p>Проверка не меняет разрешения и подписки. Результат виден только на этом экране.</p>
+<p role="status" id="answer" hidden></p>
+<footer><button id="ask" hidden>Запросить разрешение</button><button id="retry" style="background:#393b45">Проверить ещё раз</button><a href="./">Открыть РУСИЧЪ</a></footer>
+<p>Запрос откроется только по нажатию. Проверка не создаёт подписку и не отправляет результаты на сервер.</p>
 </main>
 <script>
 const facts=document.getElementById('facts'),result=document.getElementById('result'),retry=document.getElementById('retry');
+const ask=document.getElementById('ask'),answer=document.getElementById('answer');
 function row(title,value,ok){
   const group=document.createElement('div'),term=document.createElement('dt'),description=document.createElement('dd');
   term.textContent=title;
@@ -35,6 +37,7 @@ async function limited(operation){
 }
 async function check(){
   facts.replaceChildren();
+  ask.hidden=true;
   const ua=navigator.userAgent;
   const browser=ua.match(/(YaBrowser|Firefox|EdgA|Chrome|Version)\/([\d.]+)/g)||[];
   const version=browser.find(v=>v.startsWith('YaBrowser/'))||browser[0]||'—';
@@ -66,6 +69,10 @@ async function check(){
     const sub=await limited(Promise.resolve().then(()=>manager.getSubscription()).then(value=>!!value));
     row('Подписка браузера',sub===null?'Неизвестно':sub?'Есть':'Нет',sub);
     if(permission==='denied'||permissionState==='denied')return 'Разрешите уведомления для ilya20012026.github.io в настройках сайта.';
+    if(!sub && permission==='default' && typeof window.Notification?.requestPermission==='function' && window.top===window.self){
+      ask.hidden=false;
+      return 'Можно запросить разрешение прямо здесь. Если браузер покажет запрос, выберите «Разрешить».';
+    }
     return sub?'Браузер подписан. Проверьте доставку через колокольчик в «Сообщениях».':'Откройте «Сообщения» → колокольчик → «Включить уведомления».';
   }
   if(worker?.push)return 'Фоновая служба видит push, страница — нет. Сохраните снимок этой проверки.';
@@ -76,7 +83,36 @@ async function run(){
   try{result.textContent=await check()}catch{result.textContent='Не удалось прочитать настройки браузера.'}
   finally{retry.disabled=false}
 }
-retry.onclick=run;
+ask.onclick=async()=>{
+  retry.disabled=ask.disabled=true;
+  answer.hidden=false;
+  answer.textContent='Ждём ответ браузера…';
+  let timer;
+  try{
+    const reply=await Promise.race([
+      Notification.requestPermission(),
+      new Promise(resolve=>{timer=setTimeout(()=>resolve('timeout'),30000)})
+    ]);
+    const current=Notification.permission;
+    answer.textContent=current==='granted'?'Разрешение получено. Откройте РУСИЧЪ → Сообщения → колокольчик → Включить уведомления.':
+      current==='denied'?'P11 · Браузер заблокировал уведомления сайта.':
+      reply==='denied'?'P12 · Браузер отклонил запрос без сохранённого запрета.':
+      reply==='default'?'P13 · Браузер вернул запрос без решения.':
+      reply==='timeout'?'P14 · За 30 секунд браузер не ответил.':
+      'P15 · Ответ браузера не совпал с состоянием разрешения.';
+  }catch(error){
+    answer.textContent='P16 · Ошибка запроса в браузере · '+error.name;
+  }finally{
+    clearTimeout(timer);
+    await run();
+    ask.disabled=false;
+    if(answer.textContent.startsWith('P')&&!ask.hidden){
+      ask.hidden=true;
+      result.textContent='Для проверки в другом браузере откройте РУСИЧЪ непосредственно в Chrome на этом телефоне и подключите уведомления в «Сообщениях».';
+    }
+  }
+};
+retry.onclick=()=>{answer.hidden=true;return run()};
 run();
 </script>
 </html>

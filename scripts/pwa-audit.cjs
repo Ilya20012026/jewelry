@@ -73,6 +73,23 @@ const server = http.createServer((req, res) => {
     await diagnostic.waitForFunction(()=>!document.getElementById('retry').disabled);
     assert.deepEqual(await diagnostic.locator('#facts div').evaluateAll(nodes=>nodes.filter(n=>n.textContent.includes('PushManager')).map(n=>n.lastChild.textContent)),['Есть','Есть']);
     assert.ok(await diagnostic.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    for(const [reply,expected] of [['default','P13'],['denied','P12'],['granted','Разрешение получено']]){
+      await diagnostic.evaluate(value=>{
+        const api={permission:'default',requestPermission:async()=>{
+          if(!navigator.userActivation.isActive)throw Error('Missing activation');
+          if(value==='granted')api.permission=value;
+          return value;
+        }};
+        Object.defineProperty(window,'Notification',{value:api,configurable:true});
+        Object.defineProperty(PushManager.prototype,'permissionState',{value:async()=>'prompt',configurable:true});
+      },reply);
+      await diagnostic.locator('#retry').click();
+      await diagnostic.locator('#ask').click({timeout:4000});
+      await diagnostic.waitForFunction(()=>!document.getElementById('retry').disabled);
+      assert.ok((await diagnostic.locator('#answer').textContent()).startsWith(expected));
+      assert.ok(await diagnostic.locator('#ask').isHidden());
+      assert.equal(await diagnostic.evaluate(async()=>!!await (await navigator.serviceWorker.ready).pushManager.getSubscription()),false);
+    }
     await diagnostic.evaluate(()=>Object.defineProperty(ServiceWorkerRegistration.prototype,'pushManager',{get:()=>undefined}));
     await diagnostic.locator('#retry').click();
     await diagnostic.waitForFunction(()=>document.getElementById('result').textContent.includes('Фоновая служба видит push'),null,{timeout:5000});

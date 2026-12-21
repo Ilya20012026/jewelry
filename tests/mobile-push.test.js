@@ -188,6 +188,14 @@ test('quiet prompt offers a separate user gesture without automatic subscription
   await pending;
   assert.deepEqual(calls,['key','subscribe']);
 });
+test('an unsaved refusal offers an explicit fallback without sending a subscription',async()=>{
+  const {context,elements,calls}=browser('default');
+  context.Notification.requestPermission=async()=>'denied';
+  await context.toggleRusichPush();
+  await context.saveRusichPush();
+  assert.match(elements.rusich_push_submit.textContent,/через службу/);
+  assert.deepEqual(calls,['key']);
+});
 test('direct push refusal is distinguishable from the first silent prompt',async()=>{
   const {context,elements,manager,calls}=browser('default');
   context.Notification.requestPermission=async()=>'default';

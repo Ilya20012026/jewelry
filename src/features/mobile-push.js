@@ -136,7 +136,7 @@ function pushHomeScreenRequired(){
 function pushPermissionProblem() {
   if (pushPermission()==='denied') return 'Браузер сообщает, что уведомления для ilya20012026.github.io заблокированы. '+rusichBrowserHint();
   if (pushPermission()==='granted') return 'Разрешение уже есть. Браузер отклонил регистрацию push. Откройте сайт напрямую в обычной вкладке и повторите подключение.';
-  return 'Браузер не сообщил о выборе. Если окна нет, проверьте значок уведомлений рядом с адресом сайта. '+rusichBrowserHint()+' Затем нажмите «Повторить проверку».';
+  return 'Браузер не подтвердил разрешение. Откройте «Диагностику» и нажмите «Запросить разрешение». Код P01.';
 }
 function pushDeviceInfo(subscription) {
   const info=document.getElementById('rusich_push_device');
@@ -314,7 +314,7 @@ async function saveRusichPush() {
         answer?.then?.(resolve,reject);
       }), 'Браузер не ответил. Проверьте значок уведомлений у адресной строки. '+rusichBrowserHint());
       if(user.id!==getCurrentUser()?.id || prepared!==rusichPushPrepared)return;
-      if(permission==='default' && pushPermission()==='default'){
+      if(permission!=='granted' && pushPermission()==='default'){
         // A second, explicit tap can start PushManager directly on browsers with quiet prompts.
         rusichPushStatus('Проверяем возможность подключения через службу браузера…','busy');
         prepared=await prepareRusichPushBrowser(true);
@@ -377,7 +377,7 @@ async function saveRusichPush() {
   } catch (error) {
     if(directAttempt && pushPermission()==='default' && (error?.name==='NotAllowedError'||prepared?.subscription)){
       if(retry)retry.hidden=false;
-      rusichPushStatus('Служба push тоже не подтвердила разрешение. Пришлите текст ошибки из этого окна. Код P02 · '+(error.name==='NotAllowedError'?'NotAllowedError':'Нет решения после подписки')+'.','error');
+      rusichPushStatus('Служба push тоже не подтвердила разрешение. Откройте «Диагностику» и нажмите «Запросить разрешение». Код P02 · '+(error.name==='NotAllowedError'?'NotAllowedError':'Нет решения после подписки')+'.','error');
       return;
     }
     if(retry)retry.hidden=false;
@@ -513,7 +513,7 @@ function openPendingRusichPush() {
 }
 document.addEventListener?.('visibilitychange',()=>{
   const dialog=document.getElementById('rusich_push_panel');
-  if(document.visibilityState==='visible' && dialog && !dialog.hidden && document.getElementById('rusich_push_status')?.dataset.state==='error') retryRusichPush();
+  if(document.visibilityState==='visible' && dialog && !dialog.hidden && pushPermission()==='granted' && !document.getElementById('rusich_push_submit')?.disabled && !isRusichPushEnabled()) retryRusichPush();
 });
 if (rusichPushSupported()) navigator.serviceWorker.addEventListener('message', event => {
   if (event.data?.type === 'rusich-push-test') pushTestReceipt(event.data);
