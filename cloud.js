@@ -38,7 +38,9 @@ async function initCloud() {
 
   _sbPromise = (async () => {
     try {
-      const mod = await import('https://esm.sh/@supabase/supabase-js@2');
+      await Promise.resolve();
+      const mod = window.supabase;
+      if (!mod?.createClient) throw Error('Обновите страницу для загрузки модуля входа');
       _sb = mod.createClient(SUPABASE_URL, SUPABASE_KEY);
       _sbReady = true;
       console.log('☁️ Supabase подключён');

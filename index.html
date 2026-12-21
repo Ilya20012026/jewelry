@@ -39,7 +39,7 @@
 <div id="login_screen" class="login-screen" style="display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: #09090b; z-index: 10000; flex-direction: column; align-items: center; justify-content: center; font-family: var(--font-body);">
   <div style="background: rgba(255,255,255,0.02); border: 1px solid var(--border-light); padding: 48px; border-radius: var(--r-xl); width: 100%; max-width: 400px; text-align: center; box-shadow: var(--float-2);">
 <h1 style="font-family: var(--font-head); font-size: 28px; letter-spacing: 4px; text-transform: uppercase; color: #fff; margin-bottom: 8px;">РУСИЧЪ v.2</h1>
-    <h2 style="font-size: 11px; color: rgba(255,255,255,0.4); letter-spacing: 3px; text-transform: uppercase; margin-bottom: 32px;">Вход в систему</h2>
+    <h2 id="login_heading" style="font-size: 11px; color: rgba(255,255,255,0.4); letter-spacing: 3px; text-transform: uppercase; margin-bottom: 32px;">Вход в систему</h2>
     <form id="app_auth_form" onsubmit="doLogin(event)" style="display: flex; flex-direction: column; gap: 16px; text-align: left;">
       <div id="login_credentials">
         <label for="login_username" style="font-size: 10px; color: rgba(255,255,255,0.5); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 6px; display: block;">Логин</label>
@@ -161,6 +161,7 @@
   </footer>
 </dialog>
 <script src="db.js"></script>
+<script src="src/vendor/supabase-2.120.1/supabase.js"></script>
 <script src="cloud.js"></script>
 <script src="autosync.js"></script>
 <script src="src/workspace-navigation.js"></script>

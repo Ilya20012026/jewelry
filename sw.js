@@ -1,7 +1,8 @@
-const CACHE_NAME = 'jewelry-v80';
+const CACHE_NAME = 'jewelry-v81';
 const FILES_TO_CACHE = [
   './',
   './index.html',
+  './src/vendor/supabase-2.120.1/supabase.js',
   './src/styles.css',
   './src/workspace.css',
   './src/ai-assistant.css',

@@ -16,6 +16,45 @@ const server = http.createServer((req, res) => {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const browser = await chromium.launch({ executablePath: process.env.EDGE_PATH, headless: true });
   try {
+    // Real bundled auth SDK, local fixtures only. No external traffic.
+    const capture=async (p,name)=>{
+      if(!process.env.LOGIN_PREVIEW)return;
+      await p.waitForSelector('#login_screen',{state:'visible'});
+      await p.waitForFunction(()=>!document.querySelector('#splash_screen'));
+      await p.screenshot({path:path.join(process.env.LOGIN_PREVIEW,name+'.png')});
+    };
+    for(const mode of ['invite','recovery','expired']){
+      const isolated=await browser.newContext({serviceWorkers:'block',isMobile:true,viewport:{width:360,height:720}});
+      const local='http://127.0.0.1:'+server.address().port+'/';
+      const p=await isolated.newPage();
+      const user={id:'fixture',email:'fixture@example.invalid',aud:'authenticated'};
+      let saved=false;
+      await isolated.route('**/*',route=>{
+        const u=new URL(route.request().url());
+        if(u.href.startsWith(local))return route.continue();
+        if(!u.host.endsWith('.supabase.co'))return route.abort();
+        const json=u.pathname==='/auth/v1/user'?user:u.pathname==='/rest/v1/rusich_app_access'?
+          [{active:true,access_role:'employee',user_id:user.id,username:null}]:{ok:true};
+        if(u.pathname.endsWith('/rusich_app_set_username'))saved=true;
+        return route.fulfill({json,headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*'}});
+      });
+      const link=mode==='expired'?'error=access_denied&error_code=otp_expired':'access_token=local-fixture&refresh_token=local-refresh&expires_in=3600&token_type=bearer&type='+mode;
+      await p.goto(local+'#'+link);
+      if(mode==='expired'){
+        await p.waitForFunction(()=>document.querySelector('#login_error').textContent.includes('устарела'),null,{timeout:6000});
+      }else{
+        await p.locator('#setup_username').waitFor({state:'visible',timeout:7000}).catch(async e=>{throw Error(mode+' '+await p.locator('#login_error').textContent()+' '+e.message)});
+        if(mode==='invite')await capture(p,'setup');
+        if(await p.locator('#login_password').isVisible())throw Error('Login visible during setup');
+        await p.fill('#setup_username','fixture');
+        for(const id of ['#setup_password','#setup_password_confirm'])await p.fill(id,'LocalOnly-test42!');
+        await Promise.all([p.waitForResponse(r=>r.ok() && r.url().endsWith('/rusich_app_set_username'),{timeout:5000}),p.click('#login_submit')]);
+        if(!saved)throw Error('Username not submitted');
+      }
+      if(mode==='expired')await capture(p,'expired');
+      await isolated.close();
+      console.log('Mobile setup',mode,'passed');
+    }
     const context = await browser.newContext({isMobile:true,hasTouch:true,viewport:{width:320,height:680}});
     const page = await context.newPage();
     const errors = [];
@@ -24,6 +63,7 @@ const server = http.createServer((req, res) => {
     await context.route('**/*',route=>route.request().url().startsWith(url)?route.continue():route.abort());
     await page.goto(url);
     await page.evaluate(() => navigator.serviceWorker.ready);
+    await capture(page,'login');
     await page.waitForFunction(() => !!navigator.serviceWorker.controller);
     // Exercise the real push event and notification handler without messaging an employee.
     await context.grantPermissions(['notifications'], {origin:url});

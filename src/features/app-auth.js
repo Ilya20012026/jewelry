@@ -42,7 +42,7 @@ async function requestRusichLogin(event) {
       if (password !== confirmation) return setRusichLoginStatus('Пароли не совпадают.', true);
       setRusichLoginStatus('Сохраняем логин и пароль…');
       const { error: passwordError } = await sb.auth.updateUser({ password });
-      if (passwordError) throw passwordError;
+      if (passwordError && passwordError.code !== 'same_password') throw passwordError;
       const { data: result, error } = await sb.rpc('rusich_app_set_username', { p_username: username });
       if (error || !result?.ok) throw error || new Error('Не удалось сохранить логин.');
       for (const id of ['setup_password', 'setup_password_confirm']) { const el = document.getElementById(id); if (el) el.value = ''; }
@@ -85,9 +85,11 @@ async function requestRusichLogin(event) {
 async function restoreRusichAppSession() {
   window.__rusichAppAuthReady = false;
   window.__rusichAppUser = null;
+  const callback = new URLSearchParams(location.hash.slice(1));
+  const expired = callback.has('error') || new URLSearchParams(location.search).has('error_code');
   const sb = await initCloud();
   if (!sb?.auth) {
-    setRusichLoginStatus('Не удалось подключиться к службе входа.', true);
+    setRusichLoginStatus('Модуль входа не загрузился. Обновите страницу в обычном браузере.', true);
     return false;
   }
   const { data: sessionData, error: sessionError } = await sb.auth.getSession();
@@ -96,7 +98,10 @@ async function restoreRusichAppSession() {
     return false;
   }
   const authUser = sessionData?.session?.user;
-  if (!authUser?.id) return false;
+  if (!authUser?.id) {
+    if (expired || callback.has('access_token')) setRusichLoginStatus('Ссылка уже использована или устарела. Введите логин и пароль. Если не успели их создать, попросите новое приглашение.', true);
+    return false;
+  }
 
   const { data: access, error: accessError } = await sb.from('rusich_app_access')
     .select('user_id,email,employee_id,access_role,active,username')
@@ -168,6 +173,12 @@ function showRusichCredentialSetup() {
   const setup = document.getElementById('login_setup');
   if (!setup) return;
   setup.hidden = false;
+  const heading = document.getElementById('login_heading');
+  if (heading) heading.textContent = 'Настройка аккаунта';
+  for (const id of ['setup_username','setup_password','setup_password_confirm']) {
+    const field = document.getElementById(id);
+    if (field) field.required = true;
+  }
   for (const id of ['login_credentials', 'login_password_wrap', 'login_help']) {
     const node = document.getElementById(id);
     if (node) node.hidden = true;
