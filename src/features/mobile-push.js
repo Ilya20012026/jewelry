@@ -267,7 +267,17 @@ async function prepareRusichPushBrowser(connecting=false) {
     }
   }
 }
+function suggestDirectPush(prepared){
+  if(!prepared?.direct || prepared.employeeId!==getCurrentUser()?.id || pushPermission()!=='default')return false;
+  document.getElementById('rusich_push_submit').textContent='Запросить через службу push';
+  const retry=document.getElementById('rusich_push_retry');
+  if(retry)retry.hidden=true;
+  pushDeviceInfo(prepared.subscription);
+  rusichPushStatus('Браузер не сообщил о выборе. Нажмите «Запросить через службу push» ниже и выберите «Разрешить», если появится запрос.');
+  return true;
+}
 function retryRusichPush() {
+  if(suggestDirectPush(rusichPushPrepared))return;
   return checkPushDevice();
 }
 function closeRusichPushPanel() {
@@ -289,6 +299,7 @@ async function saveRusichPush() {
   const submit = document.getElementById('rusich_push_submit');
   if (!user || !rusichPushSupported()) return rusichPushStatus('Войдите в приложение в поддерживаемом браузере.', 'error');
   let prepared = rusichPushPrepared;
+  const directAttempt=prepared?.direct===true;
   if (prepared?.employeeId !== user.id || submit.disabled) return rusichPushStatus('Подождите загрузки настроек push или откройте панель заново.', 'error');
   const enabled = !prepared.needsSetup && isRusichPushEnabled();
   const retry=document.getElementById('rusich_push_retry');
@@ -310,7 +321,7 @@ async function saveRusichPush() {
         if(!prepared || prepared!==rusichPushPrepared)return;
         if(!prepared.subscription && pushPermission()==='default'){
           prepared.direct=true;
-          submit.textContent='Запросить через службу push';
+          if(suggestDirectPush(prepared))return;
         }
         if(pushPermission()!=='granted')throw new Error(pushPermissionProblem());
       }else if (permission !== 'granted' && pushPermission()!=='granted') throw new Error(pushPermissionProblem());
@@ -364,6 +375,11 @@ async function saveRusichPush() {
     if (test) test.disabled = !isRusichPushEnabled();
     refreshRusichPushButton();
   } catch (error) {
+    if(directAttempt && pushPermission()==='default' && (error?.name==='NotAllowedError'||prepared?.subscription)){
+      if(retry)retry.hidden=false;
+      rusichPushStatus('Служба push тоже не подтвердила разрешение. Пришлите текст ошибки из этого окна. Код P02 · '+(error.name==='NotAllowedError'?'NotAllowedError':'Нет решения после подписки')+'.','error');
+      return;
+    }
     if(retry)retry.hidden=false;
     if(!enabled && pushPermission()==='granted' && !prepared?.subscription)
       submit.textContent='Подключить устройство';
@@ -497,7 +513,7 @@ function openPendingRusichPush() {
 }
 document.addEventListener?.('visibilitychange',()=>{
   const dialog=document.getElementById('rusich_push_panel');
-  if(document.visibilityState==='visible' && dialog && !dialog.hidden && document.getElementById('rusich_push_status')?.dataset.state==='error') checkPushDevice();
+  if(document.visibilityState==='visible' && dialog && !dialog.hidden && document.getElementById('rusich_push_status')?.dataset.state==='error') retryRusichPush();
 });
 if (rusichPushSupported()) navigator.serviceWorker.addEventListener('message', event => {
   if (event.data?.type === 'rusich-push-test') pushTestReceipt(event.data);

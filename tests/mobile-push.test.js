@@ -164,10 +164,11 @@ test('undecided permission never registers device and can be retried with a call
   await context.toggleRusichPush();
   await context.saveRusichPush();
   assert.deepEqual(calls,['key']);
-  assert.equal(elements.rusich_push_retry.hidden,false);
-  assert.match(elements.rusich_push_status.textContent,/адресом сайта/);
+  assert.equal(elements.rusich_push_retry.hidden,true);
+  assert.match(elements.rusich_push_status.textContent,/Запросить через службу push/);
+  context.closeRusichPushPanel();
   context.Notification.requestPermission=cb=>cb(context.Notification.permission='granted');
-  await context.retryRusichPush();
+  await context.toggleRusichPush();
   await context.saveRusichPush();
   assert.deepEqual(calls,['key','key','subscribe']);
 });
@@ -176,6 +177,7 @@ test('quiet prompt offers a separate user gesture without automatic subscription
   context.Notification.requestPermission=async()=>'default';
   await context.toggleRusichPush();
   await context.saveRusichPush();
+  await context.retryRusichPush();
   assert.match(elements.rusich_push_submit.textContent,/через службу/);
   assert.equal(await manager.getSubscription(),null);
   const subscribe=manager.subscribe;
@@ -185,6 +187,16 @@ test('quiet prompt offers a separate user gesture without automatic subscription
   assert.ok(tapped);
   await pending;
   assert.deepEqual(calls,['key','subscribe']);
+});
+test('direct push refusal is distinguishable from the first silent prompt',async()=>{
+  const {context,elements,manager,calls}=browser('default');
+  context.Notification.requestPermission=async()=>'default';
+  manager.subscribe=async()=>{throw new DOMException('Refused','NotAllowedError')};
+  await context.toggleRusichPush();
+  await context.saveRusichPush();
+  await context.saveRusichPush();
+  assert.match(elements.rusich_push_status.textContent,/P02.*NotAllowedError/);
+  assert.deepEqual(calls,['key']);
 });
 test('iOS tab and embedded browser explain how to open a supported window',async()=>{
   for(const ios of [true,false]){
