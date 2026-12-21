@@ -72,7 +72,7 @@ test('background refresh only renews a previously enabled device for its own emp
   await context.restoreRusichPush();
   assert.deepEqual(calls,['subscribe']);
 });
-test('Android subscribes directly on tap and distinguishes denied site permission from a rejected subscription',async()=>{
+test('Android requests permission directly on tap and distinguishes denied site permission from a rejected subscription',async()=>{
   const {context,elements,manager,calls}=browser('denied');
   context.navigator.userAgent='Android YaBrowser';
   elements.rusich_push_retry={hidden:true};
@@ -81,13 +81,16 @@ test('Android subscribes directly on tap and distinguishes denied site permissio
   assert.equal(elements.rusich_push_retry.hidden,false);
   assert.match(elements.rusich_push_status.textContent,/ilya20012026.github.io/);
   context.Notification.permission='default';
-  context.Notification.requestPermission=()=>assert.fail('second permission prompt');
+  let tapped=false;
+  context.Notification.requestPermission=()=>{
+    assert.equal(tapped,false);
+    tapped=true;
+    return Promise.resolve(context.Notification.permission='granted');
+  };
   await context.retryRusichPush();
   const subscribe=manager.subscribe;
-  let tapped=false;
   manager.subscribe=()=>{
-    tapped=true;
-    context.Notification.permission='granted';
+    assert.ok(tapped);
     throw new DOMException('Registration refused','NotAllowedError');
   };
   const result=context.saveRusichPush();
@@ -99,6 +102,57 @@ test('Android subscribes directly on tap and distinguishes denied site permissio
   await context.saveRusichPush();
   assert.deepEqual(calls,['key','subscribe']);
   assert.match(elements.rusich_push_device.textContent,/разрешено.*есть/);
+});
+test('undecided permission never registers device and can be retried with a callback-only browser',async()=>{
+  const {context,elements,calls}=browser('default');
+  elements.rusich_push_retry={hidden:true};
+  context.localStorage.setItem('rusich_push_employee_v1','employee');
+  assert.equal(context.isRusichPushEnabled(),false);
+  context.Notification.requestPermission=async()=>'default';
+  await context.toggleRusichPush();
+  await context.saveRusichPush();
+  assert.deepEqual(calls,['key']);
+  assert.equal(elements.rusich_push_retry.hidden,false);
+  assert.match(elements.rusich_push_status.textContent,/адресом сайта/);
+  context.Notification.requestPermission=cb=>cb(context.Notification.permission='granted');
+  await context.retryRusichPush();
+  await context.saveRusichPush();
+  assert.deepEqual(calls,['key','key','subscribe']);
+});
+test('quiet prompt offers a separate user gesture without automatic subscription',async()=>{
+  const {context,calls,manager,elements}=browser('default');
+  context.Notification.requestPermission=async()=>'default';
+  await context.toggleRusichPush();
+  await context.saveRusichPush();
+  assert.match(elements.rusich_push_submit.textContent,/через службу/);
+  assert.equal(await manager.getSubscription(),null);
+  const subscribe=manager.subscribe;
+  let tapped=false;
+  manager.subscribe=()=>{tapped=true;context.Notification.permission='granted';return subscribe()};
+  const pending=context.saveRusichPush();
+  assert.ok(tapped);
+  await pending;
+  assert.deepEqual(calls,['key','subscribe']);
+});
+test('iOS tab and embedded browser explain how to open a supported window',async()=>{
+  for(const ios of [true,false]){
+    const {context,elements,calls}=browser('default');
+    if(ios)context.navigator.userAgent='iPhone';
+    else context.window.top={};
+    await context.toggleRusichPush();
+    assert.equal(elements.rusich_push_submit.disabled,true);
+    assert.match(elements.rusich_push_status.textContent,ios?/Домой/:/отдельной вкладке/);
+    assert.deepEqual(calls,[]);
+  }
+});
+test('a rejected permission stops subscription until site settings change',async()=>{
+  const {context,elements,calls}=browser('default');
+  context.Notification.requestPermission=async()=>context.Notification.permission='denied';
+  await context.toggleRusichPush();
+  await context.saveRusichPush();
+  assert.deepEqual(calls,[]);
+  assert.equal(elements.rusich_push_submit.disabled,true);
+  assert.match(elements.rusich_push_status.textContent,/заблокированы/);
 });
 test('Android restores lost subscription even when last check was today and verifies the matching receipt',async()=>{
   const {context,elements,calls,manager}=browser();

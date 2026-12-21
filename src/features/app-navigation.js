@@ -177,3 +177,132 @@ function showTab(id, btn) {
     renderIndividualOrders();
   }
 }
+
+// Keep screen details in memory only. Browser history stores a session marker and index.
+(function mobileBack(){
+  if(typeof window==='undefined'||!window.history?.pushState||!window.MutationObserver)return;
+  const app=document.getElementById('app_main');
+  if(!app)return;
+  const mobile=matchMedia('(max-width:900px), (pointer:coarse)');
+  const modals=['task_modal','product_modal','employee_modal','contractor_modal',
+    'archived_supply_modal','shift_emp_modal','seo_card_modal'];
+  const stack=[];
+  let session,account,index=0,pending=false;
+  function screen(){
+    if(!mobile.matches||app.style.display==='none'||!window.__rusichAppUser)return null;
+    const main=app.querySelector('.main-section.active');
+    if(!main)return null;
+    const section=main.id.slice(5);
+    const tab=main.querySelector(':scope > .tab.active')?.id.replace(/^(company-|service-)/,'')||'';
+    const chat=tab==='chat'&&typeof _currentChatId!=='undefined'?_currentChatId:null;
+    const wb=tab==='analytics'?main.querySelector('#company-analytics .tab.active')?.id.slice(3):null;
+    const category=section==='contractors'&&typeof _currentCategoryId!=='undefined'?_currentCategoryId:null;
+    const folder=tab==='documents'&&typeof documentsHub!=='undefined'?documentsHub.currentFolder():null;
+    const route={section,tab,chat,wb,category,folder};
+    const modal=modals.map(id=>document.getElementById(id)).find(el=>el&&el.style.display!=='none'&&el.getClientRects().length);
+    const layer=Array.from(document.querySelectorAll('dialog[open]')).at(-1)||modal||
+      (document.body.classList.contains('navigation-open')?document.getElementById('navigation_close'):null);
+    return {route,key:JSON.stringify(route),layer};
+  }
+  function write(view,push){
+    if(push){
+      index++;
+      stack.length=index;
+      // Do not keep detached dialogs and form contents alive indefinitely.
+      if(index>60)delete stack[index-61];
+    }
+    stack[index]=view;
+    history[push?'pushState':'replaceState']({...history.state,rusichBack:{session,index}},'');
+  }
+  function same(a,b){return a?.key===b.key&&a.layer===b.layer}
+  function sync(){
+    if(pending)return;
+    const view=screen();
+    if(!view){stack.length=0;session=null;return}
+    if(!session||account!==window.__rusichAppUser.id){
+      account=window.__rusichAppUser.id;
+      session=Date.now()+'-'+Math.random();
+      index=0;
+      stack.length=0;
+      // One extra step on the landing screen. A second Back is left to the browser.
+      write({...view,layer:null,exit:true},false);
+      write({...view,layer:null},true);
+      if(view.layer)write(view,true);
+      return;
+    }
+    const last=stack[index];
+    if(same(last,view))return;
+    // A close button and the system Back gesture consume the same entry.
+    if(index && same(stack[index-1],view) && (last.layer||last.route.chat||last.route.category||last.route.folder)){
+      pending=true;
+      history.back();
+      return;
+    }
+    // Choosing a menu item replaces the open drawer, never replay it on Back.
+    const replace=last.layer&&!view.layer || last.route.chat&&view.route.chat&&last.key!==view.key;
+    if(view.route.chat && last.route.tab!=='chat'){
+      const route={...view.route,chat:null};
+      write({route,key:JSON.stringify(route),layer:null},!replace);
+      write(view,true);
+    }else write(view,!replace);
+  }
+  function dismiss(el){
+    if(el.tagName==='DIALOG'){
+      if(el.requestClose)el.requestClose();
+      else if(el.dispatchEvent(new Event('cancel',{cancelable:true})))el.close();
+    }else if(el.id==='navigation_close')el.click();
+    else if(el.id==='shift_emp_modal')el.style.display='none';
+    else el.querySelector('button[onclick^="close"]')?.click();
+  }
+  function restore(route){
+    const {section,tab,chat,wb,category,folder}=route;
+    if(!tabAllowed(tab||section))return;
+    const now=screen()?.route;
+    if(now?.section!==section||now?.tab!==tab){
+      const button=Array.from(document.querySelectorAll('.workspace-route')).find(b=>b.dataset.main===section&&b.dataset.tab===tab);
+      if(!button)return;
+      button.click();
+    }
+    if(tab==='chat'){
+      if(!chat)closeChatWindow();
+      else if(data.chats?.some(c=>String(c.id)===String(chat)&&canOpenWorkspaceChat(c,getCurrentUser())))openChat(chat);
+    }
+    if(wb&&tabAllowed('wb-'+wb))showWbTab(wb);
+    if(section==='contractors'){
+      const row=data.contractor_categories?.find(c=>String(c.id)===String(category));
+      if(row)openCategory(row.id,row.name);
+      else backToCategories();
+    }
+    if(tab==='documents')documentsHub.restoreFolder(folder);
+  }
+  window.addEventListener('popstate',event=>{
+    const target=event.state?.rusichBack;
+    pending=false;
+    const view=screen();
+    if(!view||!session||account!==window.__rusichAppUser.id||target?.session!==session||!stack[target.index])return;
+    const next=stack[target.index];
+    index=target.index;
+    if(view.layer&&view.layer!==next.layer){
+      dismiss(view.layer);
+      if(screen()?.layer===view.layer){write(view,true);return}
+    }
+    if(view.key!==next.key)restore(next.route);
+    const actual=screen();
+    if(actual)write(actual,false);
+    if(next.exit && typeof showToast==='function')showToast('Вы на первом экране. Ещё раз «Назад» — выход из приложения.','info');
+  });
+  const observer=new MutationObserver(records=>{
+    if(!mobile.matches)return;
+    for(const change of records){
+      const el=change.target;
+      if(change.type==='childList'){
+        if(el===document.body||el.id==='company-documents'||stack[index]?.layer?.isConnected===false)return sync();
+      }else if(el===app||el===document.body||el.matches('.main-section,.tab,dialog,#contractors-list-view')||modals.includes(el.id)){
+        return sync();
+      }
+    }
+  });
+  observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','open']});
+  mobile.addEventListener('change',sync);
+  sync();
+})();

@@ -87,6 +87,38 @@ const server = http.createServer((req, res) => {
         await initApp();
       });
       await page.waitForFunction(() => document.getElementById('app_main').style.display !== 'none');
+      if(viewport.width<=390){
+        const back=async predicate=>{
+          await page.goBack();
+          await page.waitForFunction(predicate);
+          assert.equal(await page.evaluate(()=>getCurrentUser()?.id),'audit-user');
+        };
+        const initial=await page.evaluate(()=>history.state.rusichBack.index);
+        await page.locator('#navigation_toggle').click();
+        await back(()=>!document.body.classList.contains('navigation-open'));
+        await page.locator('#navigation_toggle').click();
+        await page.locator('.workspace-route[data-tab="supplies"]').click();
+        await page.locator('#supplies_active_list .delivery-edit').first().click();
+        await back(()=>!document.querySelector('.delivery-dialog[open]')&&document.querySelector('#supplies.active'));
+        await page.locator('#navigation_toggle').click();
+        await page.locator('.workspace-route[data-tab="chat"]').click();
+        await page.evaluate(()=>openChat('audit-chat-20'));
+        await page.locator('#chat_input').fill('Несохранённый черновик');
+        await back(()=>!_currentChatId&&document.querySelector('#company-chat.active'));
+        await back(()=>document.querySelector('#supplies.active'));
+        await page.goForward();
+        await page.waitForFunction(()=>document.querySelector('#company-chat.active'));
+        await page.evaluate(()=>openChat('audit-chat-20'));
+        assert.equal(await page.locator('#chat_input').inputValue(),'Несохранённый черновик');
+        await page.locator('#chat_input').fill('');
+        await page.evaluate(()=>closeChatWindow());
+        await page.waitForFunction(i=>history.state?.rusichBack?.index===i+2,initial);
+        await back(()=>document.querySelector('#supplies.active'));
+        await back(()=>history.state.rusichBack.index===1);
+        await back(()=>history.state.rusichBack.index===0);
+        assert.equal(await page.locator('#app_main').isVisible(),true);
+        console.log('Mobile back passed',viewport.width);
+      }
       const missing = await page.evaluate(names => names.filter(n => typeof window[n] !== 'function'), names);
       console.log('Handlers', names.length, 'missing', missing);
       if (missing.length) fail();

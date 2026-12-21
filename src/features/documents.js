@@ -293,5 +293,10 @@ const documentsHub=(()=>{
     panel.ondrop=e=>{e.preventDefault();const files=Array.from(e.dataTransfer.files);run(()=>upload(files));};
     list();
   }
-  return {open,clear,classify};
+  function restoreFolder(id){
+    if(!valid())return;
+    const row=byId(id);
+    navigate(row?.kind==='folder'&&!row.locked?id:null);
+  }
+  return {open,clear,classify,currentFolder:()=>folder,restoreFolder};
 })();
