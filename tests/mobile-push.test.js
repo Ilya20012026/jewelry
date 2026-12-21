@@ -101,6 +101,16 @@ test('diagnoses missing browser capabilities separately from permission denial',
     assert.equal(elements.rusich_push_submit.disabled,true);
   }
 });
+test('a replaced registration is rechecked only for the same scope',async()=>{
+  for(const scope of ['/jewelry/','/']){
+    const {context,elements,manager,calls}=browser();
+    context.navigator.serviceWorker.ready=Promise.resolve({scope:'/jewelry/'});
+    context.navigator.serviceWorker.getRegistration=async()=>({scope,active:{},pushManager:manager});
+    await context.toggleRusichPush();
+    assert.equal(elements.rusich_push_submit.disabled,scope==='/');
+    assert.deepEqual(calls,scope==='/'?[]:['key']);
+  }
+});
 test('background refresh only renews a previously enabled device for its own employee',async()=>{
   const {context,calls,manager}=browser();
   const storage=context.localStorage;

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'jewelry-v89';
+const CACHE_NAME = 'jewelry-v90';
 const FILES_TO_CACHE = [
   './',
   './index.html',
@@ -62,6 +62,7 @@ const FILES_TO_CACHE = [
 ];
 
 self.addEventListener('message', event => {
+  if (event.data === 'rusich:push-check') event.ports[0]?.postMessage({push:!!self.registration.pushManager});
   if (event.data === 'rusich:version') event.ports[0]?.postMessage(CACHE_NAME);
 });
 

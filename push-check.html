@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>РУСИЧЪ · Проверка уведомлений</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#111216;color:#f0f1f6;font:15px/1.45 system-ui,sans-serif}main{max-width:500px;margin:auto;padding:24px 16px}
+small{color:#ff8999;letter-spacing:.12em}h1{font-size:23px;margin:6px 0 16px}p{color:#bfc1cb;margin:12px 0}dl{border:1px solid #363844;border-radius:16px;background:#1e2027;padding:2px 14px}
+dl div{display:flex;justify-content:space-between;gap:10px;padding:10px 0;font-size:14px}dl div+div{border-top:1px solid #343640}dd{margin:0;text-align:right;font-weight:600;overflow-wrap:anywhere}dd[data-ok=true]{color:#7ce2b0}dd[data-ok=false]{color:#ffbc83}
+footer{display:flex;gap:8px;flex-wrap:wrap}button,a{border:0;border-radius:10px;color:white;background:#393b45;padding:12px;font:inherit;text-decoration:none;cursor:pointer}button{background:#a32137}button:disabled{opacity:.5}
+</style>
+<main>
+<small>РУСИЧЪ</small>
+<h1>Проверка уведомлений</h1>
+<dl id="facts"></dl>
+<p role="status" id="result"></p>
+<footer><button id="retry">Повторить</button><a href="./">Открыть РУСИЧЪ</a></footer>
+<p>Проверка не меняет разрешения и подписки. Результат виден только на этом экране.</p>
+</main>
+<script>
+const facts=document.getElementById('facts'),result=document.getElementById('result'),retry=document.getElementById('retry');
+function row(title,value,ok){
+  const group=document.createElement('div'),term=document.createElement('dt'),description=document.createElement('dd');
+  term.textContent=title;
+  description.textContent=value;
+  if(ok!=null)description.dataset.ok=String(ok);
+  group.append(term,description);facts.append(group);
+}
+function yes(title,available){row(title,available?'Есть':'Нет',!!available)}
+async function limited(operation){
+  let timer;
+  try{return await Promise.race([operation,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),3000)})])}
+  catch{return null}finally{clearTimeout(timer)}
+}
+async function check(){
+  facts.replaceChildren();
+  const ua=navigator.userAgent;
+  const browser=ua.match(/(YaBrowser|Firefox|EdgA|Chrome|Version)\/([\d.]+)/g)||[];
+  const version=browser.find(v=>v.startsWith('YaBrowser/'))||browser[0]||'—';
+  row('Браузер',version.replace('YaBrowser/','Яндекс '));
+  row('Режим',matchMedia('(display-mode: standalone)').matches?'Приложение':'Вкладка');
+  const states={granted:'Разрешено',denied:'Запрещено',default:'Нет решения',prompt:'Нет решения'};
+  const permission=window.Notification?.permission;
+  row('Notification',states[permission]||'Нет API',permission==='granted');
+  if(!window.isSecureContext)return 'Откройте проверку по HTTPS.';
+  const sw=navigator.serviceWorker;
+  if(!sw){yes('Service Worker',false);return 'Браузер не предоставляет фоновую службу сайта.'}
+  const reg=await limited(sw.getRegistration('./'));
+  yes('Служба РУСИЧЪ',reg?.active);
+  if(!reg?.active)return 'Откройте РУСИЧЪ в этом же браузере, дождитесь загрузки и повторите проверку.';
+  const channel=new MessageChannel();
+  const worker=await limited(new Promise(resolve=>{
+    channel.port1.onmessage=e=>resolve(e.data);
+    reg.active.postMessage('rusich:push-check',[channel.port2]);
+  }));
+  channel.port1.close();
+  const manager=reg.pushManager;
+  yes('PushManager · страница',manager);
+  if(worker)yes('PushManager · фон',worker.push);
+  else row('PushManager · фон','Нет ответа');
+  yes('Показ уведомлений',typeof reg.showNotification==='function');
+  if(manager){
+    const permissionState=await limited(Promise.resolve().then(()=>manager.permissionState({userVisibleOnly:true})));
+    row('Разрешение push',states[permissionState]||'Неизвестно',permissionState==='granted');
+    const sub=await limited(Promise.resolve().then(()=>manager.getSubscription()).then(value=>!!value));
+    row('Подписка браузера',sub===null?'Неизвестно':sub?'Есть':'Нет',sub);
+    if(permission==='denied'||permissionState==='denied')return 'Разрешите уведомления для ilya20012026.github.io в настройках сайта.';
+    return sub?'Браузер подписан. Проверьте доставку через колокольчик в «Сообщениях».':'Откройте «Сообщения» → колокольчик → «Включить уведомления».';
+  }
+  if(worker?.push)return 'Фоновая служба видит push, страница — нет. Сохраните снимок этой проверки.';
+  return 'Странице недоступен PushManager. Проверьте общий переключатель уведомлений от сайтов. Для сравнения откройте проверку в другом браузере после загрузки РУСИЧЪ.';
+}
+async function run(){
+  retry.disabled=true;result.textContent='Проверяем браузер…';
+  try{result.textContent=await check()}catch{result.textContent='Не удалось прочитать настройки браузера.'}
+  finally{retry.disabled=false}
+}
+retry.onclick=run;
+run();
+</script>
+</html>

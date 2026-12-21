@@ -95,7 +95,7 @@ async function detachRusichPushOnLogout(employeeId) {
   localStorage.removeItem(RUSICH_PUSH_LOCAL);
   try {
     const registration = await navigator.serviceWorker.getRegistration();
-    const subscription = await registration?.pushManager.getSubscription();
+    const subscription = await registration?.pushManager?.getSubscription();
     if (subscription && !localStorage.getItem(RUSICH_PUSH_LOCAL)) await subscription.unsubscribe();
   } catch (error) { console.warn('Не удалось отключить push при выходе:', error); }
 }
@@ -213,11 +213,18 @@ async function prepareRusichPushBrowser(connecting=false) {
   submit.disabled = true;
   try {
     let timer;
-    const registration = await Promise.race([
+    let registration = await Promise.race([
       navigator.serviceWorker.ready,
       new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Сервис приложения не запустился. Обновите страницу.')), 10000); })
     ]).finally(() => clearTimeout(timer));
-    if (!registration?.pushManager) throw new Error('Браузер не предоставляет службу подписки (PushManager). Проверьте обновления браузера или откройте РУСИЧЪ в другом браузере.');
+    if(!registration?.pushManager && navigator.serviceWorker.getRegistration){
+      // ready can still reference the previous registration after a worker replacement.
+      const current=await waitForPushBrowser(navigator.serviceWorker.getRegistration('./'),'Не удалось проверить фоновую службу сайта.');
+      if(current?.active && current.scope===registration?.scope)registration=current;
+    }
+    if (!registration?.pushManager) throw new Error('Служба сайта запущена, но браузер не предоставил PushManager. '+
+      (/YaBrowser/i.test(navigator.userAgent||'')?'В Яндекс Браузере проверьте общий переключатель «Настройки → Уведомления → Уведомления от сайтов». ':'')+
+      'Нажмите «Диагностика» для сравнения устройств.');
     const subscription = await waitForPushBrowser(registration.pushManager.getSubscription(), 'Не удалось прочитать подписку браузера. Повторите проверку.');
     pushDeviceInfo(subscription);
     const key = isRusichPushEnabled() && subscription ? null : (await rusichPushRequest({ action: 'key' })).publicKey;
@@ -397,7 +404,7 @@ async function testRusichPush() {
   rusichPushStatus('Отправляем тест на это устройство…', 'busy');
   try {
     const registration = await navigator.serviceWorker.getRegistration();
-    const subscription = await registration?.pushManager.getSubscription();
+    const subscription = await registration?.pushManager?.getSubscription();
     if (!subscription) {
       localStorage.removeItem(RUSICH_PUSH_LOCAL);
       refreshRusichPushButton();

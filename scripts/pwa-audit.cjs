@@ -1,5 +1,6 @@
 // Verify the real service worker installs and its cached app shell opens offline.
 const { chromium } = require(process.env.PLAYWRIGHT_CORE_PATH || 'playwright-core');
+const assert = require('node:assert/strict');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -66,6 +67,17 @@ const server = http.createServer((req, res) => {
     await capture(page,'login');
     await page.waitForFunction(() => !!navigator.serviceWorker.controller);
     // Exercise the real push event and notification handler without messaging an employee.
+    const diagnostic=await context.newPage();
+    await diagnostic.setViewportSize({width:320,height:720});
+    await diagnostic.goto(url+'push-check.html');
+    await diagnostic.waitForFunction(()=>!document.getElementById('retry').disabled);
+    assert.deepEqual(await diagnostic.locator('#facts div').evaluateAll(nodes=>nodes.filter(n=>n.textContent.includes('PushManager')).map(n=>n.lastChild.textContent)),['Есть','Есть']);
+    assert.ok(await diagnostic.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await diagnostic.evaluate(()=>Object.defineProperty(ServiceWorkerRegistration.prototype,'pushManager',{get:()=>undefined}));
+    await diagnostic.locator('#retry').click();
+    await diagnostic.waitForFunction(()=>document.getElementById('result').textContent.includes('Фоновая служба видит push'),null,{timeout:5000});
+    await diagnostic.close();
+    console.log('Push diagnostics passed');
     await context.grantPermissions(['notifications'], {origin:url});
     const protocol = await context.newCDPSession(page);
     let registrationId;
