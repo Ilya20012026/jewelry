@@ -59,6 +59,48 @@ function browser(permission='granted') {
   });
   return {context,elements,manager,calls,responses};
 }
+test('a browser without page Notification can ask via worker and verifies grant before linking',async()=>{
+  const {context,manager,calls,elements}=browser();
+  delete context.Notification;
+  delete context.window.Notification;
+  const reg=await context.navigator.serviceWorker.ready;
+  reg.showNotification=()=>{};
+  manager.permissionState=async()=>await manager.getSubscription()?'granted':'prompt';
+  await context.toggleRusichPush();
+  assert.equal(elements.rusich_push_submit.disabled,false);
+  assert.deepEqual(calls,['key']);
+  await context.saveRusichPush();
+  assert.deepEqual(calls,['key','subscribe']);
+  assert.equal(context.isRusichPushEnabled(),true);
+  await context.saveRusichPush();
+  assert.equal(context.isRusichPushEnabled(),false);
+});
+test('fallback never links a blocked or unconfirmed device',async()=>{
+  for(const state of ['denied','prompt']){
+    const {context,manager,calls,elements}=browser();
+    delete context.Notification;
+    delete context.window.Notification;
+    (await context.navigator.serviceWorker.ready).showNotification=()=>{};
+    manager.permissionState=async()=>state;
+    await context.toggleRusichPush();
+    if(state==='prompt')await context.saveRusichPush();
+    else assert.equal(elements.rusich_push_submit.disabled,true);
+    assert.equal(elements.rusich_push_status.dataset.state,'error');
+    assert.deepEqual(calls,['key']);
+  }
+});
+test('diagnoses missing browser capabilities separately from permission denial',async()=>{
+  for(const reason of ['Service Worker','HTTPS','PushManager','showNotification']){
+    const {context,elements}=browser();
+    if(reason==='Service Worker')delete context.navigator.serviceWorker;
+    if(reason==='HTTPS')context.window.isSecureContext=false;
+    if(reason==='PushManager')context.navigator.serviceWorker.ready=Promise.resolve({});
+    if(reason==='showNotification')delete context.window.Notification;
+    await context.toggleRusichPush();
+    assert.ok(elements.rusich_push_status.textContent.toLowerCase().includes(reason.toLowerCase()));
+    assert.equal(elements.rusich_push_submit.disabled,true);
+  }
+});
 test('background refresh only renews a previously enabled device for its own employee',async()=>{
   const {context,calls,manager}=browser();
   const storage=context.localStorage;

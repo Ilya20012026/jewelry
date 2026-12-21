@@ -49,11 +49,18 @@ async function waitForPushBrowser(promise, message) {
 }
 function isRusichPushEnabled() {
   const user = getCurrentUser();
-  return !!user && window.Notification?.permission==='granted' && localStorage.getItem(RUSICH_PUSH_LOCAL) === String(user.id);
+  return !!user && pushPermission()==='granted' && localStorage.getItem(RUSICH_PUSH_LOCAL) === String(user.id);
 }
 // A browser grant alone is not consent to link this device to a different employee.
 async function restoreRusichPush() {
-  if (restoringDevice || !isRusichPushEnabled() || !rusichPushSupported() || Notification.permission !== 'granted') return;
+  if(restoringDevice||!rusichPushSupported())return;
+  if(!window.Notification && getCurrentUser()?.id && localStorage.getItem(RUSICH_PUSH_LOCAL)===String(getCurrentUser().id)){
+    try{
+      const registration=await navigator.serviceWorker.getRegistration();
+      if(registration?.pushManager)await readWorkerPermission(registration);
+    }catch{return}
+  }
+  if(restoringDevice||!isRusichPushEnabled())return;
   const employeeId = getCurrentUser().id;
   const last = Number(localStorage.getItem(RUSICH_PUSH_CHECKED));
   const active = () => getCurrentUser()?.id === employeeId && isRusichPushEnabled();
@@ -96,8 +103,30 @@ function rusichPushStatus(message, state = '') {
   const status = document.getElementById('rusich_push_status');
   if (status) { status.textContent = message; status.dataset.state = state; }
 }
-function rusichPushSupported() {
-  return window.isSecureContext && 'serviceWorker' in navigator && 'Notification' in window;
+let workerPushPermission;
+function pushPermission(){
+  return window.Notification?.permission ?? workerPushPermission;
+}
+function pushSupportProblem(){
+  if(!window.isSecureContext)return 'Браузер не считает соединение защищённым. Откройте https://ilya20012026.github.io/jewelry/ напрямую.';
+  try{
+    if(navigator.serviceWorker)return '';
+  }catch{}
+  return 'Фоновая служба сайта недоступна (Service Worker). Проверьте, разрешено ли хранение данных сайта. Если оно разрешено, попробуйте другой браузер.';
+}
+function rusichPushSupported(){
+  return !pushSupportProblem();
+}
+async function readWorkerPermission(registration,key){
+  if(window.Notification?.permission!=null)return;
+  const manager=registration.pushManager;
+  if(typeof registration.showNotification!=='function')
+    throw Error('Браузер не предоставляет показ системных уведомлений (Notification и showNotification). Обновите браузер или откройте РУСИЧЪ в другом браузере.');
+  if(typeof manager.permissionState!=='function')
+    throw Error('Браузер не даёт проверить разрешение на push (permissionState). Попробуйте другой браузер.');
+  const state=await waitForPushBrowser(manager.permissionState({userVisibleOnly:true,...(key?{applicationServerKey:pushKeyBytes(key)}:{})}),'Браузер не ответил на проверку разрешения push.');
+  workerPushPermission=state==='prompt'?'default':state;
+  if(state==='denied')throw Error(pushPermissionProblem());
 }
 function pushHomeScreenRequired(){
   const ios=/iPhone|iPad|iPod/i.test(navigator.userAgent||'') ||
@@ -105,15 +134,16 @@ function pushHomeScreenRequired(){
   return ios && !navigator.standalone && !window.matchMedia?.('(display-mode: standalone)').matches;
 }
 function pushPermissionProblem() {
-  if (Notification.permission==='denied') return 'Браузер сообщает, что уведомления для ilya20012026.github.io заблокированы. '+rusichBrowserHint();
-  if (Notification.permission==='granted') return 'Разрешение уже есть. Браузер отклонил регистрацию push. Откройте сайт напрямую в обычной вкладке и повторите подключение.';
+  if (pushPermission()==='denied') return 'Браузер сообщает, что уведомления для ilya20012026.github.io заблокированы. '+rusichBrowserHint();
+  if (pushPermission()==='granted') return 'Разрешение уже есть. Браузер отклонил регистрацию push. Откройте сайт напрямую в обычной вкладке и повторите подключение.';
   return 'Браузер не сообщил о выборе. Если окна нет, проверьте значок уведомлений рядом с адресом сайта. '+rusichBrowserHint()+' Затем нажмите «Повторить проверку».';
 }
 function pushDeviceInfo(subscription) {
   const info=document.getElementById('rusich_push_device');
   if(!info) return;
   const state={granted:'разрешено',denied:'заблокировано',default:'нет решения'};
-  info.textContent='Уведомления сайта · '+(state[window.Notification?.permission]||'недоступны')+
+  info.textContent='Уведомления сайта · '+(state[pushPermission()]||'нет данных')+
+    (window.Notification?.permission==null?' · Проверка через фоновую службу':'')+
     (subscription===undefined?'':' · Подписка браузера · '+(subscription?'есть':'нет'));
 }
 function rusichBrowserHint() {
@@ -139,6 +169,7 @@ function checkPushDevice() {
   const test=document.getElementById('rusich_push_test');
   const retry=document.getElementById('rusich_push_retry');
   if (retry) retry.hidden=true;
+  workerPushPermission=undefined;
   pushDeviceInfo();
   const enabled = isRusichPushEnabled();
   if (test) test.disabled = !enabled;
@@ -151,15 +182,18 @@ function checkPushDevice() {
     submit.disabled=true;
     if(test)test.disabled=true;
   } else if (!rusichPushSupported()) {
-    rusichPushStatus('В этом окне недоступны уведомления. Откройте сайт напрямую в обычной вкладке браузера.', 'error');
+    rusichPushPrepared=null;
+    rusichPushStatus(pushSupportProblem(), 'error');
+    if(retry)retry.hidden=false;
+    if(test)test.disabled=true;
     submit.disabled = true;
-  } else if (Notification.permission === 'denied') {
+  } else if (pushPermission() === 'denied') {
     rusichPushPrepared = null;
     rusichPushStatus(pushPermissionProblem(), 'error');
     if (retry) retry.hidden=false;
     submit.disabled = true;
     if (test) test.disabled = true;
-  } else if(Notification.permission==='default' && typeof Notification.requestPermission==='function'){
+  } else if(pushPermission()==='default' && typeof window.Notification?.requestPermission==='function'){
     // Ask on the actual tap, before reading a subscription or waiting on the network.
     rusichPushPrepared={employeeId:getCurrentUser().id,needsSetup:true};
     submit.textContent='Включить уведомления';
@@ -183,15 +217,22 @@ async function prepareRusichPushBrowser(connecting=false) {
       navigator.serviceWorker.ready,
       new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Сервис приложения не запустился. Обновите страницу.')), 10000); })
     ]).finally(() => clearTimeout(timer));
-    if (!registration?.pushManager) throw new Error('В этом окне браузер не предоставляет службу push. Откройте РУСИЧЪ в обычной вкладке Chrome или Яндекс Браузера.');
+    if (!registration?.pushManager) throw new Error('Браузер не предоставляет службу подписки (PushManager). Проверьте обновления браузера или откройте РУСИЧЪ в другом браузере.');
     const subscription = await waitForPushBrowser(registration.pushManager.getSubscription(), 'Не удалось прочитать подписку браузера. Повторите проверку.');
     pushDeviceInfo(subscription);
     const key = isRusichPushEnabled() && subscription ? null : (await rusichPushRequest({ action: 'key' })).publicKey;
+    await readWorkerPermission(registration,key);
+    pushDeviceInfo(subscription);
     if (!employeeId || employeeId !== getCurrentUser()?.id) return;
     rusichPushPrepared = { registration, subscription, key, employeeId };
     const panel = document.getElementById('rusich_push_panel');
     const status = document.getElementById('rusich_push_status');
     if (!panel || panel.hidden) return;
+    if(!connecting){
+      submit.textContent=isRusichPushEnabled()?'Отключить уведомления':'Включить уведомления';
+      const test=document.getElementById('rusich_push_test');
+      if(test)test.disabled=!isRusichPushEnabled();
+    }
     if(connecting){
       if(!subscription && isRusichPushEnabled()){
         localStorage.removeItem(RUSICH_PUSH_LOCAL);
@@ -209,10 +250,11 @@ async function prepareRusichPushBrowser(connecting=false) {
       rusichPushStatus('Подписка браузера потеряна. Подключите уведомления заново.', 'error');
     } else if (!registration) {
       rusichPushStatus('Сервис приложения не запущен. Обновите страницу по HTTPS и повторите.', 'error');
-    } else rusichPushStatus(isRusichPushEnabled() ? 'Уведомления подключены. Нажмите «Проверить push» для тестовой доставки.' : Notification.permission === 'granted' ? 'Разрешение уже есть. Нажмите «Включить уведомления», чтобы связать устройство с вашей учётной записью.' : 'Нажмите «Включить уведомления». После подключения можно отправить тест.', '');
+    } else rusichPushStatus(isRusichPushEnabled() ? 'Уведомления подключены. Нажмите «Проверить push» для тестовой доставки.' : pushPermission() === 'granted' ? 'Разрешение уже есть. Нажмите «Включить уведомления», чтобы связать устройство с вашей учётной записью.' : 'Нажмите «Включить уведомления». После подключения можно отправить тест.', '');
   } catch (error) {
     const panel = document.getElementById('rusich_push_panel');
     if (panel && !panel.hidden) {
+      pushDeviceInfo();
       rusichPushStatus(rusichPushError(error), 'error');
       if (retry) retry.hidden = false;
     }
@@ -247,26 +289,26 @@ async function saveRusichPush() {
   submit.disabled = true;
   rusichPushStatus('Подключаем уведомления…', 'busy');
   try {
-    if (!enabled && !prepared.direct && Notification.permission === 'default' && typeof Notification.requestPermission==='function') {
+    if (!enabled && !prepared.direct && pushPermission() === 'default' && typeof window.Notification?.requestPermission==='function') {
       rusichPushStatus('Разрешите уведомления в запросе браузера.', 'busy');
       const permission = await waitForPushBrowser(new Promise((resolve,reject)=>{
-        const answer=Notification.requestPermission(resolve);
+        const answer=window.Notification.requestPermission(resolve);
         answer?.then?.(resolve,reject);
       }), 'Браузер не ответил. Проверьте значок уведомлений у адресной строки. '+rusichBrowserHint());
       if(user.id!==getCurrentUser()?.id || prepared!==rusichPushPrepared)return;
-      if(permission==='default' && Notification.permission==='default'){
+      if(permission==='default' && pushPermission()==='default'){
         // A second, explicit tap can start PushManager directly on browsers with quiet prompts.
         rusichPushStatus('Проверяем возможность подключения через службу браузера…','busy');
         prepared=await prepareRusichPushBrowser(true);
         if(!prepared || prepared!==rusichPushPrepared)return;
-        if(!prepared.subscription && Notification.permission==='default'){
+        if(!prepared.subscription && pushPermission()==='default'){
           prepared.direct=true;
           submit.textContent='Запросить через службу push';
         }
-        if(Notification.permission!=='granted')throw new Error(pushPermissionProblem());
-      }else if (permission !== 'granted' && Notification.permission!=='granted') throw new Error(pushPermissionProblem());
+        if(pushPermission()!=='granted')throw new Error(pushPermissionProblem());
+      }else if (permission !== 'granted' && pushPermission()!=='granted') throw new Error(pushPermissionProblem());
     }
-    if (!enabled && Notification.permission === 'denied') throw new Error(pushPermissionProblem());
+    if (!enabled && pushPermission() === 'denied') throw new Error(pushPermissionProblem());
     if(user.id!==getCurrentUser()?.id || prepared!==rusichPushPrepared)return;
     if(prepared.needsSetup){
       rusichPushStatus('Проверяем подписку устройства…','busy');
@@ -290,12 +332,14 @@ async function saveRusichPush() {
           prepared.direct=false;
           submit.textContent='Включить уведомления';
         }
-        rusichPushStatus(Notification.permission==='granted'?'Регистрируем устройство в службе браузера…':'Подтвердите подключение в запросе браузера.', 'busy');
+        rusichPushStatus(pushPermission()==='granted'?'Регистрируем устройство в службе браузера…':'Подтвердите подключение в запросе браузера.', 'busy');
         subscription = await waitForPushBrowser(registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: pushKeyBytes(key) }),
           'За 25 секунд браузер не выдал подписку. Повторите попытку или откройте РУСИЧЪ в отдельном браузере.');
       }
       if (user.id !== getCurrentUser()?.id || prepared !== rusichPushPrepared) return;
-      if(Notification.permission!=='granted')throw new Error(pushPermissionProblem());
+      await readWorkerPermission(registration,key);
+      if(user.id!==getCurrentUser()?.id||prepared!==rusichPushPrepared)return;
+      if(pushPermission()!=='granted')throw new Error(pushPermissionProblem());
       prepared.subscription = subscription;
       pushDeviceInfo(subscription);
       rusichPushStatus('Подключаем устройство к РУСИЧЪ…', 'busy');
@@ -314,12 +358,12 @@ async function saveRusichPush() {
     refreshRusichPushButton();
   } catch (error) {
     if(retry)retry.hidden=false;
-    if(!enabled && Notification.permission==='granted' && !prepared?.subscription)
+    if(!enabled && pushPermission()==='granted' && !prepared?.subscription)
       submit.textContent='Подключить устройство';
     rusichPushStatus(rusichPushError(error), 'error');
   } finally {
     pushDeviceInfo(rusichPushPrepared?.subscription);
-    submit.disabled = !rusichPushPrepared || Notification.permission==='denied';
+    submit.disabled = !rusichPushPrepared || pushPermission()==='denied';
   }
 }
 function rusichPushError(error) {
@@ -448,7 +492,7 @@ document.addEventListener?.('visibilitychange',()=>{
   const dialog=document.getElementById('rusich_push_panel');
   if(document.visibilityState==='visible' && dialog && !dialog.hidden && document.getElementById('rusich_push_status')?.dataset.state==='error') checkPushDevice();
 });
-if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', event => {
+if (rusichPushSupported()) navigator.serviceWorker.addEventListener('message', event => {
   if (event.data?.type === 'rusich-push-test') pushTestReceipt(event.data);
   if (event.data?.type === 'open-rusich-push' && getCurrentUser()) openRusichPushLink(event.data.link);
 });
