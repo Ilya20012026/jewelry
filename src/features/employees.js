@@ -412,6 +412,7 @@ function showApp() {
 } // <-- ВОТ ЭТА СКОБКА ЗАКРЫВАЕТ ФУНКЦИЮ showApp
 
 function hideApp() {
+  if (typeof personalCalendar!=='undefined') personalCalendar.clear();
   document.querySelector('.message-editor[open]')?.close();
   if(typeof documentsHub!=="undefined") documentsHub.clear();
   if(typeof roomPins!=="undefined") roomPins.reset();

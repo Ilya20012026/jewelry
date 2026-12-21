@@ -17,6 +17,7 @@
     'src/features/workspace-cards.js',
     'src/features/workspace-sections.js',
     'src/features/calendar.js',
+    'src/features/personal-calendar.js',
     'src/features/mobile-push.js',
     'src/features/assistant-operations.js',
     'src/features/ai-assistant.js',

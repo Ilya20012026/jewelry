@@ -15,6 +15,7 @@ async function initApp() {
     const appAuthorized = await restoreRusichAppSession();
     checkSession();
     if (!appAuthorized) return;
+    void personalCalendar.start();
     renderAll();
     renderEmployees();
 

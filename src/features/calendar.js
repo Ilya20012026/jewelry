@@ -4,14 +4,31 @@ let _calSelectedDay = null;
 const MONTH_NAMES = ["Январь","Февраль","Март","Апрель","Май","Июнь","Июль","Август","Сентябрь","Октябрь","Ноябрь","Декабрь"];
 
 function onTaskTypeChange() {
-  const type = document.getElementById("task_type").value;
+  const selector = document.getElementById("task_type");
+  if (selector.dataset?.privacy==='personal' && selector.value!=='personal' &&
+      ['task_title','task_note'].some(id=>document.getElementById(id)?.value) &&
+      !confirm('Название и комментарий будут видны коллегам после добавления. Перейти к общему плану?')) {
+    selector.value='personal';
+  }
+  const type=selector.value;
+  if(selector.dataset) selector.dataset.privacy=type;
   const productSel = document.getElementById("task_product");
   const qtyInput = document.getElementById("task_qty");
   const repeat = document.getElementById("task_repeat");
-  repeat.disabled = type !== "task";
+  const personal = type === 'personal';
+  const responsible = document.getElementById('task_responsible');
+  if (responsible) responsible.hidden = responsible.disabled = personal;
+  const hint = document.getElementById('calendar_plan_hint');
+  if (hint) {
+    hint.textContent = personal ? '🔒 Только вы видите эту задачу. Для сохранения нужен интернет.' : 'Пополнение и новая позиция автоматически создадут партию в производстве.';
+    hint.classList?.toggle('personal-hint',personal);
+  }
+  const add = document.getElementById('calendar_add');
+  if (add) add.textContent = personal ? 'Добавить личную' : 'ДОБАВИТЬ';
+  repeat.disabled = type !== "task" && !personal;
   repeat.title = repeat.disabled ? "Производственный план создаёт одну партию" : "";
   if (repeat.disabled) repeat.value = "none";
-  if (type === "task") {
+  if (type === "task" || personal) {
     productSel.style.display = "none"; qtyInput.style.display = "none";
   } else {
     productSel.style.display = "inline-block"; qtyInput.style.display = "inline-block";
@@ -32,6 +49,7 @@ function changeMonth(delta) {
 
 function calendarMarker(task) {
   if (task.done) return 'dot-done';
+  if (task.type==='personal') return 'dot-personal';
   if (task.type==='restock') return 'dot-restock';
   if (task.type==='new_item') return 'dot-new';
   if (task.type==='production_task') return 'dot-production';
@@ -44,7 +62,7 @@ function calendarDays(year,month,length) {
   const maxDots=3;
   for(let d=1;d<=length;d++){
     const date=localDateKey(new Date(year,month,d));
-    const tasks=getTasksForDay(date).sort((a,b)=>Number(!!a.done)-Number(!!b.done)||
+    const tasks=calendarTasksForDay(date).sort((a,b)=>Number(!!a.done)-Number(!!b.done)||
       String(a.date_start).localeCompare(String(b.date_start))||
       String(b.date_end||'').localeCompare(String(a.date_end||''))||
       String(a.id).localeCompare(String(b.id)));
@@ -101,7 +119,7 @@ function bindCalendarPreview(grid) {
   function show(cell){
     if(!cell.isConnected || !cell.getClientRects().length) return close();
     const date=cell.dataset.date;
-    const tasks=getTasksForDay(date);
+    const tasks=calendarTasksForDay(date);
     if(!tasks.length) return;
     popup=document.createElement('div');
     popup.className='cal-preview';
@@ -239,14 +257,18 @@ function renderCalendar() {
   if(focusDate) grid.querySelector('[data-date="'+focusDate+'"]')?.focus({preventScroll:true});
 }
 
-function getTasksForDay(dateStr) {
-  if (!data.tasks) return [];
+function calendarTasksForDay(dateStr) {
+  const own = typeof personalCalendar==='undefined' ? [] : personalCalendar.rows();
+  return getTasksForDay(dateStr, (data.tasks || []).concat(own));
+}
+
+function getTasksForDay(dateStr, source=data.tasks || []) {
   const targetDate = parseLocalDateKey(dateStr);
   if (!targetDate) return [];
   const targetDayOfWeek = targetDate.getDay(); // 0 (воскресенье) - 6 (суббота)
   const targetDayOfMonth = targetDate.getDate(); // 1-31
 
-  return data.tasks.filter(t => {
+  return source.filter(t => {
     const start = t.date_start;
     const end = t.date_end || t.date_start;
 
@@ -309,7 +331,7 @@ function renderDayTasks(dateStr) {
   const list = document.getElementById("day_tasks_list");
   if (!card || !list) return;
 
-  const tasks = getTasksForDay(dateStr);
+  const tasks = calendarTasksForDay(dateStr);
   const [y, m, d] = dateStr.split("-");
   title.textContent = `${d}.${m}.${y} · Задачи (${tasks.length})`;
 
@@ -317,7 +339,7 @@ function renderDayTasks(dateStr) {
     list.innerHTML = `<p class="hint">На этот день задач нет.</p>`;
   } else {
     list.innerHTML = tasks.map(t => {
-      let typeLabel = "ЗАДАЧА";
+      let typeLabel = t.type==='personal' ? "🔒 ЛИЧНАЯ" : "ЗАДАЧА";
       if (t.type === "restock")  { typeLabel = "ПОПОЛНЕНИЕ"; }
       if (t.type === "new_item") { typeLabel = "НОВАЯ ПОЗИЦИЯ"; }
       if (t.type === "production_task") { typeLabel = "ПРОИЗВОДСТВО"; }
@@ -351,7 +373,7 @@ function renderDayTasks(dateStr) {
         <div class="stage-info">${t.date_start}${t.date_end && t.date_end !== t.date_start ? " — " + t.date_end : ""} ${t.responsible ? " • Ответственный: " + escapeHtml(t.responsible) : ""}</div>
         ${t.note ? `<div class="stage-info">💬 ${escapeHtml(t.note)}</div>` : ""}
         ${t.batch_created ? `<div class="stage-info">📦 Партия создана в производстве</div>` : ""}
-        <div class="row" style="margin-top:8px"> <button class="action" data-link="${escapeHtml(t.id)}" data-title="${escapeHtml(t.title || t.product_name)}" onclick="openTaskChat(this.dataset.link, this.dataset.title)">💬 Обсудить</button> ${buttonText} ${linked ? '' : `<button class="action danger master-hidden" data-id="${escapeHtml(t.id)}" onclick="delTask(this.dataset.id)">× Удалить</button>`} </div>
+        <div class="row" style="margin-top:8px"> ${t.type==='personal'?'':`<button class="action" data-link="${escapeHtml(t.id)}" data-title="${escapeHtml(t.title || t.product_name)}" onclick="openTaskChat(this.dataset.link, this.dataset.title)">💬 Обсудить</button>`} ${buttonText} ${linked ? '' : `<button class="action danger ${t.type==="personal"?"":"master-hidden"}" data-id="${escapeHtml(t.id)}" onclick="delTask(this.dataset.id)">× Удалить</button>`} </div>
       </div>`;
     }).join("");
   }
@@ -364,13 +386,18 @@ function addTask() {
   const dateStart = document.getElementById("task_date_start").value;
   let dateEnd = document.getElementById("task_date_end").value;
   const responsible = document.getElementById("task_responsible").value;
-  const repeat = type === "task" ? document.getElementById("task_repeat").value : "none";
+  const repeat = (type === "task" || type === "personal") ? document.getElementById("task_repeat").value : "none";
   const note = document.getElementById("task_note").value.trim();
 
   if (!dateStart) return alert("Укажите дату начала");
   if (!dateEnd) dateEnd = dateStart;
   if (dateEnd < dateStart) return alert("Дата окончания не может быть раньше начала");
-  if (type === "task" && !title) return alert("Введите название задачи");
+  if ((type === "task" || type === "personal") && !title) return alert("Введите название задачи");
+  if (type==='personal') {
+    if (repeat!=='none' && dateStart!==dateEnd) return alert('Для повтора выберите только дату начала.');
+    if (title.length>300 || note.length>4000) return alert('До 300 символов в названии и до 4000 в комментарии.');
+    return personalCalendar.add({title, note, date_start:dateStart, date_end:dateEnd, repeat});
+  }
 
   let productId = null, productName = null, qty = null;
   if (type === "restock" || type === "new_item") {
@@ -424,6 +451,7 @@ function isSupplyPlan(task) {
 }
 
 function delTask(id) {
+  if (String(id).startsWith('private:')) return personalCalendar.change(id,null,true);
   if (isSupplyPlan(data.tasks.find(row => String(row.id) === String(id))))
     return showToast("Измените связанную поставку в разделе «Поставки»", "info");
   if (!confirm("Удалить план?")) return;
@@ -433,6 +461,7 @@ function delTask(id) {
 }
 
 function toggleTaskDone(id, dateStr = null) {
+  if (String(id).startsWith('private:')) return personalCalendar.change(id,dateStr,false);
   const t = (data.tasks || []).find(x => String(x.id) === String(id));
   if (!t) return;
 

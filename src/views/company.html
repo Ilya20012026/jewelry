@@ -11,10 +11,11 @@
           <span style="color: var(--accent); font-size: 24px;">+</span>
         </summary>
         <div style="padding: 0 24px 24px 24px; border-top: 1px solid var(--border-light);">
-          <p class="hint">Пополнение и новая позиция — автоматически создадут партию в производстве.</p>
+          <p class="hint" id="calendar_plan_hint">Пополнение и новая позиция — автоматически создадут партию в производстве.</p>
           <div class="row">
             <select id="task_type" onchange="onTaskTypeChange()" style="flex:1;">
               <option value="task">Задача</option>
+              <option value="personal">Личные</option>
               <option value="restock">Пополнение позиций</option>
               <option value="new_item">Новая позиция</option>
             </select>
@@ -22,7 +23,7 @@
             <input id="task_qty" type="number" min="1" step="1" placeholder="Кол-во, шт" style="width:110px;">
           </div>
           <div class="row">
-            <input id="task_title" placeholder="Название задачи" style="flex:2;">
+            <input autocomplete="off" id="task_title" placeholder="Название задачи" style="flex:2;">
             <input id="task_date_start" type="date" title="Дата начала" style="flex:1;">
             <input id="task_date_end" type="date" title="Дата окончания" style="flex:1;">
           </div>
@@ -33,8 +34,8 @@
               <option value="monthly">Каждый месяц</option>
               <option value="weekly">Каждую неделю</option>
             </select>
-            <input id="task_note" placeholder="Комментарий" style="flex:2;">
-            <button class="action" onclick="addTask()" style="width:auto;">ДОБАВИТЬ</button>
+            <input autocomplete="off" id="task_note" placeholder="Комментарий" style="flex:2;">
+            <button id="calendar_add" class="action" onclick="addTask()" style="width:auto;">ДОБАВИТЬ</button>
           </div>
         </div>
       </details>
@@ -44,11 +45,13 @@
           <h3 id="calendar_title" style="margin:0; border:none; padding:0; font-size:16px;">Месяц</h3>
           <button class="action" onclick="changeMonth(1)" style="padding:8px 16px; background:rgba(255,255,255,0.1); color:#fff; box-shadow:none;">→</button>
         </div>
+        <p id="personal_status" role="status" class="hint" hidden></p>
         <div class="calendar-grid" id="calendar_grid"></div>
         <div class="calendar-legend">
           <span><span class="dot dot-restock"></span> Пополнение и производство</span>
           <span><span class="dot dot-new"></span> Новая позиция</span>
           <span><span class="dot dot-task"></span> Задача</span>
+          <span><span class="dot dot-personal"></span> Личные</span>
           <span><span class="dot dot-regular"></span> Регулярная</span>
           <span><span class="dot dot-supply"></span> Поставка</span>
           <span><span class="dot dot-done"></span> Выполнено</span>

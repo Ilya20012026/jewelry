@@ -255,6 +255,7 @@
     background:color-mix(in srgb,var(--tone) 24%,#1d2029); color:color-mix(in srgb,var(--tone) 44%,white);
   }
   .cal-period.dot-task { --tone:#4696ff; }
+  .cal-period.dot-personal { --tone:#20c9b5; }
   .cal-period.dot-supply { --tone:#aa70ff; }
   .cal-period.dot-restock,.cal-period.dot-production { --tone:#ff525b; }
   .cal-period.dot-new { --tone:#28ce96; }
@@ -307,6 +308,10 @@
   .dot-restock { background: #ef4444; }
   .dot-new { background: #22c55e; }
   .dot-task { background: #3b82f6; }
+  .dot-personal { background:#20c9b5; }
+  #calendar_plan_hint.personal-hint { color:#49d6c5; }
+  #company-calendar [hidden] {display:none!important}
+  #company-calendar .stage-title, #company-calendar .stage-info { overflow-wrap:anywhere }
   .dot-regular { background: #f59e0b; }
   .dot-supply { background: #8b5cf6; }
   .dot-done { background: #9ca3af; }
