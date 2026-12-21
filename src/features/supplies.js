@@ -66,6 +66,8 @@ async function importWbFbsOrders() {
     const current = new Map((data.supplies || []).filter(s=>s.wbOrderId).map(s=>[String(s.wbOrderId),s]));
     const live = new Set(orders.map(o=>String(o.id)));
     let changed = [...current.values()].some(s=>!fbsClosed(s) && !live.has(String(s.wbOrderId)));
+    const open = [...current.values()].filter(s=>!fbsClosed(s));
+    const previous = open.map(s=>fbsWarning(s));
     fbsChecks.clear();
     for (const order of orders) {
       fbsChecks.set(String(order.id),order);
@@ -78,7 +80,7 @@ async function importWbFbsOrders() {
       const res = await queueSync(data,true);
       if (!res.ok) throw Error(res.error);
       renderAll();
-    } else if (current.size) renderSupplies();
+    } else if (open.some((s,i)=>previous[i]!==fbsWarning(s))) renderSupplies();
   } catch (error) {
     console.warn('Не удалось проверить заказы FBS',error.message);
   } finally { _wbFbsImportBusy = false; }

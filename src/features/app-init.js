@@ -172,7 +172,12 @@ async function initApp() {
     console.log("✅ Приложение запущено.");
     if (typeof importWbFbsOrders === 'function') {
       importWbFbsOrders();
-      setInterval(() => { if (getCurrentUser()) importWbFbsOrders(); }, 5 * 60 * 1000);
+      const refreshFbs = () => {
+        if (!document.hidden && getCurrentUser()) importWbFbsOrders();
+      };
+      setInterval(refreshFbs, 30000);
+      document.addEventListener('visibilitychange', refreshFbs);
+      window.addEventListener('online', refreshFbs);
     }
 
   } catch (e) {
