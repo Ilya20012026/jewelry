@@ -287,6 +287,116 @@ function supplyTransportSummary(s){
     '<span><small>'+label+'</small>'+(label==='Телефон'?carrierPhone(v):escapeHtml(v))+'</span>').join('')+'</span>';
 }
 
+function canEditDelivery(s){
+  return !!s && !s.wbOrderId && s.status!=='cancelled';
+}
+
+function deliveryButton(s,detail=false){
+  if(!canEditDelivery(s))return '';
+  return '<button type="button" class="action delivery-edit" data-id="'+escapeHtml(String(s.id))+
+    '" onclick="event.stopPropagation();openDeliveryEditor(this.dataset.id,'+detail+')">Изменить доставку</button>';
+}
+
+function updateSupplyDelivery(original,date,carrierId,arrival,freight){
+  const s=(data.supplies||[]).find(row=>String(row.id)===String(original.id));
+  if(!canEditDelivery(s)||s.updatedAt!==original.updatedAt||s.status!==original.status)
+    throw Error('Поставка изменилась. Закройте окно и откройте её заново.');
+  const sameCarrier=String(s.carrier_id??'')===carrierId;
+  const delivery=supplyTransport(date,sameCarrier?'':carrierId,arrival,freight);
+  // Preserve the original contact even if the directory entry changed or disappeared.
+  if(sameCarrier)for(const key of ['carrier_id','carrier_name','carrier_phone','carrier_contact'])delivery[key]=s[key]??null;
+  const updatedAt=new Date().toISOString();
+  const task=(data.tasks||[]).find(t=>String(t.supplyId)===String(s.id)&&t.type==='supply_task');
+  if(task){
+    const oldSuffix=s.carrier_name?' | ТК: '+s.carrier_name:'';
+    let note=task.note||'';
+    if(oldSuffix && note.endsWith(oldSuffix))note=note.slice(0,-oldSuffix.length);
+    if(delivery.carrier_name)note+=' | ТК: '+delivery.carrier_name;
+    const end=arrival||date;
+    if(task.date_start!==date||task.date_end!==end||task.note!==note)
+      Object.assign(task,{date_start:date,date_end:end,note,updatedAt});
+  }
+  Object.assign(s,delivery,{date,updatedAt});
+  return s;
+}
+
+function openDeliveryEditor(id,detail=false){
+  const s=(data.supplies||[]).find(row=>String(row.id)===String(id));
+  if(!canEditDelivery(s))return showToast('Поставка недоступна для изменения','error');
+  const original={id:s.id,updatedAt:s.updatedAt,status:s.status};
+  const dialog=document.createElement('dialog');
+  dialog.className='delivery-dialog';
+  dialog.setAttribute('aria-labelledby','delivery-title');
+  dialog.innerHTML=`
+    <form>
+      <h3 id="delivery-title">Изменить доставку</h3>
+      <p class="delivery-caption"></p>
+      <label class="production-field">Транспортная компания<select name="carrier"></select></label>
+      <div class="transport-contact"></div>
+      <div class="delivery-dates">
+        <label class="production-field">Дата отгрузки<input name="dispatch" type="date" min="1000-01-01" max="9999-12-31" required></label>
+        <label class="production-field">Прибытие на склад<input name="arrival" type="date" max="9999-12-31"></label>
+      </div>
+      <label class="production-field">Стоимость ТК, ₽<input name="freight" inputmode="decimal" maxlength="20" placeholder="Не указана"></label>
+      <output aria-live="polite"></output>
+      <div role="alert"></div>
+      <div class="delivery-actions"><button type="button" class="action">Отмена</button><button type="submit" class="action ok">Сохранить</button></div>
+    </form>`;
+  const form=dialog.querySelector('form');
+  const {carrier,dispatch,arrival,freight}=form.elements;
+  const error=form.querySelector('[role=alert]');
+  const final=s.status==='done';
+  form.querySelector('p').textContent=s.title+(final?' · Завершена. Списание со склада не изменится.':'');
+  carrier.add(new Option('Без ТК',''));
+  const current=String(s.carrier_id??'');
+  if(current)carrier.add(new Option(s.carrier_name||'Сохранённая ТК',current));
+  for(const c of carrierOptions())if(String(c.id)!==current)carrier.add(new Option(c.group+' · '+c.name,String(c.id)));
+  carrier.value=current;
+  dispatch.value=s.date||'';
+  arrival.value=s.arrival_date||'';
+  freight.value=s.transport_cost??'';
+  function preview(){
+    error.textContent='';
+    arrival.min=dispatch.value;
+    const c=carrier.value===current?{phone:s.carrier_phone,contact_person:s.carrier_contact}:
+      data.contractors?.find(row=>String(row.id)===carrier.value);
+    form.querySelector('.transport-contact').innerHTML=carrier.value?[escapeHtml(c?.contact_person||''),carrierPhone(c?.phone)].filter(Boolean).join(' · '):'';
+    const out=form.querySelector('output');
+    const cost=final?s.goods_cost:plannedSupplyCost(s.items);
+    try{
+      const amount=supplyFreight(freight.value);
+      out.textContent=cost==null?'Стоимость изделий недоступна. Доставку можно сохранить отдельно.':
+        'Изделия · '+supplyMoney(cost)+(amount==null?' · Доставка не указана':
+          (final?' · Итого с доставкой ':' · План с доставкой ')+supplyMoney(RusichAccounting.sumMoney([cost,amount])));
+    }catch(e){out.textContent='';error.textContent=e.message}
+  }
+  form.oninput=preview;
+  carrier.onchange=preview;
+  form.querySelector('button').onclick=()=>dialog.close();
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    const submit=form.querySelector('[type=submit]');
+    if(submit.disabled)return;
+    try{
+      const row=updateSupplyDelivery(original,dispatch.value,carrier.value,arrival.value,freight.value);
+      original.updatedAt=row.updatedAt;
+      submit.disabled=true;
+      const saved=await save();
+      if(saved===false){error.textContent='Не удалось сохранить доставку. Повторите попытку.';return}
+      dialog.close();
+      renderSupplies();
+      renderCalendar();
+      if(detail)openArchivedSupply(id);
+      showToast('Доставка обновлена','success');
+    }catch(e){error.textContent=e.message}
+    finally{submit.disabled=false}
+  };
+  dialog.onclose=()=>dialog.remove();
+  document.body.append(dialog);
+  preview();
+  dialog.showModal();
+}
+
 async function addSupply() {
   if (supplyPdfBusy) return alert("Дождитесь загрузки PDF");
   const title = document.getElementById("sup_title").value.trim();
@@ -603,6 +713,7 @@ function renderSupplies() {
             ${s.pdfUrl ? `<a href="${s.pdfUrl}" target="_blank" style="font-size:12px; color:#2b6cb0;">📎 Скачать PDF</a>` : ''}
           </div>
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            ${deliveryButton(s)}
             <button class="action" style="background: var(--accent); color: #fff; border: none;" data-link="${escapeHtml(s.id)}" data-title="${escapeHtml(s.title)}" onclick="openSupplyChat(this.dataset.link, this.dataset.title)">💬 Чат</button>
             ${s.wbOrderId ? `<small style="color:#ab3026">${fbsWarning(s)}</small><button class="action ok" ${fbsWarning(s)?'disabled':''} style="background:#2f855a;color:#fff;border:none;" onclick="shipFbsSupply('${s.id}')">✔ Передал · списать 1 шт.</button>` : ''}
             ${s.status==='review' && ['cancelled','return_check'].includes(fbsChecks.get(String(s.wbOrderId))?.phase) && !fbsWarning(s) ? `<button class="action" onclick="releaseFbsReview('${s.id}')">Не передавали · снять резерв</button>` : ''}
@@ -635,6 +746,7 @@ function renderSupplies() {
         <span>
           ${s.status==='cancelled'?'Отменено · ':''}<s>${escapeHtml(s.title)}</s> — ${s.wbOrderId ? escapeHtml(s.date)+' — ' : ''}${escapeHtml(counterpartyName)} — ${(s.items||[]).map(i=>i.qty).reduce((a,b)=>a+b,0)} шт
           ${supplyTransportSummary(s)}
+          ${deliveryButton(s)}
         </span>
         <button class="action danger master-hidden" style="padding:2px 6px; font-size:10px; margin-left:10px;" onclick="event.stopPropagation(); deleteSupply('${s.id}')">×</button>
       </div>`;
@@ -793,6 +905,7 @@ function openArchivedSupply(supplyId) {
     <div style="line-height:1.6;">
       <div><strong>Название:</strong> ${escapeHtml(s.title)}</div>
       ${s.wbOrderId ? '<div><strong>Дата:</strong> '+escapeHtml(s.date)+'</div>' : supplyTransportSummary(s)}
+      ${deliveryButton(s,true)}
       <div><strong>Статус:</strong> Завершено</div>
       <div><strong>Контрагент:</strong> ${escapeHtml(counterpartyName)}</div>
       ${counterpartyDetails}

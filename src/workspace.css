@@ -360,6 +360,18 @@ table th { letter-spacing:.3px; }
 .chat-message-reply { display:block;margin:5px 0 0;padding:0;border:0;background:transparent;color:#cda2ac;font-size:10px;cursor:pointer; }
 
 /* Production workbench */
+.delivery-dialog {box-sizing:border-box;width:min(480px,94vw);max-height:90dvh;padding:clamp(14px,4vw,24px);border:1px solid #444550;border-radius:18px;color:#f3f3f6;background:#202126;box-shadow:0 20px 80px #0007;color-scheme:dark}
+.delivery-dialog::backdrop {background:#06070bc2}
+.delivery-dialog form {display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+.delivery-dialog h3,.delivery-caption,.delivery-dialog .transport-contact {margin:0;overflow-wrap:anywhere}
+.delivery-caption {font-size:14px;color:#bdbeca}
+.delivery-dialog :is(.transport-contact,[role=alert],output):empty {display:none}
+.delivery-dialog [role=alert] {color:#ff9ca4;font-size:14px}
+.delivery-dialog output {font-size:14px;line-height:1.6;background:#ffffff09;border-radius:12px;padding:12px}
+.delivery-dates {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(168px,100%),1fr));gap:12px}
+.delivery-actions {display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+.delivery-actions button {min-height:42px}
+.delivery-dialog [type=submit] {background:var(--accent,#971c30);color:white}
 .transport-fields {margin:16px 0 0;padding:14px;min-width:0;border:1px solid var(--line);border-radius:14px;background:#ffffff03}
 .transport-fields legend {font-size:14px;font-weight:650;padding:0 6px}
 .transport-fields small {display:block;margin-top:12px;line-height:1.45;color:var(--muted)}
