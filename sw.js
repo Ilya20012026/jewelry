@@ -1,4 +1,4 @@
-const CACHE_NAME = 'jewelry-v82';
+const CACHE_NAME = 'jewelry-v83';
 const FILES_TO_CACHE = [
   './',
   './index.html',
@@ -60,6 +60,10 @@ const FILES_TO_CACHE = [
   './manifest.json'
 ];
 
+self.addEventListener('message', event => {
+  if (event.data === 'rusich:version') event.ports[0]?.postMessage(CACHE_NAME);
+});
+
 self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(CACHE_NAME).then(cache => Promise.all(FILES_TO_CACHE.map(async path => {
@@ -67,11 +71,13 @@ self.addEventListener('install', event => {
       const url = new URL(path, self.registration.scope);
       url.searchParams.set('release', CACHE_NAME);
       const response = await fetch(url, { cache: 'reload' });
-      if (!response.ok) throw new Error('Не удалось обновить ' + path);
+      if (!response.ok || response.redirected ||
+          (path.endsWith('.js') && !/javascript|ecmascript/i.test(response.headers.get('content-type')||'')) ||
+          (path.endsWith('.css') && !/text\/css/i.test(response.headers.get('content-type')||'')))
+        throw new Error('Не удалось обновить ' + path);
       await cache.put(path, response);
-    })))
+    }))).then(() => self.skipWaiting())
   );
-  self.skipWaiting();
 });
 
 self.addEventListener('activate', event => {
@@ -127,6 +133,7 @@ self.addEventListener('notificationclick', event => {
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || url.origin !== self.location.origin) return;
+  if (url.pathname === new URL('./refresh.html', self.registration.scope).pathname) return;
   // Use one version of the app shell for installed shortcuts and notification links.
   const root = new URL(self.registration.scope);
   if (event.request.mode === 'navigate' && (url.pathname === root.pathname || url.pathname === root.pathname + 'index.html')) {

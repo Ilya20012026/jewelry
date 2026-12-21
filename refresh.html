@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ru" data-update-bridge>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Обновление РУСИЧЪ</title>
+<style>
+body{background:#101013;color:#eee;font:16px/1.6 system-ui;min-height:100svh;display:grid;place-items:center;margin:0}
+main{text-align:center;width:min(86vw,410px)}h1{letter-spacing:4px}p{color:#c1c1ce}
+button{color:white;background:#9c1c31;border:0;padding:14px 20px;border-radius:12px;font:inherit;cursor:pointer}
+</style>
+</head>
+<body><main>
+<h1>РУСИЧЪ</h1>
+<p id="progress">Проверяем обновления. После загрузки откроется приложение.</p>
+<button type="button" data-release-check hidden>Проверить обновления</button>
+<noscript>Для обновления включите JavaScript в браузере.</noscript>
+</main>
+<script>
+if (!('serviceWorker' in navigator)) {
+  location.replace('./'+location.search+location.hash);
+} else {
+  const script=document.createElement('script');
+  script.src='src/pwa.js?refresh='+Date.now();
+  script.onerror=()=>{document.getElementById('progress').textContent='Нет связи с сайтом. Проверьте интернет и обновите страницу.'};
+  document.head.append(script);
+}
+</script>
+</body></html>

@@ -2,6 +2,7 @@
 // Скрипты остаются обычными classic scripts, чтобы не менять глобальные
 // обработчики и inline-действия работающего интерфейса во время разбиения.
 (async function bootstrapRusich() {
+  await window.rusichUpdateReady;
   const viewFiles = [
     'src/views/production.html',
     'src/views/company.html',

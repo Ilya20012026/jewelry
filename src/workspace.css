@@ -1,4 +1,9 @@
 /* Application shell */
+.release-check {display:block;background:transparent;color:var(--muted);font:500 12px/1.45 var(--font-body);border:0;cursor:pointer;padding:12px 8px;white-space:normal;margin:6px auto 0;}
+.release-check:hover,.release-check:focus-visible {color:#fff;text-decoration:underline}
+.release-check[hidden] {display:none}
+.workspace-navigation .release-check {margin-top:auto;flex-shrink:0;border-top:1px solid var(--line);width:100%}
+@media(min-width:901px){.nav-compact .workspace-navigation .release-check {font-size:0}.nav-compact .workspace-navigation .release-check::after {content:'↻';font-size:20px}}
 :root {
   --sidebar-width: 248px;
   --surface: #18181c;
