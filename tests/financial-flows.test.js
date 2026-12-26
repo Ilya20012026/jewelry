@@ -56,6 +56,41 @@ function loadFeature(context, filename) {
   vm.runInContext(source, context, { filename });
 }
 
+test('Брак возвращает металл, сохраняет расходы и удерживает выпуск до переделки', () => {
+  const batch = {
+    id: 'b', productId: 'p', stage: 7.5, qty: 10,
+    stages: { 4: { metalId: 'm', net: 50 }, 8: {}, production: { target: 10, packed: 0, pending: 0, runs: [] } },
+    stageCosts: { 2: 100, 4: 250, 7: 50 }
+  };
+  const metal = { id: 'm', type: 'metal', unit: 'г', stock: 100 };
+  const data = { products: [{ id: 'p', name: 'Крест' }], batches: [batch], materials: [metal], stock: [] };
+  const fields = { qc_rejected_b: 5, qc_metal_b: 10 };
+  const c = createAppContext(data, fields);
+  loadFeature(c, 'batches.js');
+  c.renderBatches = () => {};
+  c.completeStageN('b', 7.5);
+  assert.equal(batch.stage, 7.5);
+  assert.equal(metal.stock, 100);
+  batch.stages[7.5] = { photo: 'https://example.test/quality.jpg' };
+  c.completeStageN('b', 7.5);
+  c.completeStageN('b', 8);
+  assert.equal(batch.stage, 1);
+  assert.equal(batch.qty, 5);
+  assert.equal(batch.totalCost, 350);
+  assert.equal(metal.stock, 110);
+  assert.equal(data.stock.length, 0);
+  batch.stage = 7.5;
+  fields.qc_rejected_b = fields.qc_metal_b = 0;
+  batch.stageCosts[2] = 50;
+  c.completeStageN('b', 7.5);
+  c.completeStageN('b', 8);
+  c.completeStageN('b', 8);
+  assert.equal(data.stock.length, 1);
+  assert.equal(data.stock[0].remaining, 10);
+  assert.equal(data.stock[0].costPerUnit, 40);
+  assert.equal(batch.stages.production.runs[0].stages[7.5].rejected, 5);
+});
+
 test('Отдельные партии, работа и брак при выпуске, защита от повторного выпуска',()=>{
   const data={products:[{id:'p',name:'Кольцо'}],stock:[],tasks:[],
     batches:['a','b','c'].map(id=>({id,productId:'p',stage:8,qty:3,stages:{8:{}},stageCosts:{1:20}}))};
@@ -67,6 +102,27 @@ test('Отдельные партии, работа и брак при выпу�
   assert.equal(data._syncMoves.length,2);
   assert.equal(data.batches[2].stages[8].good,0);
   assert.equal(data.batches[2].totalCost,20);
+});
+
+test('Комплектация списывает выбранные упаковку и шнурок только при наличии обоих', () => {
+  const packaging = { id: 'pack', type: 'packaging', unit: 'шт', stock: 5, price: 2 };
+  const lace = { id: 'lace', type: 'consumable', unit: 'шт', stock: 1, price: 3 };
+  const batch = {
+    id: 'b', productId: 'p', stage: 8, qty: 2, stageCosts: {},
+    stages: { 8: {}, production: { target: 2, packed: 0, pending: 0, runs: [] } }
+  };
+  const data = { products: [{ id: 'p', name: 'Крест' }], batches: [batch], materials: [packaging, lace], stock: [] };
+  const c = createAppContext(data, { package_material_b: 'pack', lace_material_b: 'lace' });
+  loadFeature(c, 'batches.js');
+  c.renderBatches = () => {};
+  Object.assign(c.document.getElementById('package_needed_b'), { type: 'checkbox', checked: true });
+  c.document.getElementById('lace_needed_b').checked = true;
+  c.completeStageN('b', 8);
+  assert.equal(packaging.stock, 5);
+  assert.equal(data.stock.length, 0);
+  lace.stock = 2;
+  c.completeStageN('b', 8);
+  assert.deepEqual([packaging.stock, lace.stock, data.stock[0].costPerUnit], [3, 0, 5]);
 });
 
 test('Пересчёт партии сохраняет копейки, дробные изделия запрещены',()=>{
@@ -298,6 +354,8 @@ test('Партия сохраняет нормы, учитывает две оп
   assert.equal(data.tasks.length+data.batches.length+data.groups.length,0);
   c.recordProduction({title:'Тест',items:[{productId:7,productName:'Крест',qty:3}]});
   const b=data.batches[0],id=b.id;
+  // Records opened before v.3 still use the legacy packaging workflow.
+  delete b.stages.production;
   product.normProc=10;
   for(const [k,v] of Object.entries({s1_wax:1,s1:3,s2_opoka:1,s2_mat_mass:2,s2_mat_water:3,flasks:2,s3:1,cycles:2,s4_mat_metal:5,s4_used:10,s4_ret:2,reject:1,labour:8,overhead:1})) c.formFields[k+'_'+id]=String(v);
   for(const n of [1,2,3,4]) c['completeStage'+n](id);

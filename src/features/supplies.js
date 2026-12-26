@@ -25,7 +25,7 @@ function fbsBalances() {
       const product = (data.products || []).find(p => id != null && String(p.id) === key);
       const physical = (data.stock || []).filter(match).reduce((n,r)=>n+Number(r.remaining),0);
       const planned = (data.batches || []).filter(b=>match(b) && !b.finished && !b.cancelled)
-        .reduce((n,b)=>n+(Number(b.qty)||0),0);
+        .reduce((n,b)=>n+(Number(b.stages?.production?.target ?? b.qty)||0),0);
       byProduct.set(key,{label:product?.article || s.wbArticle || '#' + s.wbOrderId,
         physical,planned,reserved:0,free:physical,unmatched:id==null});
     }
@@ -886,9 +886,17 @@ function openArchivedSupply(supplyId) {
     }
   }
 
-  const itemsHtml = (s.items || []).map(item => `
+  const items = s.items || [];
+  const deliveryShares = s.wbOrderId ? null : RusichAccounting.allocateCostByQuantity(
+    s.transport_cost,
+    items.map(item => Number(item.qty))
+  );
+  const itemsHtml = items.map((item, index) => `
     <div style="padding:4px 0; border-bottom:1px solid #f0f0f0;">
       ${escapeHtml(item.productName)} × ${item.qty} шт${item.batchId!=null?" · партия "+escapeHtml(String(item.batchId)):""}${item.cost!=null?" · "+supplyMoney(item.cost):""}
+      ${deliveryShares && item.qty > 0 ? `<div>Доставка ${supplyMoney(deliveryShares[index])} · в среднем ${supplyMoney(deliveryShares[index] / item.qty)}/шт.${
+        item.cost == null ? '' : ` · с доставкой ${supplyMoney(RusichAccounting.sumMoney([item.cost, deliveryShares[index]]) / item.qty)}/шт.`
+      }</div>` : ''}
     </div>
   `).join("");
 

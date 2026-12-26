@@ -117,6 +117,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs');
    document.querySelectorAll('.main-section,.tab').forEach(t=>t.classList.remove('active'));
    el('batches').closest('.main-section').classList.add('active');el('batches').classList.add('active');
    const b=data.batches[0],id=b.id;
+   delete b.stages.production;
    for(const stage of [1,2,3,4,5,5.5,6,7,7.5,8]){
      if(b.stage!==stage)throw Error('wrong stage '+b.stage);
      if(el('active_batches').scrollWidth>el('active_batches').clientWidth+2)throw Error('stage overflow '+stage);

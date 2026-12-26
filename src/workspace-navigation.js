@@ -108,17 +108,19 @@ function syncAccessUI(user){
       ['Партии и задания', 'production', 'batches', 'layers'],
       ['Индивидуальные заказы', 'production', 'individual-orders', 'archive'],
       ['Поставки', 'production', 'supplies', 'truck'],
-      ['Справочники', 'service', 'refs', 'settings', true],
-    ] },
-    { title: 'Склад и учёт', routes: [
       ['Материалы', 'service', 'sku', 'layers', true],
       ['Готовая продукция', 'service', 'stock', 'box', true],
+      ['Справочники', 'service', 'refs', 'settings', true],
+    ] },
+    { title: 'Wildberries', routes: [
+      ['Аналитика WB', 'company', 'analytics', 'chart'],
+    ] },
+    { title: 'Учёт', routes: [
       ['Архив операций', 'service', 'archive', 'archive', true],
     ] },
     { title: 'Компания', routes: [
       ['Сотрудники', 'company', 'employees', 'users', true],
       ['Контрагенты', 'contractors', '', 'users'],
-      ['Аналитика WB', 'company', 'analytics', 'chart'],
     ] },
     { title: 'Настройки', routes: [
       ['Настройки смен', 'service', 'shift_settings', 'calendar', true],

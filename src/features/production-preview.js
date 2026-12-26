@@ -109,8 +109,18 @@
       output(stage,returned<0||returned>used?'Проверьте возврат металла':used>0?'Чистый расход металла · '+fmt(used-returned,3)+' г':'');
     }
     if(b.stage===8){
-      const good=b.qty-number('reject_'+id),p=batchProduct(b);
+      const current=b.stages.production;
+      const good=b.qty-(current?0:number('reject_'+id)),p=batchProduct(b);
       const replace=by('replacement_'+id);
+      if (current) {
+        const selected = by('package_needed_'+id)?.checked;
+        const material = by('package_material_'+id)?.value;
+        const norm = !selected ? 0 : material ? 1 : replace ? number('replacement_norm_'+id) : p.normPack||0;
+        const packs = RusichAccounting.roundQuantity(good*norm,3);
+        const lace = by('lace_needed_'+id)?.checked ? ' · Шнурков '+good+' шт.' : '';
+        output(stage, 'Годных в этом цикле · '+good+' шт. · Упаковка '+packs+lace);
+        return;
+      }
       const packs=RusichAccounting.roundQuantity(good*(replace?number('replacement_norm_'+id):p.normPack||0),3);
       output(stage,good<0||!Number.isInteger(good)?'Проверьте количество брака':'Годных · '+good+' шт.  /  Упаковка · '+packs+' '+escapeHtml(matById(replace?replace.value:p.matPack)?.unit||'шт.'));
     }

@@ -15,8 +15,8 @@ async function openLedger(mode, key='', draft=null) {
   const body=box.querySelector('section'), find=s=>body.querySelector(s);
   if(mode==='lots'){
     body.innerHTML=(data.batches||[]).map(b=>`<details class="card"><summary>${esc(b.productName||data.products.find(p=>p.id===b.productId)?.name)} · ${esc(b.id)} · ${esc(b.totalCost)} ₽</summary>
-      <p>План ${esc(b.qty)} · Годные ${esc(b.stages?.[8]?.good??'—')} · Брак ${esc(b.stages?.[8]?.rejected??'—')}</p>
-      ${Object.entries(b.stageCosts||{}).map(([k,v])=>esc(({labour:'Работа',overhead:'Прочие'})[k]||'Этап '+k)+' — '+esc(v)+' ₽').join('<br>')}
+      <p>План ${esc(b.stages?.production?.target ?? b.qty)} · Годные ${esc(b.stages?.[8]?.good??'—')} · Брак ${esc(b.stages?.production?.rejected ?? b.stages?.[8]?.rejected ?? '—')}</p>
+      ${Object.entries(b.stageCosts||{}).map(([k,v])=>esc(({labour:'Работа',overhead:'Прочие',previousRuns:'Предыдущие циклы'})[k]||'Этап '+k)+' — '+esc(v)+' ₽').join('<br>')}
       <p><button class="action" data-key="${esc(b.id)}">Движения партии</button></p></details>`).join('')||'Нет партий';
     body.onclick=e=>{if(e.target.dataset.key) openLedger('journal',e.target.dataset.key)};
     return;

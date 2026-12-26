@@ -188,6 +188,11 @@ const productPhotos={ '':{}, edit_:{} };
 
 async function uploadStagePhoto(bid, stageNum, input) {
   const file = input.files[0]; if (!file) return;
+  const qualityPhoto = stageNum === 5.5 || stageNum === 7.5;
+  const batch = data.batches.find(row => String(row.id) === String(bid));
+  const production = batch?.stages?.production;
+  const run = production?.runs.length;
+  if (qualityPhoto && (!production || batch.stage !== stageNum || getCurrentUser()?.role !== 'admin')) return;
   try {
     const sb = await initCloud(); if (!sb) throw new Error("Нет клиента");
     const ext = file.name.split('.').pop() || 'jpg';
@@ -198,6 +203,12 @@ async function uploadStagePhoto(bid, stageNum, input) {
 
     const b = data.batches.find(x => String(x.id) === String(bid));
     if (b) {
+      if (qualityPhoto) {
+        if (b !== batch || b.stage !== stageNum || b.stages.production?.runs.length !== run) return;
+        (b.stages[stageNum] ||= {}).photo = urlData.publicUrl;
+        const status = input.parentElement.querySelector('small');
+        if (status) status.textContent = 'Фото загружено';
+      }
       if (stageNum === 1) b.photoWax = urlData.publicUrl;
       if (stageNum === 4) b.photoMetal = urlData.publicUrl;
       b.updatedAt = new Date().toISOString();

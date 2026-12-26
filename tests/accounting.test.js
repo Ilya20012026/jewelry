@@ -2,6 +2,16 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const accounting = require('../src/domain/accounting.js');
 
+test('allocates delivery by quantity and preserves the total to the kopeck', () => {
+  const allocate = accounting.allocateCostByQuantity;
+  assert.deepEqual(allocate(3000, [10, 10]), [1500, 1500]);
+  assert.deepEqual(allocate(0.01, [1, 0, 1, 1]), [0, 0, 0.01, 0]);
+  assert.deepEqual(allocate(0, [2, 1]), [0, 0]);
+  assert.equal(allocate(null, [1]), null);
+  assert.equal(allocate(10, [0]), null);
+  assert.equal(allocate(10, [-1, 2]), null);
+});
+
 test('rounds positive and negative currency halves away from zero', () => {
   assert.equal(accounting.roundMoney(1.005), 1.01);
   assert.equal(accounting.roundMoney(-1.005), -1.01);

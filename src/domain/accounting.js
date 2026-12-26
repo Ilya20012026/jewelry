@@ -171,10 +171,30 @@
     return {old,qty,diff,change,total:roundMoney(before+change)};
   }
 
+  function allocateCostByQuantity(amount, quantities) {
+    const rounded = roundMoney(amount);
+    const cents = Math.round(rounded * 100);
+    if (rounded === null || rounded < 0 || !Number.isSafeInteger(cents)) return null;
+    if (!Array.isArray(quantities) || quantities.some(qty => !Number.isSafeInteger(qty) || qty < 0)) return null;
+    const total = quantities.reduce((sum, qty) => sum + BigInt(qty), 0n);
+    if (total === 0n) return null;
+    // Round cumulative shares so every kopeck is allocated exactly once.
+    let position = 0n;
+    let previous = 0n;
+    return quantities.map(qty => {
+      position += BigInt(qty);
+      const current = (2n * BigInt(cents) * position + total) / (2n * total);
+      const share = Number(current - previous) / 100;
+      previous = current;
+      return share;
+    });
+  }
+
   function lotLabel(data,lot) {
-    const stage=(data.batches||[]).find(b=>String(b.id)===String(lot.batchId))?.stages?.[4];
-    const metal=stage?.metalName||stage?.consumption?.[0]?.name;
-    return [lot.productName,metal].filter(Boolean).join(' · ');
+    const stages = (data.batches || []).find(b => String(b.id) === String(lot.batchId))?.stages;
+    const casts = [...(stages?.production?.runs || []).map(run => run.stages[4]), stages?.[4]];
+    const metals = new Set(casts.map(stage => stage?.metalName || stage?.consumption?.[0]?.name).filter(Boolean));
+    return [lot.productName, ...metals].filter(Boolean).join(' · ');
   }
   return Object.freeze({
     lotLabel, issueCost, movement, countLine,
@@ -184,6 +204,7 @@
     weightedAverageUnitCost,
     remainingInventoryValue,
     allocateInventoryCost,
+    allocateCostByQuantity,
     receiveInventory,
     transactionTotals,
     transactionTotalsFromCost,
