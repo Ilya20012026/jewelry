@@ -15,7 +15,8 @@
         <div style="padding: 0 24px 24px 24px; border-top: 1px solid var(--border-light);">
           <p class="hint">Укажите расход на одну штуку в единицах выбранного материала. Воск — план в граммах. Металл выбирается отдельно в каждой партии на этапе литья.</p>
           <div class="row">
-            <input id="p_article" placeholder="Артикул" style="flex:1;">
+            <input id="p_article" placeholder="Внутренний артикул" style="flex:1;">
+            <input id="p_wb_nm_id" inputmode="numeric" maxlength="14" placeholder="Номер карточки WB (необязательно)" aria-label="Номер карточки Wildberries">
             <input id="p_name" placeholder="Название" style="flex:2;">
             <input id="p_cat" placeholder="Категория" style="flex:1;">
           </div>
@@ -94,6 +95,7 @@
           </div>
           <div class="row" style="margin-top:16px">
             <input id="b_title" placeholder="Название задания" style="flex:1;">
+            <label class="production-field">Назначение выпуска<select id="b_fulfillment"><option value="fbs">На свой склад · ФБС</option><option value="fbo">На поставку · ФБО</option></select></label>
             <select id="b_responsible" style="width:180px;"></select>
             <select id="b_type" style="width:200px;">
               <option value="restock">Пополнение (Красная точка)</option>
@@ -129,6 +131,7 @@
         <div style="padding: 0 24px 24px 24px; border-top: 1px solid var(--border-light);">
           <div class="row">
             <input id="sup_title" placeholder="Название поставки" style="flex:1;">
+            <label>Вид поставки<select id="sup_fulfillment" onchange="renderSupplyStockSelect()"><option value="">Обычная поставка</option><option value="fbo">Wildberries · ФБО</option></select></label>
             <select id="sup_category" onchange="loadContractorsToSupplySelect(this.value)"></select>
             <select id="sup_counterparty"></select>
             <select id="sup_responsible"></select>

@@ -7,10 +7,15 @@ let _pendingSupplyPhotos = [];
 function fbsClosed(s) { return s.status === 'done' || s.status === 'cancelled'; }
 
 function fbsProductId(s) {
-  const product = findProductByWbArticle(data.products || [], s.wbArticle);
+  const product = findProductByWbArticle(data.products || [], s.wbArticle, s.wbNmId);
   const item = s.items?.[0];
   const lot = (data.stock || []).find(r => String(r.id) === String(item?.stockId));
   return product?.id ?? item?.productId ?? lot?.productId;
+}
+
+function fboPlannedLot(lot) {
+  const batch = (data.batches || []).find(row => String(row.id) === String(lot.batchId));
+  return batch?.stages?.production?.fulfillment === 'fbo';
 }
 
 function fbsBalances() {
@@ -23,8 +28,8 @@ function fbsBalances() {
     if (!byProduct.has(key)) {
       const match = row => id != null && String(row.productId) === key;
       const product = (data.products || []).find(p => id != null && String(p.id) === key);
-      const physical = (data.stock || []).filter(match).reduce((n,r)=>n+Number(r.remaining),0);
-      const planned = (data.batches || []).filter(b=>match(b) && !b.finished && !b.cancelled)
+      const physical = (data.stock || []).filter(row => match(row) && !fboPlannedLot(row)).reduce((n,r)=>n+Number(r.remaining),0);
+      const planned = (data.batches || []).filter(b=>match(b) && !b.finished && !b.cancelled && b.stages?.production?.fulfillment !== 'fbo')
         .reduce((n,b)=>n+(Number(b.stages?.production?.target ?? b.qty)||0),0);
       byProduct.set(key,{label:product?.article || s.wbArticle || '#' + s.wbOrderId,
         physical,planned,reserved:0,free:physical,unmatched:id==null});
@@ -36,9 +41,16 @@ function fbsBalances() {
   return byProduct;
 }
 
-function fbsAllows(rows) {
+function fbsAllows(rows, fulfillment) {
   const balances = fbsBalances();
   for (const {stockItem,qty} of rows) {
+    if (fboPlannedLot(stockItem)) {
+      if (fulfillment !== 'fbo') {
+        alert('Эта партия изготовлена для поставки ФБО.');
+        return false;
+      }
+      continue;
+    }
     const row = balances.get(String(stockItem.productId));
     if (!row) continue;
     row.free -= qty;
@@ -52,7 +64,7 @@ function fbsAllows(rows) {
 
 function fbsLots(s) {
   const id = fbsProductId(s);
-  return (data.stock || []).filter(r=>+r.remaining >= 1 && (id == null || String(r.productId) === String(id)));
+  return (data.stock || []).filter(r=>+r.remaining >= 1 && !fboPlannedLot(r) && (id == null || String(r.productId) === String(id)));
 }
 
 const fbsChecks = new Map();
@@ -277,7 +289,7 @@ function supplyTransportSummary(s){
   const fields=[['Отгрузка',short(s.date)],['ТК',s.carrier_name],['Прибытие на склад',s.arrival_date && short(s.arrival_date)],
     ['Контакт',s.carrier_contact],['Телефон',s.carrier_phone],
     ['Стоимость ТК',s.transport_cost==null?(s.carrier_name?'Не указана':null):supplyMoney(s.transport_cost)]];
-  const final=s.status==='done';
+  const final=s.status==='done'||(s.fulfillment==='fbo'&&s.status==='transit');
   const cost=final?s.goods_cost:plannedSupplyCost(s.items);
   if(cost!=null){
     fields.push(['Изделия',supplyMoney(cost)]);
@@ -345,7 +357,7 @@ function openDeliveryEditor(id,detail=false){
   const form=dialog.querySelector('form');
   const {carrier,dispatch,arrival,freight}=form.elements;
   const error=form.querySelector('[role=alert]');
-  const final=s.status==='done';
+  const final=s.status==='done'||(s.fulfillment==='fbo'&&s.status==='transit');
   form.querySelector('p').textContent=s.title+(final?' · Завершена. Списание со склада не изменится.':'');
   carrier.add(new Option('Без ТК',''));
   const current=String(s.carrier_id??'');
@@ -443,7 +455,13 @@ async function addSupply() {
     requested.set(item.stockId,need);
   }
 
-  recordSupply({title,date,...delivery,counterparty,responsible,items,pdf:_pendingSupplyPdf,photos:_pendingSupplyPhotos});
+  const fulfillment = document.getElementById('sup_fulfillment')?.value || null;
+  if (fulfillment === 'fbo' && !delivery.carrier_id) return alert('Выберите перевозчика для ФБО.');
+  const allocations = Array.from(requested, ([id, qty]) => ({
+    stockItem: data.stock.find(row => String(row.id) === String(id)), qty
+  }));
+  if (!fbsAllows(allocations, fulfillment)) return;
+  recordSupply({title,date,...delivery,counterparty,responsible,items,pdf:_pendingSupplyPdf,photos:_pendingSupplyPhotos,fulfillment});
   for(const id of ['sup_date','sup_carrier','sup_arrival','sup_freight']){
     const field=document.getElementById(id);
     if(field)field.value='';
@@ -463,7 +481,7 @@ async function addSupply() {
   showToast("✅ Поставка создана", "success");
 }
 
-function recordSupply({title,date,carrier_id,arrival_date,transport_cost,counterparty,responsible,items,pdf,photos=[]}) {
+function recordSupply({title,date,carrier_id,arrival_date,transport_cost,counterparty,responsible,items,pdf,photos=[],fulfillment=null}) {
   const delivery=supplyTransport(date,carrier_id,arrival_date,transport_cost);
   data.supplies = data.supplies || [];
   const newSupply = {
@@ -484,6 +502,7 @@ function recordSupply({title,date,carrier_id,arrival_date,transport_cost,counter
     note: '',
     updatedAt: new Date().toISOString()
   };
+  if (fulfillment === 'fbo') newSupply.fulfillment = 'fbo';
   data.supplies.push(newSupply);
 
   // Уведомление ответственному
@@ -615,10 +634,11 @@ async function updateSupplyContractorSelect() {
 
 function renderSupplyStockSelect() {
   const selects = document.querySelectorAll(".supply-stock-select");
+  const fbo = document.getElementById('sup_fulfillment')?.value === 'fbo';
 
   // Each option refers to a specific stock row and its own available quantity.
-  const options = (data.stock || []).filter(s => Number(s.remaining) > 0).map(s =>
-    `<option value="${escapeHtml(s.id)}">${escapeHtml(RusichAccounting.lotLabel(data,s))} · партия ${escapeHtml(s.batchId || '—')} · ${escapeHtml(s.remaining)} шт</option>`
+  const options = (data.stock || []).filter(s => Number(s.remaining) > 0 && (fbo || !fboPlannedLot(s))).map(s =>
+    `<option value="${escapeHtml(s.id)}">${escapeHtml(RusichAccounting.lotLabel(data,s))} · партия ${escapeHtml(s.batchId || '—')} · ${escapeHtml(s.remaining)} шт${fboPlannedLot(s) ? ' · для ФБО' : ''}</option>`
   ).join("");
 
   selects.forEach(sel => {
@@ -648,6 +668,7 @@ function deleteSupply(id) {
   const s = (data.supplies || []).find(x => String(x.id) === String(id));
   if (!s) return;
   if (s.wbOrderId) return alert('Заказы FBS закрываются при отгрузке или отмене в WB.');
+  if (s.fulfillment === 'fbo' && ['transit','done'].includes(s.status)) return alert('Отправленную поставку ФБО нельзя удалить.');
   const prompt = s.status === 'done'
     ? "Удалить запись о завершённой поставке? Склад и архив движения останутся без изменений."
     : "Удалить незавершённую поставку и её план из календаря? Складские остатки не изменятся.";
@@ -700,6 +721,7 @@ function renderSupplies() {
           <div>
             <h4 style="margin:0 0 4px 0; color: #09090b;">${escapeHtml(s.title)}</h4>
             <div style="font-size:12px; color:#666; margin-bottom:8px; color: #09090b;">${s.wbOrderId ? escapeHtml(s.date)+' • ' : ''}${escapeHtml(counterpartyName)} ${s.responsible ? '• Отв: ' + escapeHtml(s.responsible) : ''}</div>
+            ${s.fulfillment === 'fbo' ? '<strong>Wildberries · ФБО · '+({new:'На сборку',box:'Собрана',transit:'В пути'}[s.status] || '')+'</strong>' : ''}
             ${supplyTransportSummary(s)}
             <div style="font-size:13px; margin-bottom:8px; color: #09090b;">
               <b>Состав:</b> ${(s.items || []).map(i => `${escapeHtml(RusichAccounting.lotLabel(data,data.stock.find(row=>String(row.id)===String(i.stockId))||i))} × ${i.qty}`).join(', ')}
@@ -718,12 +740,14 @@ function renderSupplies() {
             ${s.wbOrderId ? `<small style="color:#ab3026">${fbsWarning(s)}</small><button class="action ok" ${fbsWarning(s)?'disabled':''} style="background:#2f855a;color:#fff;border:none;" onclick="shipFbsSupply('${s.id}')">✔ Передал · списать 1 шт.</button>` : ''}
             ${s.status==='review' && ['cancelled','return_check'].includes(fbsChecks.get(String(s.wbOrderId))?.phase) && !fbsWarning(s) ? `<button class="action" onclick="releaseFbsReview('${s.id}')">Не передавали · снять резерв</button>` : ''}
             ${!s.wbOrderId && s.status === 'new' ? `<button class="action warn" style="background: #b7791f; color: #fff; border: none;" onclick="markSupplyBox('${s.id}')">📦 Собрано</button>` : ''}
-            ${s.status === 'box' ? `<button class="action warn" style="background: #b7791f; color: #fff; border: none;" onclick="markSupplySent('${s.id}')">🚚 Отправлено</button>` : ''}
+            ${s.status === 'box' ? `<button class="action warn" style="background: #b7791f; color: #fff; border: none;" onclick="markSupplySent('${s.id}')">${s.fulfillment === 'fbo' ? 'Передача в ТК · фото накладной' : '🚚 Отправлено'}</button>` : ''}
+            ${s.fulfillment === 'fbo' && s.status === 'transit' ? `<button class="action ok" onclick="receiveFboSupply('${s.id}')">WB принял поставку</button>` : ''}
             ${s.status === 'sent' ? `<button class="action ok" style="background: #2f855a; color: #fff; border: none;" onclick="finishSupply('${s.id}')">✔ Завершить</button>` : ''}
-            ${s.wbOrderId ? '' : `<button class="action danger master-hidden" style="background: #c53030; color: #fff; border: none;" onclick="deleteSupply('${s.id}')">× Удалить</button>`}
+            ${s.wbOrderId || (s.fulfillment === 'fbo' && s.status === 'transit') ? '' : `<button class="action danger master-hidden" style="background: #c53030; color: #fff; border: none;" onclick="deleteSupply('${s.id}')">× Удалить</button>`}
           </div>
         </div>
         <div style="margin-top:10px; display:flex; gap:12px; align-items:center;">
+          ${fboProofButtons(s)}
           ${(s.photos || []).map(url => `<img src="${url}" style="height:60px; border-radius:4px; margin-right:4px; cursor:pointer;" onclick="window.open('${url}','_blank')">`).join('')}
         </div>
       </div>`;
@@ -748,7 +772,7 @@ function renderSupplies() {
           ${supplyTransportSummary(s)}
           ${deliveryButton(s)}
         </span>
-        <button class="action danger master-hidden" style="padding:2px 6px; font-size:10px; margin-left:10px;" onclick="event.stopPropagation(); deleteSupply('${s.id}')">×</button>
+        ${s.fulfillment === 'fbo' ? '' : `<button class="action danger master-hidden" style="padding:2px 6px; font-size:10px; margin-left:10px;" onclick="event.stopPropagation(); deleteSupply('${s.id}')">×</button>`}
       </div>`;
     }).join("");
   }
@@ -759,9 +783,86 @@ function openSupplyChat(supplyId, title) {
   return openTaskChat(supplyId, "Поставка: " + title, 'supply');
 }
 
+const FBO_PROOF_BUCKET = 'rusich-supply-proof';
+const fboProofUploads = new Set();
+
+function fboProofButtons(supply) {
+  if (supply.fulfillment !== 'fbo') return '';
+  return [['photoBox', 'Фото сборки'], ['photoSent', 'Фото накладной']].filter(([field]) => supply[field])
+    .map(([field, label]) => `<button class="action" data-id="${escapeHtml(String(supply.id))}" data-proof="${field}" onclick="openFboProof(this.dataset.id, this.dataset.proof)">${label}</button>`).join('');
+}
+
+async function openFboProof(id, field) {
+  const supply = data.supplies.find(row => String(row.id) === String(id));
+  if (supply?.fulfillment !== 'fbo' || !['photoBox','photoSent'].includes(field) || !supply[field]) return;
+  const dialog = document.createElement('dialog');
+  dialog.className = 'chat-workspace-dialog';
+  const close = document.createElement('button');
+  close.textContent = 'Закрыть';
+  close.onclick = () => dialog.close();
+  const body = document.createElement('div');
+  body.textContent = 'Загружаем фото…';
+  dialog.append(close, body);
+  dialog.onclose = () => dialog.remove();
+  document.body.append(dialog);
+  dialog.showModal();
+  try {
+    const sb = await initCloud();
+    const { data: file, error } = await sb.storage.from(FBO_PROOF_BUCKET).createSignedUrl(supply[field], 120);
+    if (error || !file?.signedUrl) throw Error('Фото недоступно.');
+    const image = document.createElement('img');
+    image.alt = field === 'photoBox' ? 'Фото сборки' : 'Фото накладной';
+    image.style.maxWidth = '100%';
+    image.src = file.signedUrl;
+    body.replaceChildren(image);
+  } catch {
+    body.textContent = 'Не удалось открыть фото. Проверьте подключение и доступ.';
+  }
+}
+
+function chooseFboProof(supply, dispatch) {
+  if (!navigator.onLine) return alert('Для подтверждения ФБО нужно подключение к интернету.');
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'image/jpeg,image/png,image/webp,image/heic,image/heif';
+  const original = supply.updatedAt;
+  input.onchange = async () => {
+    const file = input.files[0];
+    if (!file || fboProofUploads.has(supply.id)) return;
+    if (file.size > 10485760 || !/^image\/(jpeg|png|webp|heic|heif)$/.test(file.type))
+      return alert('Выберите фото JPEG, PNG, WebP или HEIC до 10 МБ.');
+    fboProofUploads.add(supply.id);
+    try {
+      const current = () => data.supplies.find(row => String(row.id) === String(supply.id));
+      const stage = dispatch ? 'box' : 'new';
+      if (current()?.status !== stage || current()?.updatedAt !== original) return alert('Поставка изменилась. Откройте её заново.');
+      // Flush the preceding state before creating a new transition in the local queue.
+      if (await save(true) === false) return;
+      const sb = await initCloud();
+      const key = String(supply.id) + '/' + crypto.randomUUID();
+      const { error } = await sb.storage.from(FBO_PROOF_BUCKET).upload(key, file, { contentType: file.type });
+      if (error) throw error;
+      const row = current();
+      if (row?.status !== stage || row.updatedAt !== original) return alert('Поставка изменилась. Проверьте её актуальный статус.');
+      if (dispatch) await finishSupply(row.id, key);
+      else {
+        Object.assign(row, { status: 'box', photoBox: key, updatedAt: new Date().toISOString() });
+        const saved = await save(true);
+        renderSupplies();
+        if (saved !== false) showToast('Сборка ФБО подтверждена.', 'success');
+      }
+    } catch (error) {
+      console.error(error);
+      showToast('Не удалось загрузить фото. Статус ФБО не изменён.', 'error');
+    } finally { fboProofUploads.delete(supply.id); }
+  };
+  input.click();
+}
+
 async function markSupplyBox(id) {
   const s = (data.supplies || []).find(x => String(x.id) === String(id));
   if (!s || s.status !== 'new' || s.wbOrderId) return;
+  if (s.fulfillment === 'fbo') return chooseFboProof(s, false);
 
   const fileInput = document.createElement("input");
   fileInput.type = "file";
@@ -807,6 +908,7 @@ async function markSupplyBox(id) {
 async function markSupplySent(id) {
   const s = (data.supplies || []).find(x => String(x.id) === String(id));
   if (!s || s.status !== 'box') return;
+  if (s.fulfillment === 'fbo') return chooseFboProof(s, true);
 
   // Факт отправки не должен зависеть от выбора или успешной загрузки фото.
   s.status = 'sent';
@@ -914,7 +1016,7 @@ function openArchivedSupply(supplyId) {
       <div><strong>Название:</strong> ${escapeHtml(s.title)}</div>
       ${s.wbOrderId ? '<div><strong>Дата:</strong> '+escapeHtml(s.date)+'</div>' : supplyTransportSummary(s)}
       ${deliveryButton(s,true)}
-      <div><strong>Статус:</strong> Завершено</div>
+      <div><strong>Статус:</strong> ${s.fulfillment === 'fbo' ? 'Принята WB · '+escapeHtml(new Date(s.received_at).toLocaleDateString('ru-RU')) : 'Завершено'}</div>
       <div><strong>Контрагент:</strong> ${escapeHtml(counterpartyName)}</div>
       ${counterpartyDetails}
       <div style="margin-top:12px;">
@@ -922,7 +1024,7 @@ function openArchivedSupply(supplyId) {
         ${itemsHtml || "<div>Нет товаров</div>"}
       </div>
       ${pdfHtml}
-      ${photosHtml}
+      ${photosHtml}${fboProofButtons(s)}
       ${(s.photos && s.photos.length > 0) ? `
         <div style="margin-top:12px;">
           <strong>Фото поставки:</strong><br>
@@ -940,10 +1042,13 @@ function closeArchivedSupplyModal() {
   document.getElementById("archived_supply_modal").style.display = "none";
 }
 
-function finishSupply(id) {
+function finishSupply(id, fboProof) {
   const s = (data.supplies || []).find(x => String(x.id) === String(id));
   if (!s) return;
   if (fbsClosed(s)) return alert("Эта поставка уже закрыта.");
+  const fbo = s.fulfillment === 'fbo';
+  if (fbo && (s.status !== 'box' || !s.photoBox || !s.carrier_id || !fboProof?.startsWith(String(s.id) + '/')))
+    return alert('Подтвердите сборку, выберите перевозчика и приложите фото накладной.');
   if (s.wbOrderId) {
     const warning = fbsWarning(s);
     if (warning) return alert(warning);
@@ -987,7 +1092,7 @@ function finishSupply(id) {
     }
   }
 
-  if (!s.wbOrderId && !fbsAllows(requestedByStock.values())) return;
+  if (!s.wbOrderId && !fbsAllows(requestedByStock.values(), s.fulfillment)) return;
   const allocations = allocateSupplyItems(archiveItems,requestedByStock);
   if (!allocations) return alert('Не удалось распределить себестоимость поставки. Остатки не изменены.');
   const goodsCost=RusichAccounting.sumMoney(archiveItems.map(i=>i.cost));
@@ -1017,32 +1122,10 @@ function finishSupply(id) {
     s.goods_cost=goodsCost;
     s.items=s.items.map((row,i)=>({...row,batchId:archiveItems[i].batchId,cost:archiveItems[i].cost}));
   }
-  s.status = 'done';
-  s.updatedAt = new Date().toISOString();
-
-  // Автозакрытие связанной задачи
-  const calTask = (data.tasks || []).find(t => String(t.supplyId) === String(id));
-  if (calTask) {
-    calTask.done = true;
-    calTask.updatedAt = new Date().toISOString();
-
-    // Уведомление о завершении задачи поставки
-    const currentUser = getCurrentUser();
-    if (currentUser) {
-      const admins = (data.employees || []).filter(e => e.role === 'admin');
-      admins.forEach(admin => {
-        if (String(admin.id) !== String(currentUser.id)) {
-          addNotification(
-            admin.id,
-            'supply_completed',
-            'Поставка завершена',
-            `${currentUser.name} завершил(а) поставку "${s.title}"`,
-            `supply:${id}`
-          );
-        }
-      });
-    }
-  }
+  s.status = fbo ? 'transit' : 'done';
+  s.updatedAt = now.toISOString();
+  if (fbo) Object.assign(s, { photoSent: fboProof, shippedAt: s.updatedAt });
+  else closeSupplyTask(s);
 
   archiveItems.forEach(item => {
     data.archive.push({
@@ -1064,10 +1147,46 @@ function finishSupply(id) {
     });
   });
 
-  const chat = (data.chats || []).find(c => String(c.linked_id) === String(id));
-  if (chat) { chat.archived = true; chat.updatedAt = new Date().toISOString(); }
-
-  save(); renderSupplies(); renderChats(); renderStock(); renderArchive();
+  const saved = save(fbo);
+  renderSupplies(); renderChats(); renderStock(); renderArchive();
   setTimeout(() => renderCalendar(), 150);
+  if (fbo) return Promise.resolve(saved).then(ok => {
+    if (ok !== false) showToast('Поставка в пути, изделия списаны.', 'success');
+  });
   showToast("✅ Поставка завершена, товары списаны", "success");
+}
+
+function closeSupplyTask(supply) {
+  const matches = value => String(value) === String(supply.id);
+  const task = (data.tasks || []).find(row => matches(row.supplyId));
+  if (task) {
+    Object.assign(task, { done: true, updatedAt: supply.updatedAt });
+    const user = getCurrentUser();
+    for (const admin of data.employees || []) {
+      if (user && admin.role === 'admin' && String(admin.id) !== String(user.id))
+        addNotification(admin.id, 'supply_completed', 'Поставка завершена', supply.title, 'supply:' + supply.id);
+    }
+  }
+  const chat = (data.chats || []).find(row => matches(row.linked_id));
+  if (chat) Object.assign(chat, { archived: true, updatedAt: supply.updatedAt });
+}
+
+async function receiveFboSupply(id) {
+  const find = () => (data.supplies || []).find(row => String(row.id) === String(id));
+  const supply = find();
+  if (supply?.fulfillment !== 'fbo' || supply.status !== 'transit' || fboProofUploads.has(supply.id)) return;
+  if (!navigator.onLine) return alert('Подключитесь к интернету для подтверждения приёмки.');
+  if (!confirm('Подтверждаете, что Wildberries принял всю поставку?')) return;
+  fboProofUploads.add(supply.id);
+  try {
+    if (await save(true) === false) return;
+    const row = find();
+    if (row?.status !== 'transit') return;
+    const now = new Date().toISOString();
+    Object.assign(row, { status: 'done', received_at: now, updatedAt: now });
+    closeSupplyTask(row);
+    const saved = await save(true);
+    renderSupplies(); renderChats(); renderCalendar();
+    if (saved !== false) showToast('Приёмка ФБО подтверждена.', 'success');
+  } finally { fboProofUploads.delete(supply.id); }
 }

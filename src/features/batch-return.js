@@ -2,8 +2,8 @@
 async function openBatchReturn(id) {
   const owner=getCurrentUser();
   if(owner?.role!=='admin'||document.getElementById('batch_return')) return;
-  const production = data.batches.find(row => String(row.id) === String(id))?.stages?.production;
-  if (production?.pending || production?.runs.length) {
+  const stages = data.batches.find(row => String(row.id) === String(id))?.stages;
+  if (stages?.[2]?.shared || stages?.production?.pending || stages?.production?.runs.length) {
     showToast('Партия с переделкой требует отдельной сверки журнала материалов.', 'warn');
     return;
   }

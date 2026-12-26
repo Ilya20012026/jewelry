@@ -12,10 +12,15 @@ function normalizeWbArticle(value) {
     .toLocaleUpperCase('ru-RU');
 }
 
-function findProductByWbArticle(products, article) {
+function findProductByWbArticle(products, article, nmId) {
+  const rows = products || [];
+  if (nmId != null && String(nmId)) {
+    const linked = rows.filter(item => String(item.wb_nm_id ?? '') === String(nmId));
+    if (linked.length) return linked.length === 1 ? linked[0] : null;
+  }
   const normalized = normalizeWbArticle(article);
   if (!normalized) return null;
-  const matches = (products || []).filter(item => normalizeWbArticle(item.article) === normalized);
+  const matches = rows.filter(item => (!nmId || !item.wb_nm_id) && normalizeWbArticle(item.article) === normalized);
   return matches.length === 1 ? matches[0] : null;
 }
 
@@ -32,7 +37,7 @@ function mapWbFinanceRowToArchive(row, products = []) {
   const amount = Math.abs(Number(row.retail_amount ?? row.retailAmount) || 0);
   const signedAmount = isReturn ? -amount : amount;
   const vendorCode = String(row.vendor_code || row.vendorCode || '');
-  const product = findProductByWbArticle(products, vendorCode);
+  const product = findProductByWbArticle(products, vendorCode, row.nm_id ?? row.nmId);
   const dateIso = String(row.sale_date || row.saleDt || row.orderDt || row.rrDt || '').slice(0, 10) || null;
 
   return {

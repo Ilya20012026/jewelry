@@ -9,7 +9,7 @@ const cors = {
 };
 const sources: Record<string, string[]> = {
   materials: ["id","name","brand","type","stock","unit","minStock","infinite","price","density","lastAddedQty"],
-  products: ["id","name","article","category","normWax","normProc","normGalv","normBlk","normPack","matWax","matProc","matGalv","matBlk","matPack","matMetal"],
+  products: ["id","name","article","wb_nm_id","category","normWax","normProc","normGalv","normBlk","normPack","matWax","matProc","matGalv","matBlk","matPack","matMetal"],
   cycles: ["id","name","hours","kw","matEnergy"],
   opokas: ["id","name","mass","water","matMass","matWater","gating_weight"],
   batches: ["id","productName","productId","qty","stage","finished","responsible","dateStart","dateEnd","totalCost","finishedAt","groupId","note","stages","stageCosts","calTaskId"],
@@ -510,7 +510,7 @@ function openingWord(count:number) {
   const form=new Intl.PluralRules("ru").select(count);
   return form==="one"?"открытие":form==="few"?"открытия":"открытий";
 }
-async function wbAnswer(q:string,previous:string) {
+async function wbAnswer(q:string,previous:string,canReadProducts=true) {
   const follows=/^(?:а |и |тогда |теперь )?(?:за |на |вчера|сегодня|позавчера|с \d|в (?:этом|прошлом) месяце)/.test(q);
   if(follows && !/товар|wb|вб|заказ|продаж|остат|показ|открыт|склад|реклам|русич|задач|парти|постав|материал|[а-яa-z]-\d/.test(q)
     && /wb|вб|[а-яa-z]-\d/.test(previous) && /заказ|продаж|выкуп|корзин|остат|открыв|открыти|реклам/.test(previous)) {
@@ -553,9 +553,20 @@ async function wbAnswer(q:string,previous:string) {
   const sources:string[]=[], lines:string[]=[];
   const {rows:cards,truncated}=await allRows("wb_cards",new URLSearchParams({select:"nm_id,vendor_code",order:"nm_id.asc"}));
   if(truncated) throw Error("partial_data");
-  const names=new Map(cards.map(c=>[String(c.nm_id),c.vendor_code||String(c.nm_id)]));
-  if(countCards) return report("Загружено карточек WB — "+names.size+".",["WB · Карточки товаров"],"analytics");
-  const matches=nm?cards.filter(c=>String(c.nm_id)===nm):sku?cards.filter(c=>articleKey(c.vendor_code)===sku):[];
+  if(countCards) return report("Загружено карточек WB — "+cards.length+".",["WB · Карточки товаров"],"analytics");
+  const products = canReadProducts ? await activeRows("products", new URLSearchParams({select:"id,article,wb_nm_id",order:"id.asc"})) : [];
+  const names = new Map(cards.map(card => {
+    const linked = products.filter(product => String(product.wb_nm_id ?? "") === String(card.nm_id));
+    const sameCode = products.filter(product => !product.wb_nm_id && articleKey(product.article) === articleKey(card.vendor_code));
+    const product = linked.length === 1 ? linked[0] : !linked.length && sameCode.length === 1 ? sameCode[0] : null;
+    return [String(card.nm_id), product?.article || card.vendor_code || String(card.nm_id)];
+  }));
+  const internal = sku ? products.filter(product => articleKey(product.article) === sku) : [];
+  if(internal.length > 1) return report("В РУСИЧЪ несколько изделий с этим артикулом. Уточните номер карточки WB.", ["РУСИЧЪ · Изделия"], "analytics");
+  const linkedId = internal[0]?.wb_nm_id;
+  const matches = nm || linkedId
+    ? cards.filter(card => String(card.nm_id) === String(nm || linkedId))
+    : sku ? cards.filter(card => articleKey(card.vendor_code) === sku) : [];
   if((sku||nm) && matches.length!==1) return report(matches.length?"Найдено несколько карточек. Уточните номер WB.":"Такого артикула нет в загруженных карточках WB. Проверьте код.",["WB · Карточки товаров"],"analytics");
   const id=sku||nm?String(matches[0].nm_id):undefined;
   const title=(id?names.get(id)+" · ":"")+"WB";
@@ -904,7 +915,7 @@ async function runChat(owner:string,input:Record<string,any>) {
   const instructions="Ты помощник производства РУСИЧЪ. Дата в Москве: "+today+
     ". Используй инструменты для фактов, указывай период, источник, свежесть и пробелы. Не выдумывай данные. "+
     "Пиши по-русски. Начинай с вывода, затем до пяти коротких пунктов, если не просят подробно. Без Markdown, таблиц, служебных имён, повторов и предложений продолжить. Названия источников интерфейс добавит сам. "+
-    "Проверяй факты заново. Если выборка неполная, не выдавай итог. Не считай отсутствие строк нулём. Если неясен склад, уточни. Для товаров WB используй wb_cards (vendor_code, учитывай русские и латинские буквы), wb_funnel и wb_stocks за последнюю дату. Заказы, выкупы и выплаты различаются. "+
+    "Проверяй факты заново. Если выборка неполная, не выдавай итог. Не считай отсутствие строк нулём. Если неясен склад, уточни. В ответах используй внутренний артикул products.article. Связывай с WB по products.wb_nm_id и wb_cards.nm_id; без явной связи сравнивай артикулы с учётом русских и латинских букв. Не угадывай неоднозначную связь. Заказы, выкупы и выплаты различаются. "+
     "РУСИЧЪ: материалы и сырьё — materials, минимумы проверяй через check_material_thresholds только для материалов. Готовые изделия — stock по партиям, количество remaining, расходы inventory_movements. Производство batches, finished и stage. Календарь tasks, канбан board_tasks связан по column_id с columns и boards, индивидуальные заказы individual_order_records. "+
     "Для напоминаний передавай due_at в ISO 8601 с часовым поясом, при неясном времени уточняй. "+
     "Для действий в приложении используй prepare_workspace только по прямому поручению текущего пользователя. Открывай один черновик, не заменяй действие задачей календаря. В target передавай точное название выбранной записи и количество с единицей, в title новое значение. receipt — приход сырья, manual — списание, minimum — порог, count и goods — пересчёт сырья и продукции, opening_lot — приход изделий. Никогда не сообщай об исполнении действия. Для поиска используй find_records. Для карточек, заявок, отзывов и отчётов WB подбирай источник по смыслу. "+
@@ -1079,7 +1090,7 @@ async function teamAnswer(user:string,m:any,assistant:{name:string,tag:RegExp},t
     return "Для проверки личных и управленческих данных откройте помощника в личном окне руководителя.";
   if(/\bwb\b|(?:^|\s)вб(?:\s|$)|вайлдбер|wildberries|[а-яa-z]-\d/.test(q)&&!/руб|сумм|денег|реклам|стои|цен|скидк|выплат/.test(q)) {
     if(tabs&&(!tabs.includes("analytics")||!["overview","stocks","seo","prices","reports"].every(k=>tabs.includes("wb-"+k)))) return "Для сводки WB нужен доступ ко всем разделам аналитики.";
-    const result=await wbAnswer(q,"");
+    const result=await wbAnswer(q,"", !tabs || tabs.includes("products"));
     if(result?.answer&&result.route==="analytics"&&!/[₽$]|руб|RUB|Сумма/i.test(result.answer)) return result.answer;
   }
   if(/^(?:сколько|какие|покажи|какая|какой|у кого|где сейчас|что на складе)/.test(q)&&/производ|склад|материал|заказ|задач|смен|издели|парти|поставк|wb|русич/.test(q))

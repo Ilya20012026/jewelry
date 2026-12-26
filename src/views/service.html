@@ -47,6 +47,14 @@
 
     <div id="refs" class="tab">
       <div class="card master-hidden">
+        <h3>Ставки производства</h3>
+        <div class="row">
+          <label class="production-field">Ручная обработка, ₽ за штуку<input id="production_manual_rate" type="number" min="0" step="0.01" placeholder="По норме изделия"></label>
+          <button type="button" class="action" onclick="saveProductionRate()">Сохранить ставку</button>
+        </div>
+        <p class="hint">Общая ставка фиксируется при запуске задания и применяется ко всем его повторным циклам.</p>
+      </div>
+      <div class="card master-hidden">
         <h3>Циклы прокалки</h3>
         <p class="hint">Время × мощность печи = кВт·ч на цикл.</p>
         <div class="row">

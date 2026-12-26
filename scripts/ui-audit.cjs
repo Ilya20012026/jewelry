@@ -131,7 +131,7 @@ const server = http.createServer((req, res) => {
         box.querySelector('summary').click();
         box.querySelector('.custom-access').click();
         const inputs=box.querySelectorAll('fieldset input');
-        if(inputs.length!==25) throw Error('Expected 19 routes, WB and AI, got '+inputs.length);
+        if(inputs.length!==26) throw Error('Expected 20 routes, WB and AI, got '+inputs.length);
         for(const input of inputs) input.checked=['stock','ai'].includes(input.value);
         document.getElementById('edit_emp_job').value='Менеджер по продажам';
         await saveEmployeeFromModal();
@@ -170,7 +170,7 @@ const server = http.createServer((req, res) => {
         await page.screenshot({ path: path.join(process.env.UI_AUDIT_SCREENSHOTS, 'workspace-' + viewport.width + '.png') });
       }
       const routes = page.locator('.workspace-route');
-      assert.equal(await routes.count(),19);
+      assert.equal(await routes.count(),20);
       for (let i = 0; i < await routes.count(); i++) {
         if (viewport.width <= 900) await page.locator('#navigation_toggle').click();
         const button = routes.nth(i);

@@ -187,7 +187,9 @@
       if(!routeButton(route)) continue;
       for(const row of data[table]||[]) {
         if(table==='notifications'&&String(row.user_id)!==String(getCurrentUser().id)) continue;
-        const info=fields.split(' ').map(k=>row[k]).filter(v=>v!=null&&v!=='').join(' · ');
+        const product = (table==='stock'||table==='archive'||table==='batches') && routeButton('products')
+          ? (data.products || []).find(item => row.productId != null && String(item.id) === String(row.productId)) : null;
+        const info=[product?.article,...fields.split(' ').map(k=>row[k])].filter(v=>v!=null&&v!=='').join(' · ');
         if(!normalize(info).includes(term)) continue;
         if(table==='messages'||table==='chats') {
           const c=table==='chats'?row:data.chats?.find(c=>String(c.id)===String(row.chat_id));

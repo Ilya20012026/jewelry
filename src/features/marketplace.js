@@ -56,10 +56,7 @@ async function renderWbStocks() {
       const article = card?.vendor_code || wbItem.article || '—';
       const displayName = title || `Товар WB: ${wbItem.nm_id}`;
 
-      let product = null;
-      if (article !== '—') {
-        product = findProductByWbArticle(data.products || [], article);
-      }
+      const product = findProductByWbArticle(data.products || [], article, wbItem.nm_id);
 
       const stockItems = product ? (data.stock || []).filter(item =>
         String(item.productId) === String(product.id) ||
@@ -76,7 +73,8 @@ async function renderWbStocks() {
       const wbTotal = fbsQty + fboQty;
 
       const balance = product && fbsBalances().get(String(product.id));
-      const available = balance?.free ?? myStockQty;
+      const available = balance?.free ?? stockItems.filter(item => !fboPlannedLot(item))
+        .reduce((sum, item) => sum + (Number(item.remaining) || 0), 0);
       let status = '', statusColor = '';
       if (!product) { status = '❓ Нет изделия в РУСИЧЪ'; statusColor = 'color: #60a5fa;'; }
       else if (available < 0) { status = 'Не хватает ' + (-available) + ' шт. для заказов'; statusColor = 'color:#f87171'; }

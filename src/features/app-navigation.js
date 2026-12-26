@@ -146,6 +146,7 @@ function showTab(id, btn) {
 
   // 4. Загрузка данных (без изменений)
   if (id === "stock") renderStock();
+  if (id === "refs") renderProductionRate();
   if (id === "supplies") {
     const respSelect = document.getElementById("sup_responsible");
     if (respSelect) {

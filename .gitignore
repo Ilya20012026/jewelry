@@ -12,3 +12,7 @@ venv/
 # Local assistant/session logs
 .aider.chat.history.md
 .aider.input.history
+
+# Local Windows packages and the downloaded WebView2 SDK
+/apps/windows/dist/
+/apps/windows/rusich.ico

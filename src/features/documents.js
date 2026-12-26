@@ -281,7 +281,7 @@ const documentsHub=(()=>{
     search.value=query;
     search.oninput=()=>{query=search.value.trim().toLowerCase();list();};
     file.onchange=()=>run(()=>upload(Array.from(file.files)));
-    tools.append(button('+ Папка',()=>create('folder')),button('+ Ссылка',()=>create('link')),button('↑ Загрузить',()=>file.click(),'doc-upload'));
+    tools.append(button('Совместные таблицы',()=>officeSheets.open()),button('+ Папка',()=>create('folder')),button('+ Ссылка',()=>create('link')),button('↑ Загрузить',()=>file.click(),'doc-upload'));
     for(const [key,name] of Object.entries({all:'Все',folder:'Папки',sheet:'Таблицы',file:'Файлы',link:'Ссылки'})){
       const opt=button(name,()=>{filter=key;draw();});
       opt.setAttribute('aria-pressed',String(filter===key));filters.append(opt);

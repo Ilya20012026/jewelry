@@ -2,6 +2,12 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const accounting = require('../src/domain/accounting.js');
 
+test('EBITDA requires all actual categories, including explicit zeros', () => {
+  const month = { net_revenue: 4000, cost_of_sales: 1600, marketplace_cost: 590, shipping_cost: 300, operating_cost: 0 };
+  assert.equal(accounting.operatingEbitda(month), 1510);
+  assert.equal(accounting.operatingEbitda({ ...month, operating_cost: null }), null);
+});
+
 test('allocates delivery by quantity and preserves the total to the kopeck', () => {
   const allocate = accounting.allocateCostByQuantity;
   assert.deepEqual(allocate(3000, [10, 10]), [1500, 1500]);

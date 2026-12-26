@@ -173,18 +173,31 @@
 
   function allocateCostByQuantity(amount, quantities) {
     const rounded = roundMoney(amount);
-    const cents = Math.round(rounded * 100);
-    if (rounded === null || rounded < 0 || !Number.isSafeInteger(cents)) return null;
+    return rounded === null ? null : allocateUnitsByQuantity(rounded, quantities, 2);
+  }
+
+  function operatingEbitda(row) {
+    const required = ['net_revenue', 'cost_of_sales', 'marketplace_cost', 'shipping_cost', 'operating_cost'];
+    const values = required.map(key => roundMoney(row?.[key]));
+    if (values.some(value => value === null)) return null;
+    const [revenue, ...costs] = values;
+    return sumMoney([revenue, ...costs.map(cost => -cost)]);
+  }
+
+  function allocateUnitsByQuantity(amount, quantities, decimals) {
+    const scale = 10 ** decimals;
+    const units = Math.round(amount * scale);
+    if (!Number.isFinite(amount) || amount < 0 || !Number.isSafeInteger(units)) return null;
     if (!Array.isArray(quantities) || quantities.some(qty => !Number.isSafeInteger(qty) || qty < 0)) return null;
     const total = quantities.reduce((sum, qty) => sum + BigInt(qty), 0n);
     if (total === 0n) return null;
-    // Round cumulative shares so every kopeck is allocated exactly once.
+    // Round cumulative shares so the split preserves the original total.
     let position = 0n;
     let previous = 0n;
     return quantities.map(qty => {
       position += BigInt(qty);
-      const current = (2n * BigInt(cents) * position + total) / (2n * total);
-      const share = Number(current - previous) / 100;
+      const current = (2n * BigInt(units) * position + total) / (2n * total);
+      const share = Number(current - previous) / scale;
       previous = current;
       return share;
     });
@@ -205,6 +218,8 @@
     remainingInventoryValue,
     allocateInventoryCost,
     allocateCostByQuantity,
+    operatingEbitda,
+    allocateUnitsByQuantity,
     receiveInventory,
     transactionTotals,
     transactionTotalsFromCost,

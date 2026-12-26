@@ -56,6 +56,51 @@ function loadFeature(context, filename) {
   vm.runInContext(source, context, { filename });
 }
 
+test('Ручная работа фиксируется при запуске и начисляется по фактическому количеству', () => {
+  const settings = { production_manual_rate: 20 };
+  const product = { id: 'p', name: 'Крест', normProc: 1, matProc: 'deleted' };
+  const data = { products: [product], settings: [settings], batches: [], groups: [], tasks: [], materials: [] };
+  const c = createAppContext(data);
+  loadFeature(c,'batches.js');
+  c.renderBatches = () => {};
+  c.recordProduction({ title: 'Пробный запуск', items: [{ productId:'p', qty: 3 }], fulfillment:'fbo' });
+  const batch = data.batches[0];
+  settings.production_manual_rate = 100;
+  batch.stage = 5;
+  c.completeStageN(batch.id, 5);
+  assert.equal(batch.stageCosts[5], 60);
+  assert.equal(batch.stage, 5.5);
+  assert.equal(batch.stages.production.fulfillment, 'fbo');
+});
+
+test('Общая опока списывает материалы один раз, включая прокалку и литьё', () => {
+  const product = (id, qty) => ({ id, qty, groupId: 'g', stage: 2, stageCosts: {},
+    stages: { 1: { waxUsed: qty, waxDensity: 1 }, 2: {}, 3: {}, 4: {}, production: {} } });
+  const a = product('a', 2);
+  const b = product('b', 3);
+  const materials = ['formomass','water','energy','metal'].map((type, i) => ({
+    id: i + 1, type, unit: ['г','мл','кВт·ч','г'][i], stock: 100, price: 1
+  }));
+  const c = createAppContext({ materials, batches: [a, b],
+    opokas: [{ id: 1, mass: 10, water: 5, gating_weight: 1 }],
+    cycles: [{ id: 1, hours: 2, kw: 2, matEnergy: 3 }]
+  }, { s2_opoka_a: 1, s2_mat_mass_a: 1, s2_mat_water_a: 2, flasks_a: 1,
+       s3_b: 1, cycles_b: 1, s4_used_b: 30, s4_ret_b: 5, s4_mat_metal_b: 4 });
+  loadFeature(c,'batches.js');
+  c.renderBatches = () => {};
+  c.document.getElementById('flask_peer_a_b').checked = true;
+  c.completeStage2('a');
+  c.completeStage2('b');
+  assert.deepEqual([a.stageCosts[2], b.stageCosts[2]], [6, 9]);
+  c.completeStage3('b');
+  c.completeStage3('b');
+  assert.deepEqual([a.stageCosts[3], b.stageCosts[3]], [1.6, 2.4]);
+  c.completeStage4('b');
+  c.completeStage4('b');
+  assert.deepEqual([a.stage, b.stage, a.stageCosts[4], b.stageCosts[4]], [5, 5, 10, 15]);
+  assert.deepEqual(materials.map(row => row.stock), [90, 95, 96, 75]);
+});
+
 test('Брак возвращает металл, сохраняет расходы и удерживает выпуск до переделки', () => {
   const batch = {
     id: 'b', productId: 'p', stage: 7.5, qty: 10,
@@ -275,6 +320,35 @@ test('supply completion aggregates duplicate rows, preserves final-unit cost, an
   assert.equal(data.archive[1].cost, 12.34);
   context.finishSupply('s1');
   assert.equal(data.archive.length, 2);
+});
+
+test('ФБО списывает изделия только при передаче с накладной, приёмка закрывает задачу', async () => {
+  const lot = { id: 'lot', productId: 'p', productName: 'Крест', batchId: 'b', remaining: 5, costPerUnit: 100 };
+  const supply = {
+    id: 's', fulfillment: 'fbo', status: 'box', carrier_id: 'tc', photoBox: 's/box',
+    items: [{ stockId: 'lot', qty: 3 }], transport_cost: 300
+  };
+  const task = { supplyId: 's', done: false };
+  const data = { stock: [lot], supplies: [supply], tasks: [task], archive: [] };
+  const c = createAppContext(data);
+  c.navigator = { onLine: true };
+  loadFeature(c, 'supplies.js');
+  c.renderSupplies = () => {};
+  c.finishSupply('s');
+  assert.equal(lot.remaining, 5);
+  await c.finishSupply('s', 's/waybill');
+  assert.equal(supply.status, 'transit');
+  assert.equal(task.done, false);
+  assert.equal(lot.remaining, 2);
+  assert.equal(supply.goods_cost, 300);
+  c.finishSupply('s', 's/waybill');
+  c.deleteSupply('s');
+  await c.receiveFboSupply('s');
+  await c.receiveFboSupply('s');
+  assert.equal(supply.status, 'done');
+  assert.equal(task.done, true);
+  assert.equal(lot.remaining, 2);
+  assert.equal(data.archive.length, 1);
 });
 
 test('supply completion rejects aggregate overdraw before changing stock', () => {

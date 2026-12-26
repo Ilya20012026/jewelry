@@ -49,6 +49,17 @@ async function askDirect(question,fixture,history=[]) {
   } finally {globalThis.fetch=originalFetch}
 }
 
+test('Ассистент использует внутренний артикул при несовпадающем коде карточки WB', async () => {
+  const result = await askDirect('Сколько на ФБС К-020 на 18.12.2026?', {
+    products: [{ id: 'p', article: 'К-020', wb_nm_id: '15789' }],
+    wb_cards: [{ nm_id: 15789, vendor_code: 'WB-456' }],
+    wb_stocks: [{ nm_id: 15789, date: '2026-12-18', fbs_quantity: 9, fbo_quantity: 0 }]
+  });
+  assert.match(result.answer, /К-020/);
+  assert.match(result.answer, /9/);
+  assert.doesNotMatch(result.answer, /WB-456/);
+});
+
 test('Определение заказа и выкупа не подменяется отчётом по продажам',async()=>{
   const r=await askDirect('В чём разница между заказом и выкупом на WB? Объясни одним коротким предложением без цифр.',{});
   assert.match(r.answer,/оформил покупку.*получил/);

@@ -537,6 +537,15 @@ body.is-master #company-employees .entity-actions,body.is-master #employees_tabl
 .doc-icon i svg {width:12px;height:12px}
 .docs-panel button:hover,.doc-row:hover,.doc-modal button:hover {background:#32323c;color:white}
 .doc-modal {width:min(420px,94vw);max-height:88dvh;box-shadow:0 16px 70px #0008;font:14px var(--font-body)}
+.office-sheets.doc-modal {width:min(1120px,96vw);max-height:90dvh}
+.office-sheets > section {min-width:0}
+.office-sheet-grid {max-height:61dvh;overflow:auto;margin-top:12px;border:1px solid var(--line);border-radius:8px}
+.office-sheet-grid table {border-collapse:separate;border-spacing:0;width:max-content}
+.office-sheet-grid td,.office-sheet-grid th {padding:0;border-bottom:1px solid var(--line);border-right:1px solid var(--line)}
+.office-sheet-grid th {position:sticky;top:0;background:#292a31;padding:6px;z-index:1}
+.office-sheet-grid td:first-child {text-align:center;min-width:36px}
+.office-sheet-grid input[type="text"] {width:105px;min-width:0;margin:0;padding:7px;border:0;border-radius:0;background:transparent;color:inherit}
+.office-sheet-grid input:focus {outline:2px solid #d14961;outline-offset:-2px}
 .doc-modal::backdrop {background:#07070ac9}
 .doc-modal form,.doc-modal label,.doc-options {display:grid;gap:10px;min-width:0}
 .doc-modal header {display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;gap:10px}

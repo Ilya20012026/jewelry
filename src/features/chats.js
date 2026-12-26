@@ -54,8 +54,10 @@ async function enableBrowserChatNotifications() {
 function notifyIncomingChatMessage(message) {
   const user = getCurrentUser();
   if (typeof isRusichPushEnabled === 'function' && isRusichPushEnabled()) return;
-  if (!user || !message || String(message.sender_id) === String(user.id) || !('Notification' in window) || Notification.permission !== 'granted') return;
-  if (String(_currentChatId || '') === String(message.chat_id) && document.visibilityState === 'visible') return;
+  const desktop = window.chrome?.webview;
+  if (!user || !message || String(message.sender_id) === String(user.id)) return;
+  if (!desktop && (!('Notification' in window) || Notification.permission !== 'granted')) return;
+  if (!desktop && String(_currentChatId || '') === String(message.chat_id) && document.visibilityState === 'visible') return;
   const visibleChat = (data.chats || []).find(item => String(item.id) === String(message.chat_id));
   const member = (data.chat_participants || []).some(p => String(p.chat_id) === String(message.chat_id) && String(p.employee_id) === String(user.id));
   if (!visibleChat || (!member && visibleChat.type !== 'general' && visibleChat.type !== 'announcements' && user.role !== 'admin')) return;
@@ -65,6 +67,10 @@ function notifyIncomingChatMessage(message) {
   if (seen.includes(String(message.id))) return;
   seen.push(String(message.id));
   try { sessionStorage.setItem(seenKey, JSON.stringify(seen.slice(-200))); } catch (_) {}
+  if (desktop) {
+    desktop.postMessage('chat:' + message.chat_id);
+    return;
+  }
   const chat = (data.chats || []).find(item => String(item.id) === String(message.chat_id));
   const options = {
     body: (message.sender_name || 'Сотрудник') + ': ' + String(message.text || 'Отправил(а) вложение').slice(0, 180),
@@ -80,6 +86,11 @@ function notifyIncomingChatMessage(message) {
   const notification = new Notification(chat?.title || 'Новое сообщение', options);
   notification.onclick = () => { window.focus(); openChat(message.chat_id); notification.close(); };
 }
+
+window.chrome?.webview?.addEventListener('message', event => {
+  if (typeof event.data === 'string' && /^chat:[a-z\d_:\-]{1,100}$/i.test(event.data) && getCurrentUser())
+    openChat(event.data.slice(5));
+});
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', event => {
   if (event.data?.type === 'open-rusich-chat' && getCurrentUser()) openChat(event.data.chatId);

@@ -4,6 +4,7 @@ function employeeLabel(emp){
 }
 function tabAllowed(key,user=window.__rusichAppUser){
   if(!user || user.accessRole==='owner') return true;
+  if(key==='finance' && user.role!=='admin') return false;
   if(Array.isArray(user.tab_access)) return user.tab_access.includes(key);
   if(user.role==='admin') return true;
   return !['boards','employees','archive_chats','refs','sku','stock','archive','shift_settings','backup'].includes(key);
@@ -116,6 +117,7 @@ function syncAccessUI(user){
       ['Аналитика WB', 'company', 'analytics', 'chart'],
     ] },
     { title: 'Учёт', routes: [
+      ['Финансы', 'company', 'finance', 'chart', true],
       ['Архив операций', 'service', 'archive', 'archive', true],
     ] },
     { title: 'Компания', routes: [

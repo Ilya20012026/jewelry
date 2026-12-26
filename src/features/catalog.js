@@ -355,17 +355,35 @@ function editReference(kind,r){
   }
   name.dispatchEvent(new Event('input',{bubbles:true}));
 }
+function readProductWbLink(prefix, productId) {
+  const field = document.getElementById(prefix + 'p_wb_nm_id');
+  if (!field) return {};
+  const value = field.value.trim();
+  if (value && !/^[1-9][0-9]{0,13}$/.test(value)) {
+    alert('Введите числовой номер карточки WB.');
+    return null;
+  }
+  if (value && data.products.some(row => String(row.id) !== String(productId) && String(row.wb_nm_id) === value)) {
+    alert('Эта карточка WB уже привязана к другому изделию.');
+    return null;
+  }
+  return { wb_nm_id: value || null };
+}
+
 function addProduct() {
   const name = document.getElementById("p_name").value.trim();
   if (!name) return alert("Введите название");
   const spec=readProductSpec(''); if(!spec) return;
+  const link = readProductWbLink(''); if (!link) return;
   if(productPhotos[''].file&&!productPhotos[''].saved) return storeProductPhoto('',addProduct);
   data.products.push({
     id: uid(), article: document.getElementById("p_article").value.trim(), name, category: document.getElementById("p_cat").value.trim(), photo: productPhotos[''].saved || null,
-    ...spec
+    ...spec, ...link
   });
   document.querySelectorAll('#products [id^="n_"]').forEach(el=>el.value='');
   ["p_article","p_name","p_cat"].forEach(id => document.getElementById(id).value = "");
+  const wbField = document.getElementById('p_wb_nm_id');
+  if (wbField) wbField.value = '';
   renderAllMaterialSelects();
   resetProductPhoto('',null);
   save(); renderProducts(); renderBatchProductSelect();
@@ -386,6 +404,8 @@ function editProduct(id) {
   resetProductPhoto('edit_',p.photo||null);
   document.getElementById('edit_p_id').value = p.id;
   document.getElementById('edit_p_article').value = p.article || '';
+  const wbField = document.getElementById('edit_p_wb_nm_id');
+  if (wbField) wbField.value = p.wb_nm_id || '';
   document.getElementById('edit_p_name').value = p.name || '';
   document.getElementById('edit_p_cat').value = p.category || '';
 
@@ -425,13 +445,14 @@ async function saveProductFromModal() {
   if (!name) return alert("Введите название");
 
   const spec=readProductSpec('edit_'); if(!spec) return;
+  const link = readProductWbLink('edit_', p.id); if (!link) return;
   if(productPhotos.edit_.file&&!productPhotos.edit_.saved) return storeProductPhoto('edit_',saveProductFromModal);
   if(productPhotos.edit_.saved) p.photo=productPhotos.edit_.saved;
   p.article = document.getElementById('edit_p_article').value.trim();
   p.name = name;
   p.category = document.getElementById('edit_p_cat').value.trim();
 
-  Object.assign(p,spec);
+  Object.assign(p,spec,link);
   p.updatedAt = new Date().toISOString();
   const saved=save(true);
   renderProducts();
@@ -488,6 +509,23 @@ function renderCycles() {
       <button class="action danger master-hidden" onclick="delCycle(${c.id})">×</button>
     </td></tr>`;
   }).join("");
+}
+
+function renderProductionRate() {
+  const input = document.getElementById('production_manual_rate');
+  if (input) input.value = data.settings?.[0]?.production_manual_rate ?? '';
+}
+
+async function saveProductionRate() {
+  const user = getCurrentUser();
+  if (user?.role !== 'admin' && user?.accessRole !== 'owner') return;
+  const input = document.getElementById('production_manual_rate');
+  const raw = input.value.trim();
+  const rate = raw ? RusichAccounting.roundMoney(raw) : null;
+  if (input.validity.badInput || (raw && (rate === null || rate < 0 || rate >= 1e10 || rate !== Number(raw))))
+    return alert('Введите ставку с точностью до копейки.');
+  data.settings = [{ id:'main', ...data.settings?.[0], production_manual_rate:rate, updatedAt:new Date().toISOString() }];
+  if (await save(true)) showToast('Ставка сохранена для новых заданий.', 'success');
 }
 function addOpoka() {saveReference('o')}
 function delOpoka(id) {
