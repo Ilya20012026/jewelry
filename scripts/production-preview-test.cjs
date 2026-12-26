@@ -167,6 +167,25 @@ const assert=require('node:assert/strict'),fs=require('node:fs');
    return [supply.status,lot.remaining,lot.remainingValue,data.archive.at(-1).cost,data.tasks.at(-1).done,data.tasks.at(-1).date_end,supply.transport_cost,supply.goods_cost,supply.carrier_name];
  });
  assert.deepEqual(shipment,['done',1,30.5,30.5,true,'2026-12-23',100.5,30.5,'ТК']);
+ const rework = await page.evaluate(() => {
+   recordProduction({ title: 'Проверка брака', items: [{ productId: 1, productName: 'Крест', qty: 3 }] });
+   const batch = data.batches.at(-1);
+   batch.stage = 7.5;
+   for (let step = 1; step <= 7; step++) batch.stages[step].done = true;
+   batch.stageCosts[2] = 15;
+   batch.stages[7.5] = { photo: 'https://rusich.test/reject.jpg' };
+   renderBatches();
+   document.getElementById('qc_rejected_' + batch.id).value = '1';
+   completeStageN(batch.id, 7.5);
+   const needed = document.getElementById('package_needed_' + batch.id);
+   needed.checked = false;
+   renderBatches();
+   if (document.getElementById(needed.id).checked) throw Error('Утерян выбор упаковки');
+   completeStageN(batch.id, 8);
+   return [batch.stage, batch.qty, batch.totalCost, batch.stages.production.packed,
+     data.stock.some(row => row.batchId === String(batch.id))];
+ });
+ assert.deepEqual(rework, [1, 1, 15, 2, false]);
  const inventory=()=>page.evaluate(()=>JSON.stringify([data.stock,data.archive,data.supplies.at(-1).items]));
  const beforeEdit=await inventory();
  await page.setViewportSize({width:320,height:760});
