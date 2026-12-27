@@ -1,0 +1,237 @@
+package ru.rusich.office;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.webkit.PermissionRequest;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebMessage;
+import android.webkit.WebMessagePort;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Toast;
+
+public final class MainActivity extends Activity {
+    private static final String SITE = "https://ilya20012026.github.io/jewelry/";
+    private static final Uri ORIGIN = Uri.parse("https://ilya20012026.github.io");
+    private static final String CHANNEL = "rusich-chats";
+    private static final int PICK_FILE = 31, MEDIA = 32, NOTIFICATIONS = 33;
+    private WebView web;
+    private WebMessagePort port;
+    private ValueCallback<Uri[]> files;
+    private PermissionRequest media;
+    private String pendingChat;
+    private boolean foreground;
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        NotificationManager notifications = getSystemService(NotificationManager.class);
+        notifications.createNotificationChannel(new NotificationChannel(CHANNEL, "Рабочие чаты", NotificationManager.IMPORTANCE_DEFAULT));
+        web = new WebView(this);
+        web.setBackgroundColor(Color.rgb(22, 23, 28));
+        web.setOnApplyWindowInsetsListener((view, insets) -> {
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets edges = insets.getInsets(android.view.WindowInsets.Type.systemBars()
+                    | android.view.WindowInsets.Type.displayCutout() | android.view.WindowInsets.Type.ime());
+                view.setPadding(edges.left, edges.top, edges.right, edges.bottom);
+            } else {
+                view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                    insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            }
+            return insets;
+        });
+        web.getSettings().setJavaScriptEnabled(true);
+        web.getSettings().setDomStorageEnabled(true);
+        web.getSettings().setAllowFileAccess(false);
+        web.getSettings().setAllowContentAccess(false);
+        web.getSettings().setSupportMultipleWindows(false);
+        web.getSettings().setMixedContentMode(android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        web.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                if (!request.isForMainFrame() || inScope(request.getUrl())) return false;
+                if (request.hasGesture() && "https".equals(request.getUrl().getScheme())) openBrowser(request.getUrl());
+                return true;
+            }
+            @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) { closePort(); }
+            @Override public void onPageFinished(WebView view, String url) {
+                if (inScope(Uri.parse(url))) connect();
+            }
+        });
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                if (!inScope(Uri.parse(view.getUrl()))) return false;
+                if (files != null) files.onReceiveValue(null);
+                files = callback;
+                try { startActivityForResult(params.createIntent(), PICK_FILE); }
+                catch (RuntimeException error) { files.onReceiveValue(null); files = null; }
+                return true;
+            }
+            @Override public void onPermissionRequest(PermissionRequest request) {
+                runOnUiThread(() -> askMedia(request));
+            }
+            @Override public void onPermissionRequestCanceled(PermissionRequest request) {
+                if (media == request) media = null;
+            }
+        });
+        setContentView(web);
+        readIntent(getIntent());
+        if (state == null || web.restoreState(state) == null) web.loadUrl(SITE);
+    }
+
+    private boolean inScope(Uri uri) {
+        return uri != null && "https".equals(uri.getScheme()) && ORIGIN.getHost().equals(uri.getHost())
+            && (uri.getPort() == -1 || uri.getPort() == 443) && uri.getUserInfo() == null
+            && uri.getPath() != null && uri.getPath().startsWith("/jewelry/");
+    }
+
+    private void connect() {
+        closePort();
+        WebMessagePort[] pair = web.createWebMessageChannel();
+        port = pair[0];
+        port.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
+            @Override public void onMessage(WebMessagePort endpoint, WebMessage message) {
+                if (endpoint != port || !inScope(Uri.parse(web.getUrl()))) return;
+                String value = message.getData();
+                if ("ready".equals(value)) { sendNotificationState(); sendPendingChat(); }
+                else if ("request-notifications".equals(value) && foreground) requestNotificationAccess();
+                else if ("test-notification".equals(value) && foreground) showNotification(null);
+                else if (validChat(value) && !foreground) showNotification(value);
+            }
+        });
+        // Pass a port only to the Rusich origin. Other frames receive no native bridge.
+        web.postWebMessage(new WebMessage("rusich-android", new WebMessagePort[]{pair[1]}), ORIGIN);
+    }
+
+    private void requestNotificationAccess() {
+        boolean prompted = getPreferences(MODE_PRIVATE).getBoolean("asked-notifications", false);
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+            (!prompted || shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))) {
+            getPreferences(MODE_PRIVATE).edit().putBoolean("asked-notifications", true).apply();
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATIONS);
+        } else {
+            Intent settings = new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName());
+            startActivity(settings);
+        }
+    }
+
+    private void sendNotificationState() {
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (port != null) port.postMessage(new WebMessage(manager.areNotificationsEnabled() ? "notifications-granted" : "notifications-denied"));
+    }
+
+    private boolean validChat(String value) {
+        return value != null && value.length() <= 105 && value.matches("chat:[A-Za-z0-9_:\\-]{1,100}");
+    }
+
+    private void showNotification(String chat) {
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (!manager.areNotificationsEnabled()) return;
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return;
+        Intent launch = new Intent(this, MainActivity.class);
+        if (chat != null) launch.setAction("ru.rusich.office.CHAT")
+            .setData(Uri.parse("rusich://chat/" + Uri.encode(chat.substring(5))));
+        PendingIntent open = PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        Notification notification = new Notification.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_dialog_email).setContentTitle("РУСИЧЪ")
+            .setContentText(chat == null ? "Тестовое уведомление приложения" : "Новое сообщение в рабочем чате").setContentIntent(open)
+            .setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true).build();
+        manager.notify(chat == null ? "rusich-test" : chat, 1, notification);
+    }
+
+    private void askMedia(PermissionRequest request) {
+        Uri origin = request.getOrigin();
+        if (!"https".equals(origin.getScheme()) || !ORIGIN.getHost().equals(origin.getHost()) ||
+            (origin.getPort() != -1 && origin.getPort() != 443) || !foreground) { request.deny(); return; }
+        java.util.Set<String> toAsk = new java.util.LinkedHashSet<>();
+        for (String resource : request.getResources()) {
+            String permission;
+            if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)) permission = Manifest.permission.CAMERA;
+            else if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) permission = Manifest.permission.RECORD_AUDIO;
+            else { request.deny(); return; }
+            if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) toAsk.add(permission);
+        }
+        if (toAsk.isEmpty()) { request.grant(request.getResources()); return; }
+        if (media != null) { request.deny(); return; }
+        media = request;
+        requestPermissions(toAsk.toArray(new String[0]), MEDIA);
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code == NOTIFICATIONS) sendNotificationState();
+        if (code == MEDIA && media != null) {
+            PermissionRequest request = media;
+            media = null;
+            if (results.length == 0) { request.deny(); return; }
+            for (int result : results) if (result != PackageManager.PERMISSION_GRANTED) { request.deny(); return; }
+            if (inScope(Uri.parse(web.getUrl()))) request.grant(request.getResources());
+            else request.deny();
+        }
+    }
+
+    @Override protected void onActivityResult(int code, int result, Intent intent) {
+        super.onActivityResult(code, result, intent);
+        if (code == PICK_FILE && files != null) {
+            files.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, intent));
+            files = null;
+        }
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        readIntent(intent);
+        sendPendingChat();
+    }
+
+    private void readIntent(Intent intent) {
+        Uri uri = intent.getData();
+        if ("ru.rusich.office.CHAT".equals(intent.getAction()) && intent.getComponent() != null &&
+            MainActivity.class.getName().equals(intent.getComponent().getClassName()) && uri != null && "chat".equals(uri.getHost())) {
+            String chat = "chat:" + uri.getLastPathSegment();
+            if (validChat(chat)) pendingChat = chat;
+        }
+    }
+
+    private void sendPendingChat() {
+        if (port != null && pendingChat != null) {
+            port.postMessage(new WebMessage(pendingChat));
+            pendingChat = null;
+        }
+    }
+
+    private void openBrowser(Uri uri) {
+        try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); }
+        catch (RuntimeException error) { Toast.makeText(this, "Не удалось открыть ссылку", Toast.LENGTH_SHORT).show(); }
+    }
+
+    private void closePort() {
+        if (port != null) { port.close(); port = null; }
+        if (media != null) { media.deny(); media = null; }
+    }
+
+    @Override protected void onResume() { super.onResume(); foreground = true; sendNotificationState(); }
+    @Override protected void onPause() { foreground = false; super.onPause(); }
+    @Override protected void onSaveInstanceState(Bundle state) { web.saveState(state); super.onSaveInstanceState(state); }
+    @Override public void onBackPressed() {
+        if (web.canGoBack()) web.goBack();
+        else moveTaskToBack(true);
+    }
+    @Override protected void onDestroy() {
+        closePort();
+        if (files != null) files.onReceiveValue(null);
+        web.destroy();
+        super.onDestroy();
+    }
+}

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'jewelry-v93';
+const CACHE_NAME = 'jewelry-v94';
 const FILES_TO_CACHE = [
   './',
   './index.html',
@@ -13,6 +13,7 @@ const FILES_TO_CACHE = [
   './src/features/production-preview.js',
   './src/features/batch-return.js',
   './src/pwa.js',
+  './src/native-shell.js',
   './src/views/production.html',
   './src/views/company.html',
   './src/views/contractors.html',
@@ -55,6 +56,8 @@ const FILES_TO_CACHE = [
   './src/features/supplies.js',
   './src/features/finance-periods.js',
   './src/features/office-sheets.js',
+  './src/features/office-xlsx-worker.js',
+  './src/vendor/sheetjs-0.20.3/xlsx.mini.min.js',
   './src/features/shift-actions.js',
   './src/features/startup.js',
   './db.js',

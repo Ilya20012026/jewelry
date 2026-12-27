@@ -8,6 +8,16 @@ test('EBITDA requires all actual categories, including explicit zeros', () => {
   assert.equal(accounting.operatingEbitda({ ...month, operating_cost: null }), null);
 });
 
+test('WB month reconciliation exposes partial coverage and refuses overlapping totals', () => {
+  const report = { date_from:'2026-12-01', date_to:'2026-12-07', retail_amount_sum:1000, bank_payment_sum:670 };
+  const crossing = { ...report,date_from:'2026-12-28',date_to:'2027-01-03' };
+  const audit = reports => accounting.reconcileWbReports(reports,'2026-12-01','2026-12-31');
+  assert.deepEqual(audit([report,crossing]), {
+    reports:1, coveredDays:7, days:31, overlap:false, crossBoundary:1, revenue:1000, payment:670
+  });
+  assert.equal(audit([report,{...report,date_to:'2026-12-14'}]).revenue,null);
+});
+
 test('allocates delivery by quantity and preserves the total to the kopeck', () => {
   const allocate = accounting.allocateCostByQuantity;
   assert.deepEqual(allocate(3000, [10, 10]), [1500, 1500]);

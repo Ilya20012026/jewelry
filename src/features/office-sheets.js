@@ -22,6 +22,21 @@ const officeSheets = (() => {
     return item;
   }
 
+  function xlsxOperation(operation, options, transfer = []) {
+    return new Promise((resolve, reject) => {
+      const worker = new Worker('src/features/office-xlsx-worker.js');
+      const timer = setTimeout(() => finish(null, Error('Не удалось обработать книгу за 8 секунд.')), 8000);
+      function finish(result, error) {
+        clearTimeout(timer);
+        worker.terminate();
+        if (error) reject(error); else resolve(result);
+      }
+      worker.onmessage = event => finish(event.data, event.data.error ? Error(event.data.error) : null);
+      worker.onerror = () => finish(null, Error('Редактор не смог обработать книгу.'));
+      worker.postMessage({ operation, ...options }, transfer);
+    });
+  }
+
   function panel(title, onClose) {
     const dialog = document.createElement('dialog');
     dialog.className = 'doc-modal office-sheets';
@@ -103,6 +118,7 @@ const officeSheets = (() => {
           permission = sheet.permission;
           inputs.forEach(input => { input.readOnly = permission === 'read'; });
           share.hidden = permission !== 'owner';
+          importFile.hidden = permission === 'read';
         }
         sheet.cells.forEach(put);
         if (!fault && !writes.size) view.status.textContent = permission === 'read' ? 'Только просмотр' : 'Изменения синхронизируются';
@@ -146,10 +162,10 @@ const officeSheets = (() => {
       }
     }
 
-    async function pasteRange(origin, text) {
-      if (permission === 'read' || writes.size) return;
-      const entries = text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n').flatMap((line, r) =>
-        line.split('\t').map((value, c) => ({row_no: origin.row_no + r, column_no: origin.column_no + c, value})));
+    async function saveRange(origin, matrix) {
+      if (!['owner','edit'].includes(permission) || writes.size) return;
+      const entries = matrix.flatMap((line, r) =>
+        line.map((value, c) => ({row_no: origin.row_no + r, column_no: origin.column_no + c, value})));
       if (entries.some(cell => !inputs.has(key(cell)) || cell.value.length > 2000)) {
         view.status.textContent = 'Диапазон не помещается в таблицу или содержит слишком длинную ячейку.';
         return;
@@ -213,7 +229,46 @@ const officeSheets = (() => {
       link.click();
       setTimeout(() => URL.revokeObjectURL(link.href), 5000);
     });
-    toolbar.append(share, history, download, button('Список таблиц', () => {
+    const exportFile = button('Скачать Excel', async () => {
+      exportFile.disabled = true;
+      try {
+        const matrix = Array.from({length: rows}, (_, r) => Array.from({length: columns}, (_, c) =>
+          values.get((r + 1) + ':' + (c + 1))?.value || ''));
+        const saved = await xlsxOperation('write', { matrix });
+        if (!view.dialog.open || account() !== owner) return;
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(new Blob([saved.data], {
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        }));
+        link.download = title.replace(/[\\/:*?"<>|]/g,'-') + '.xlsx';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+      } catch (error) { view.status.textContent = error.message; }
+      finally { exportFile.disabled = false; }
+    });
+    const chooser = document.createElement('input');
+    chooser.type = 'file';
+    chooser.hidden = true;
+    chooser.accept = '.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    const importFile = button('Импорт Excel', () => chooser.click());
+    importFile.hidden = true;
+    chooser.onchange = async () => {
+      const file = chooser.files[0];
+      chooser.value = '';
+      if (!file || !['owner','edit'].includes(permission)) return;
+      if (file.size > 4 * 1024 * 1024) { view.status.textContent = 'Файл Excel должен быть до 4 МБ.'; return; }
+      importFile.disabled = true;
+      try {
+        const buffer = await file.arrayBuffer();
+        const workbook = await xlsxOperation('read', { buffer }, [buffer]);
+        if (!view.dialog.open || account() !== owner) return;
+        const detail = workbook.additional ? ' Остальные листы книги не будут импортированы.' : '';
+        if (!confirm('Импортировать значения листа «' + workbook.first + '» в текущую таблицу начиная с A1?' + detail)) return;
+        await saveRange({ row_no: 1, column_no: 1 }, workbook.cells);
+      } catch (error) { view.status.textContent = error.message; }
+      finally { importFile.disabled = false; }
+    };
+    toolbar.append(share, history, chooser, importFile, exportFile, download, button('Список таблиц', () => {
       view.dialog.close();
       return open();
     }));
@@ -245,7 +300,8 @@ const officeSheets = (() => {
           const text = event.clipboardData?.getData('text/plain') || '';
           if (!input.readOnly && /[\r\n\t]/.test(text)) {
             event.preventDefault();
-            void pasteRange(cell, text);
+            const matrix = text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n').map(line => line.split('\t'));
+            void saveRange(cell, matrix);
           }
         };
         input.onblur = () => {

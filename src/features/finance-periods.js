@@ -45,6 +45,39 @@ function renderFinanceEbitda(row) {
     <div class="value">${supplyMoney(ebitda)}</div></div>`;
 }
 
+async function loadFinanceWbAudit(month, active) {
+  const status = document.getElementById('finance_wb_status');
+  const summary = document.getElementById('finance_wb_summary');
+  if (!status || !summary) return;
+  summary.replaceChildren();
+  status.textContent = 'Проверяем отчёты реализации…';
+  const firstDay = month + '-01';
+  const [year, monthNumber] = month.split('-').map(Number);
+  const lastDay = new Date(Date.UTC(year, monthNumber, 0)).toISOString().slice(0, 10);
+  try {
+    const sb = await initCloud();
+    const reports = await selectAllRows(sb.from('wb_finance_reports')
+      .select('report_id,date_from,date_to,retail_amount_sum,bank_payment_sum')
+      .eq('report_type', 1).lte('date_from', lastDay).gte('date_to', firstDay).order('report_id'));
+    if (!active()) return;
+    const audit = RusichAccounting.reconcileWbReports(reports, firstDay, lastDay);
+    if (audit.overlap) {
+      status.textContent = 'Периоды отчётов пересекаются. Сверьте номера отчётов WB перед суммированием.';
+      return;
+    }
+    status.textContent = 'Полностью внутри месяца: ' + audit.reports + ' отч. · охват ' +
+      audit.coveredDays + ' из ' + audit.days + ' дн.' +
+      (audit.crossBoundary ? ' Отчёты на границе месяца: ' + audit.crossBoundary + '. Для них требуется сверка по операциям.' : '');
+    if (audit.coveredDays < audit.days) status.textContent += ' Итоги ниже относятся к покрытым отчётами дням.';
+    renderPrivateKpis(summary, [
+      ['Оборот по отчётам', audit.revenue == null ? '—' : supplyMoney(audit.revenue)],
+      ['К перечислению по отчётам', audit.payment == null ? '—' : supplyMoney(audit.payment)]
+    ]);
+  } catch {
+    if (active()) status.textContent = 'Отчёты WB недоступны. Проверьте доступ и синхронизацию Wildberries.';
+  }
+}
+
 async function openFinancePeriod() {
   const user = financeAccess();
   if (!user) return;
@@ -64,6 +97,7 @@ async function openFinancePeriod() {
     return;
   }
   renderFinanceShipments(month);
+  void loadFinanceWbAudit(month, active);
   renderFinanceEbitda(null);
   status.textContent = 'Загружаем отчёт…';
   try {

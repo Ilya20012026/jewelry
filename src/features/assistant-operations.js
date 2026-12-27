@@ -136,6 +136,9 @@
   add('order_print','individual-orders','Распечатать БО-10',/^распечатай.*(заказ|бо 10)/,'individual_orders',r=>printIndividualOrder(r.id));
   add('supply_box','supplies','Отметить сборку поставки',/^(собери|отметь.*собран|упакуй).*поставк|^отметь поставк.*собран/,'supplies',r=>markSupplyBox(r.id),{filter:r=>!r.wbOrderId&&r.status==='new',items:true,note:'Потребуется выбрать фото.'});
   add('supply_send','supplies','Отметить поставку отправленной',/^отметь.*(поставк.*отправ|отправ.*поставк)/,'supplies',r=>markSupplySent(r.id),{filter:r=>r.status==='box'&&!r.wbOrderId,items:true});
+  add('supply_receive_fbo','supplies','Подтвердить приёмку ФБО',/^(подтверди|отметь|закрой).*(приемк|принял).*?(фбо|поставк)|^(подтверди|отметь).*поставк.*(принят|приемк)/,'supplies',r=>receiveFboSupply(r.id),{
+    filter:r=>r.fulfillment==='fbo'&&r.status==='transit',items:true,note:'Подтверждайте после полной приёмки на складе WB. Изделия уже списаны при передаче перевозчику.'
+  });
   add('supply_finish','supplies','Завершить поставку со списанием',/^(заверши|закрой).*поставк/,'supplies',r=>r.wbOrderId?shipFbsSupply(r.id):finishSupply(r.id),{filter:r=>r.status==='sent'||(r.wbOrderId&&pending(r)),items:true,note:'Изделия будут списаны со склада. Операция попадёт в архив.'});
   add('supply_import','supplies','Загрузить заказы FBS',/^(загрузи|импортируй).*(fbs|фбс)/,'',()=>importWbFbsOrders(),{note:'Будут обработаны заказы FBS из WB и связанные поставки.'});
   add('supply_chat','supplies','Открыть чат поставки',/^открой чат поставк/,'supplies',r=>openSupplyChat(r.id,r.title),{note:'Если чата ещё нет, он будет создан.'});

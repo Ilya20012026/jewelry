@@ -1,0 +1,39 @@
+name: Rusich
+options:
+  bundleIdPrefix: ru.rusich
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "3.0"
+    CURRENT_PROJECT_VERSION: "1"
+    GENERATE_INFOPLIST_FILE: YES
+    INFOPLIST_KEY_CFBundleDisplayName: "РУСИЧЪ"
+    INFOPLIST_KEY_NSCameraUsageDescription: "Камера нужна для звонков и производственных фотографий."
+    INFOPLIST_KEY_NSMicrophoneUsageDescription: "Микрофон нужен для звонков и голосовых сообщений."
+targets:
+  RusichPhone:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources: [Sources]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ru.rusich.office
+        TARGETED_DEVICE_FAMILY: "1"
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+  RusichMac:
+    type: application
+    platform: macOS
+    deploymentTarget: "13.0"
+    sources: [Sources]
+    entitlements:
+      path: RusichMac.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.network.client: true
+        com.apple.security.device.audio-input: true
+        com.apple.security.device.camera: true
+        com.apple.security.files.user-selected.read-write: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ru.rusich.office

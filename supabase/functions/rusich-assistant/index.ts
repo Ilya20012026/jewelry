@@ -364,7 +364,7 @@ const tool=(name:string,description:string,properties:Record<string,unknown>,req
   type:"function",name,description,parameters:{type:"object",properties,required,additionalProperties:false},
 });
 // This list only authorizes opening a local preview. Execution requires the user's UI confirmation.
-const workspaceOperations=["supply","batch","card","message","sms","material_new","product_new","order_new","cycle_new","flask_new","employee_new","category_new","contractor_new","calendar_new","calendar_done","calendar_reopen","calendar_delete","board_new","board_rename","column_new","column_rename","card_move","card_edit","card_calendar","card_delete","column_delete","board_delete","folder_create","folder_add","folder_move","folder_remove","folder_edit","chat_new","chat_restore","chat_archive","chat_pin","chat_unpin","chat_open","participant_add","notifications_read","participant_remove","chat_clear","group_finish","receipt","manual","count","goods","opening_lot","lots","journal","minimum","stock_issue","batch_stage","order_finish","order_print","supply_box","supply_send","supply_finish","supply_import","supply_chat","employee_edit","contractor_edit","product_edit","cycle_edit","flask_edit","shift_employee","shift_hours","chat_people","chat_delete","video","import","conflicts","archive","checklist","download","jobs","sync","pull","wb_overview","wb_seo","wb_prices","wb_stocks","wb_report","product_delete","material_delete","batch_delete","supply_delete","contractor_delete","category_delete","archive_delete","employee_delete","local_clear"];
+const workspaceOperations=["supply","batch","card","message","sms","material_new","product_new","order_new","cycle_new","flask_new","employee_new","category_new","contractor_new","calendar_new","calendar_done","calendar_reopen","calendar_delete","board_new","board_rename","column_new","column_rename","card_move","card_edit","card_calendar","card_delete","column_delete","board_delete","folder_create","folder_add","folder_move","folder_remove","folder_edit","chat_new","chat_restore","chat_archive","chat_pin","chat_unpin","chat_open","participant_add","notifications_read","participant_remove","chat_clear","group_finish","receipt","manual","count","goods","opening_lot","lots","journal","minimum","stock_issue","batch_stage","order_finish","order_print","supply_box","supply_send","supply_receive_fbo","supply_finish","supply_import","supply_chat","employee_edit","contractor_edit","product_edit","cycle_edit","flask_edit","shift_employee","shift_hours","chat_people","chat_delete","video","import","conflicts","archive","checklist","download","jobs","sync","pull","wb_overview","wb_seo","wb_prices","wb_stocks","wb_report","product_delete","material_delete","batch_delete","supply_delete","contractor_delete","category_delete","archive_delete","employee_delete","local_clear"];
 const tools=[
   tool("check_material_thresholds","Только для сырья и материалов РУСИЧЪ. Сопоставляет остаток с минимумом в карточке материала.",{},[]),
   tool("read_data","Чтение данных приложения. Доступные источники перечислены в описании системных данных.",{
@@ -695,6 +695,21 @@ const labels:Record<string,string>={
 };
 async function quickRusich(q:string) {
   const today=moscowDay();
+  if (/(?:ebitda|ебитда)/i.test(q)) {
+    const requested = q.match(/\b(20\d\d-(?:0[1-9]|1[0-2]))\b/)?.[1];
+    if (!requested && /за\s+(?!этот месяц|текущий месяц)/.test(q))
+      return report("Укажите месяц в формате ГГГГ-ММ.", ["РУСИЧЪ · Финансы"], "finance");
+    const month = requested || today.slice(0,7);
+    const fields = ["net_revenue","cost_of_sales","marketplace_cost","shipping_cost","operating_cost"];
+    const rows = await db("rusich_finance_periods?select="+fields.join(",")+"&month=eq."+month+"-01&limit=1");
+    const values = fields.map(field => rows[0]?.[field]);
+    if (values.some(value => value == null || !Number.isFinite(Number(value))))
+      return report("За "+month+" пока нет сохранённого отчёта с EBITDA.", ["РУСИЧЪ · Финансы"], "finance");
+    const [revenue, ...costs] = values.map(value => Math.round(Number(value)*100));
+    const amount = (revenue-costs.reduce((sum,cost)=>sum+cost,0))/100;
+    return report("EBITDA за "+month+" · "+amount.toLocaleString("ru-RU",{minimumFractionDigits:2,maximumFractionDigits:2})+" ₽.",
+      ["РУСИЧЪ · Финансы · сохранённый месячный отчёт"],"finance");
+  }
   const low=/миним|порог|заканч|низк|дефицит|ниже|мало/.test(q);
   const read=(table:string,select:string)=>activeRows(table,new URLSearchParams({select,order:"id.asc"}));
   const result=(answer:string,table:string,route:string)=>report(answer,["РУСИЧЪ · "+labels[table]+" · на "+ruDate(today)],route);
@@ -1086,7 +1101,7 @@ async function teamAnswer(user:string,m:any,assistant:{name:string,tag:RegExp},t
     return "РУСИЧЪ · Производство на "+ruDate(moscowDay())+"\nВ работе партий — "+active.length+", изделий — "+(total(active,"qty")??0)+".\n"+
       shortList(active.map(r=>r.productName+" × "+r.qty+" · этап "+r.stage));
   }
-  if(/зарплат|телефон|адрес|сотрудник|контакт|прибыл|себестоим|выручк|финанс|баланс|парол|секрет|токен|расход.*материал|задач.*доск|переписк/.test(q)&&!/^как /.test(q))
+  if(/зарплат|телефон|адрес|сотрудник|контакт|прибыл|себестоим|выручк|финанс|ebitda|ебитда|баланс|парол|секрет|токен|расход.*материал|задач.*доск|переписк/.test(q)&&!/^как /.test(q))
     return "Для проверки личных и управленческих данных откройте помощника в личном окне руководителя.";
   if(/\bwb\b|(?:^|\s)вб(?:\s|$)|вайлдбер|wildberries|[а-яa-z]-\d/.test(q)&&!/руб|сумм|денег|реклам|стои|цен|скидк|выплат/.test(q)) {
     if(tabs&&(!tabs.includes("analytics")||!["overview","stocks","seo","prices","reports"].every(k=>tabs.includes("wb-"+k)))) return "Для сводки WB нужен доступ ко всем разделам аналитики.";

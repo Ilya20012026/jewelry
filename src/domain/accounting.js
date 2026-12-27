@@ -184,6 +184,33 @@
     return sumMoney([revenue, ...costs.map(cost => -cost)]);
   }
 
+  function reconcileWbReports(reports, firstDay, lastDay) {
+    const first = Date.parse(firstDay), last = Date.parse(lastDay);
+    if (!Number.isFinite(first) || !Number.isFinite(last) || last < first || last - first > 31 * 86400000) return null;
+    const endToEnd = [];
+    let crossBoundary = 0;
+    for (const report of reports) {
+      const start = Date.parse(report.date_from), end = Date.parse(report.date_to);
+      if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || start > last || end < first) continue;
+      if (start < first || end > last) { crossBoundary++; continue; }
+      endToEnd.push({ report, start, end });
+    }
+    // Detect duplicate days before adding totals from differently numbered reports.
+    const counts = new Map();
+    for (const {start, end} of endToEnd) {
+      for (let day = start; day <= end; day += 86400000) counts.set(day, (counts.get(day) || 0) + 1);
+    }
+    const overlap = Array.from(counts.values()).some(count => count > 1);
+    const total = field => {
+      const values = endToEnd.map(({report}) => finiteNumber(report[field]));
+      return values.length && !overlap && values.every(value => value !== null) ? sumMoney(values) : null;
+    };
+    return {
+      reports: endToEnd.length, coveredDays: counts.size, days: (last - first) / 86400000 + 1,
+      overlap, crossBoundary, revenue: total('retail_amount_sum'), payment: total('bank_payment_sum')
+    };
+  }
+
   function allocateUnitsByQuantity(amount, quantities, decimals) {
     const scale = 10 ** decimals;
     const units = Math.round(amount * scale);
@@ -219,6 +246,7 @@
     allocateInventoryCost,
     allocateCostByQuantity,
     operatingEbitda,
+    reconcileWbReports,
     allocateUnitsByQuantity,
     receiveInventory,
     transactionTotals,

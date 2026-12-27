@@ -49,6 +49,17 @@ async function askDirect(question,fixture,history=[]) {
   } finally {globalThis.fetch=originalFetch}
 }
 
+test('Ассистент берёт EBITDA из сохранённого отчёта за указанный месяц', async () => {
+  const result = await askDirect('Покажи EBITDA за 2026-12', {
+    rusich_finance_periods: query => {
+      assert.equal(query.get('month'), 'eq.2026-12-01');
+      return [{ net_revenue:4000, cost_of_sales:1600, marketplace_cost:590, shipping_cost:300, operating_cost:0 }];
+    }
+  });
+  assert.equal(result.route, 'finance');
+  assert.match(result.answer, /1[\s\u00a0]510/);
+});
+
 test('Ассистент использует внутренний артикул при несовпадающем коде карточки WB', async () => {
   const result = await askDirect('Сколько на ФБС К-020 на 18.12.2026?', {
     products: [{ id: 'p', article: 'К-020', wb_nm_id: '15789' }],

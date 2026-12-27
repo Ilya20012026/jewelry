@@ -2,14 +2,15 @@
 <html lang="ru">
 <head>
 <meta charset="UTF-8">
-<title>РУСИЧЪ v.2</title>
+<title>РУСИЧЪ v.3</title>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="data:,">
 <meta name="theme-color" content="#000000">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="РУСИЧЪ v.2">
+<meta name="apple-mobile-web-app-title" content="РУСИЧЪ v.3">
+<script src="src/native-shell.js"></script>
 <script src="src/pwa.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js" defer></script>
 <link rel="stylesheet" href="src/styles.css">
@@ -38,7 +39,7 @@
 </div>
 <div id="login_screen" class="login-screen" style="display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: #09090b; z-index: 10000; flex-direction: column; align-items: center; justify-content: center; font-family: var(--font-body);">
   <div style="background: rgba(255,255,255,0.02); border: 1px solid var(--border-light); padding: 48px; border-radius: var(--r-xl); width: 100%; max-width: 400px; text-align: center; box-shadow: var(--float-2);">
-<h1 style="font-family: var(--font-head); font-size: 28px; letter-spacing: 4px; text-transform: uppercase; color: #fff; margin-bottom: 8px;">РУСИЧЪ v.2</h1>
+<h1 style="font-family: var(--font-head); font-size: 28px; letter-spacing: 4px; text-transform: uppercase; color: #fff; margin-bottom: 8px;">РУСИЧЪ v.3</h1>
     <h2 id="login_heading" style="font-size: 11px; color: rgba(255,255,255,0.4); letter-spacing: 3px; text-transform: uppercase; margin-bottom: 32px;">Вход в систему</h2>
     <form id="app_auth_form" onsubmit="doLogin(event)" style="display: flex; flex-direction: column; gap: 16px; text-align: left;">
       <div id="login_credentials">
@@ -70,7 +71,7 @@
 <div id="app_main" style="display:none;">
   <button id="navigation_backdrop" class="navigation-backdrop" aria-label="Закрыть меню" hidden></button>
   <aside id="workspace_navigation" class="workspace-navigation" aria-label="Навигация по приложению">
-    <div class="workspace-brand"><span class="workspace-emblem" aria-hidden="true">Р</span><div><strong>РУСИЧЪ</strong><small>Производство · v.2</small></div>
+    <div class="workspace-brand"><span class="workspace-emblem" aria-hidden="true">Р</span><div><strong>РУСИЧЪ</strong><small>Производство · v.3</small></div>
       <button id="navigation_close" class="navigation-close" aria-label="Закрыть меню">×</button>
     </div>
     <nav id="workspace_routes" aria-label="Разделы приложения"></nav>

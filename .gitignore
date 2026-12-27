@@ -16,3 +16,6 @@ venv/
 # Local Windows packages and the downloaded WebView2 SDK
 /apps/windows/dist/
 /apps/windows/rusich.ico
+/apps/android/dist/
+/apps/apple/*.xcodeproj/
+/apps/apple/build/

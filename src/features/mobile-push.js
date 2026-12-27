@@ -168,6 +168,18 @@ function checkPushDevice() {
   const submit=document.getElementById('rusich_push_submit');
   const test=document.getElementById('rusich_push_test');
   const retry=document.getElementById('rusich_push_retry');
+  const platform = window.RusichNative?.platform();
+  if (platform) {
+    const granted = window.RusichNative.permission() === 'granted';
+    if (retry) retry.hidden = true;
+    if (test) test.disabled = !granted;
+    pushDeviceInfo();
+    const device = document.getElementById('rusich_push_device');
+    if (device) device.textContent = platform + (granted ? ' · разрешено' : ' · нужно разрешение');
+    submit.textContent = granted ? 'Настройки уведомлений' : 'Разрешить уведомления';
+    submit.disabled = !getCurrentUser() || (granted && platform === 'Apple');
+    return rusichPushStatus('Тестовое приложение показывает сообщения, пока его сеанс работает. Для работы после выхода нужен отдельный канал системных уведомлений.');
+  }
   if (retry) retry.hidden=true;
   workerPushPermission=undefined;
   pushDeviceInfo();
@@ -294,6 +306,7 @@ function closeRusichPushPanel() {
   document.getElementById('chat_notifications_button')?.focus();
 }
 async function saveRusichPush() {
+  if (window.RusichNative?.platform() && getCurrentUser()) return window.RusichNative.send('request-notifications');
   cancelPushTest();
   const user = getCurrentUser();
   const submit = document.getElementById('rusich_push_submit');
@@ -412,6 +425,10 @@ function pushTestReceipt(message) {
   rusichPushStatus('Тест получен этим браузером.'+(android?' Если баннера нет, проверьте уведомления браузера в настройках Android.':''),'success');
 }
 async function testRusichPush() {
+  if (window.RusichNative?.platform() && getCurrentUser()) {
+    window.RusichNative.send('test-notification');
+    return rusichPushStatus('Отправлен тест системного уведомления.');
+  }
   cancelPushTest();
   const user = getCurrentUser();
   if (!user) { rusichPushStatus('Войдите в приложение и повторите попытку.', 'error'); return; }
@@ -498,6 +515,7 @@ function openRusichPushLink(link) {
   }
 }
 function openPendingRusichPush() {
+  window.RusichNative?.openPending();
   if (!getCurrentUser()) return;
   const url = new URL(location.href);
   const link = url.searchParams.get('rusichPush');
@@ -511,6 +529,10 @@ function openPendingRusichPush() {
     openRusichPushLink(link);
   }
 }
+window.addEventListener?.('rusich-native-notification-state', () => {
+  const panel = document.getElementById('rusich_push_panel');
+  if (panel && !panel.hidden) checkPushDevice();
+});
 document.addEventListener?.('visibilitychange',()=>{
   const dialog=document.getElementById('rusich_push_panel');
   if(document.visibilityState==='visible' && dialog && !dialog.hidden && pushPermission()==='granted' && !document.getElementById('rusich_push_submit')?.disabled && !isRusichPushEnabled()) retryRusichPush();

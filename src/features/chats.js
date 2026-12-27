@@ -55,9 +55,10 @@ function notifyIncomingChatMessage(message) {
   const user = getCurrentUser();
   if (typeof isRusichPushEnabled === 'function' && isRusichPushEnabled()) return;
   const desktop = window.chrome?.webview;
+  const nativeApp = window.RusichNative?.platform();
   if (!user || !message || String(message.sender_id) === String(user.id)) return;
-  if (!desktop && (!('Notification' in window) || Notification.permission !== 'granted')) return;
-  if (!desktop && String(_currentChatId || '') === String(message.chat_id) && document.visibilityState === 'visible') return;
+  if (!desktop && !nativeApp && (!('Notification' in window) || Notification.permission !== 'granted')) return;
+  if (!desktop && !nativeApp && String(_currentChatId || '') === String(message.chat_id) && document.visibilityState === 'visible') return;
   const visibleChat = (data.chats || []).find(item => String(item.id) === String(message.chat_id));
   const member = (data.chat_participants || []).some(p => String(p.chat_id) === String(message.chat_id) && String(p.employee_id) === String(user.id));
   if (!visibleChat || (!member && visibleChat.type !== 'general' && visibleChat.type !== 'announcements' && user.role !== 'admin')) return;
@@ -69,6 +70,10 @@ function notifyIncomingChatMessage(message) {
   try { sessionStorage.setItem(seenKey, JSON.stringify(seen.slice(-200))); } catch (_) {}
   if (desktop) {
     desktop.postMessage('chat:' + message.chat_id);
+    return;
+  }
+  if (nativeApp) {
+    window.RusichNative.send('chat:' + message.chat_id);
     return;
   }
   const chat = (data.chats || []).find(item => String(item.id) === String(message.chat_id));
