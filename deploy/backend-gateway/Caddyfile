@@ -1,0 +1,11 @@
+{$RUSICH_GATEWAY_DOMAIN} {
+	@supabase path /auth/v1/* /rest/v1/* /realtime/v1/* /storage/v1/* /functions/v1/*
+	handle @supabase {
+		reverse_proxy https://kjiybjmisztrwymkwwsg.supabase.co {
+			header_up Host kjiybjmisztrwymkwwsg.supabase.co
+		}
+	}
+	handle {
+		respond 404
+	}
+}

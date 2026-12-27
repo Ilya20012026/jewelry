@@ -11,7 +11,7 @@ function setup(permission = 'default', supported = true) {
   const notification = { permission, requestPermission: async () => 'granted' };
   const navigator = supported ? { serviceWorker: { addEventListener() {} } } : {};
   const window = { isSecureContext: true, ...(supported ? { PushManager: {}, Notification: notification } : {}) };
-  const context = vm.createContext({ window, navigator, Notification: notification,
+  const context = vm.createContext({ window, navigator, Notification: notification, SUPABASE_URL: 'https://db.example.test',
     document: { getElementById: id => elements[id] },
     localStorage: { getItem: () => null }, getCurrentUser: () => ({ id: 'employee' }), console });
   vm.runInContext(source, context);

@@ -1,0 +1,40 @@
+plugins {
+    id 'com.android.application' version '8.8.2'
+}
+
+def ruStoreProject = providers.gradleProperty('rusichProject').orNull
+if (ruStoreProject == null || !(ruStoreProject ==~ /[A-Za-z0-9_-]{1,80}/)) {
+    throw new GradleException('Pass the registered RuStore project ID with -PrusichProject.')
+}
+
+android {
+    namespace 'ru.rusich.office'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'ru.rusich.office'
+        minSdk 26
+        targetSdk 35
+        versionCode 2
+        versionName '3.0.0-rustore-test'
+        manifestPlaceholders = [rusichProject: ruStoreProject]
+    }
+    buildFeatures { buildConfig = false }
+    sourceSets {
+        main {
+            manifest.srcFile '../AndroidManifest.xml'
+            java.srcDirs = ['../src', 'src/main/java']
+            res.srcDirs = [layout.buildDirectory.dir('generated/rusich-res').get().asFile]
+        }
+    }
+}
+
+tasks.register('copyRusichIcon', Copy) {
+    from('../../../icon-192.png')
+    into(layout.buildDirectory.dir('generated/rusich-res/drawable'))
+    rename { 'rusich.png' }
+}
+tasks.named('preBuild').configure { dependsOn('copyRusichIcon') }
+
+dependencies {
+    implementation 'ru.rustore.sdk:pushclient:7.6.0'
+}

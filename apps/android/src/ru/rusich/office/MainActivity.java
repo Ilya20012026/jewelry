@@ -23,6 +23,12 @@ import android.webkit.WebViewClient;
 import android.widget.Toast;
 
 public final class MainActivity extends Activity {
+    public interface PushProvider {
+        void requestToken(java.util.function.Consumer<String> reply);
+        void setLinked(boolean linked);
+        boolean isLinked();
+    }
+
     private static final String SITE = "https://ilya20012026.github.io/jewelry/";
     private static final Uri ORIGIN = Uri.parse("https://ilya20012026.github.io");
     private static final String CHANNEL = "rusich-chats";
@@ -103,14 +109,39 @@ public final class MainActivity extends Activity {
             @Override public void onMessage(WebMessagePort endpoint, WebMessage message) {
                 if (endpoint != port || !inScope(Uri.parse(web.getUrl()))) return;
                 String value = message.getData();
-                if ("ready".equals(value)) { sendNotificationState(); sendPendingChat(); }
+                if ("ready".equals(value)) {
+                    if (getApplication() instanceof PushProvider) port.postMessage(new WebMessage("rustore-available"));
+                    sendNotificationState(); sendPendingChat();
+                }
                 else if ("request-notifications".equals(value) && foreground) requestNotificationAccess();
                 else if ("test-notification".equals(value) && foreground) showNotification(null);
-                else if (validChat(value) && !foreground) showNotification(value);
+                else if ("rustore-register".equals(value) && foreground) requestPushToken();
+                else if ("rustore-linked".equals(value) || "rustore-unlink".equals(value)) {
+                    if (getApplication() instanceof PushProvider)
+                        ((PushProvider) getApplication()).setLinked("rustore-linked".equals(value));
+                }
+                else if (validRoute(value) && !foreground &&
+                    (!(getApplication() instanceof PushProvider) || !((PushProvider) getApplication()).isLinked())) showNotification(value);
             }
         });
         // Pass a port only to the Rusich origin. Other frames receive no native bridge.
         web.postWebMessage(new WebMessage("rusich-android", new WebMessagePort[]{pair[1]}), ORIGIN);
+    }
+
+    private void requestPushToken() {
+        if (!(getApplication() instanceof PushProvider)) return;
+        if (!getSystemService(NotificationManager.class).areNotificationsEnabled()) { sendNotificationState(); return; }
+        final WebMessagePort endpoint = port;
+        ((PushProvider) getApplication()).requestToken(token -> runOnUiThread(() -> {
+            if (endpoint != port || port == null || !inScope(Uri.parse(web.getUrl()))) return;
+            if (token == null) { endpoint.postMessage(new WebMessage("rustore-unavailable")); return; }
+            String device = getPreferences(MODE_PRIVATE).getString("rustore-device", "");
+            if (device.isEmpty()) {
+                device = java.util.UUID.randomUUID().toString();
+                getPreferences(MODE_PRIVATE).edit().putString("rustore-device", device).apply();
+            }
+            endpoint.postMessage(new WebMessage("rustore-device:" + device + ":" + token));
+        }));
     }
 
     private void requestNotificationAccess() {
@@ -131,23 +162,27 @@ public final class MainActivity extends Activity {
         if (port != null) port.postMessage(new WebMessage(manager.areNotificationsEnabled() ? "notifications-granted" : "notifications-denied"));
     }
 
-    private boolean validChat(String value) {
-        return value != null && value.length() <= 105 && value.matches("chat:[A-Za-z0-9_:\\-]{1,100}");
+    static boolean validRoute(String value) {
+        return value != null && value.length() <= 112 &&
+            value.matches("(chat|task|board|batch|supply|calendar|assistant):[A-Za-z0-9_:\\-]{1,100}");
     }
 
-    private void showNotification(String chat) {
-        NotificationManager manager = getSystemService(NotificationManager.class);
+    private void showNotification(String chat) { postNotification(this, chat, chat == null); }
+
+    static void postNotification(android.content.Context context, String route, boolean test) {
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        manager.createNotificationChannel(new NotificationChannel(CHANNEL, "Рабочие чаты", NotificationManager.IMPORTANCE_DEFAULT));
         if (!manager.areNotificationsEnabled()) return;
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return;
-        Intent launch = new Intent(this, MainActivity.class);
-        if (chat != null) launch.setAction("ru.rusich.office.CHAT")
-            .setData(Uri.parse("rusich://chat/" + Uri.encode(chat.substring(5))));
-        PendingIntent open = PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        Notification notification = new Notification.Builder(this, CHANNEL)
+        if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return;
+        Intent launch = new Intent(context, MainActivity.class);
+        if (validRoute(route)) launch.setAction("ru.rusich.office.CHAT")
+            .setData(Uri.parse("rusich://route/" + Uri.encode(route)));
+        PendingIntent open = PendingIntent.getActivity(context, 0, launch, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        Notification notification = new Notification.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_dialog_email).setContentTitle("РУСИЧЪ")
-            .setContentText(chat == null ? "Тестовое уведомление приложения" : "Новое сообщение в рабочем чате").setContentIntent(open)
+            .setContentText(test ? "Тестовое уведомление приложения" : "Новое событие в РУСИЧЪ").setContentIntent(open)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true).build();
-        manager.notify(chat == null ? "rusich-test" : chat, 1, notification);
+        manager.notify(route == null ? "rusich-test" : route, 1, notification);
     }
 
     private void askMedia(PermissionRequest request) {
@@ -198,9 +233,9 @@ public final class MainActivity extends Activity {
     private void readIntent(Intent intent) {
         Uri uri = intent.getData();
         if ("ru.rusich.office.CHAT".equals(intent.getAction()) && intent.getComponent() != null &&
-            MainActivity.class.getName().equals(intent.getComponent().getClassName()) && uri != null && "chat".equals(uri.getHost())) {
-            String chat = "chat:" + uri.getLastPathSegment();
-            if (validChat(chat)) pendingChat = chat;
+            MainActivity.class.getName().equals(intent.getComponent().getClassName()) && uri != null && "route".equals(uri.getHost())) {
+            String route = uri.getLastPathSegment();
+            if (validRoute(route)) pendingChat = route;
         }
     }
 

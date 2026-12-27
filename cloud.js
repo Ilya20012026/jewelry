@@ -3,8 +3,18 @@
    Требует: db.js
    ============================================================ */
 
-const SUPABASE_URL = 'https://kjiybjmisztrwymkwwsg.supabase.co';
+const RUSICH_PROJECT_ORIGIN = 'https://kjiybjmisztrwymkwwsg.supabase.co';
+// Set this only to a team-controlled HTTPS gateway. No client-side URL overrides.
+const RUSICH_GATEWAY_ORIGIN = '';
+const SUPABASE_URL = RUSICH_GATEWAY_ORIGIN || RUSICH_PROJECT_ORIGIN;
 const SUPABASE_KEY = 'sb_publishable_08SQ7121NYScNVQYffjjyg_mj-VWYv-';
+
+function rusichStorageUrl(value, apiOrigin = SUPABASE_URL) {
+  const url = new URL(value);
+  if (url.origin !== RUSICH_PROJECT_ORIGIN || !url.pathname.startsWith('/storage/v1/object/'))
+    return url;
+  return new URL(url.pathname + url.search + url.hash, apiOrigin);
+}
 
 const TABLES = ['individual_order_records','individual_order_writeoffs','materials','products','cycles','opokas','batches','stock','archive','tasks','employees','groups','chats','messages','chat_participants','chat_reads','boards','columns','board_tasks','supplies','contractor_categories','contractors','notifications','settings','shifts','wb_promotions','wb_prices','wb_penalties','wb_returns','wb_ad_stats','wb_cards','wb_stocks','wb_funnel'];
 function chatParticipantKey(chatId, employeeId) {

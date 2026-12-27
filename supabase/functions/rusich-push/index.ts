@@ -52,11 +52,70 @@ function validEndpoint(value: unknown): value is string {
        host === "updates.push.services.mozilla.com" || host.endsWith(".notify.windows.com"));
   } catch { return false; }
 }
+function rustoreConfig() {
+  const project = Deno.env.get("RUSICH_RUSTORE_PROJECT_ID") || "";
+  const token = Deno.env.get("RUSICH_RUSTORE_SERVICE_TOKEN") || "";
+  return /^[A-Za-z0-9_-]{1,80}$/.test(project) && token ? { project, token } : null;
+}
+
+async function sendRustore(config: {project:string;token:string}, token: string, link: unknown, test=false) {
+  const route = typeof link === "string" && /^(chat|task|board|batch|supply|calendar|assistant):[a-z0-9_:\-]{1,100}$/i.test(link) ? link : "";
+  try {
+    const response = await fetch("https://vkpns.rustore.ru/v1/projects/" + config.project + "/messages:send", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + config.token, "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(6000),
+      body: JSON.stringify({ message: {
+        token, data: { kind: test ? "test" : "notification", route }, android: { ttl: test ? "120s" : "3600s" }
+      } }),
+    });
+    if (response.ok) return "sent";
+    const payload = await response.json().catch(() => null);
+    if (response.status === 404 && payload?.error?.status === "UNREGISTERED") return "expired";
+  } catch { /* Leave the message eligible for a retry. */ }
+  return "retry";
+}
+
+async function revokeNative(employee: string, device: string, token?: string) {
+  const binding = "id=eq." + encodeURIComponent(device) + "&employee_id=eq." + encodeURIComponent(employee);
+  await db("rusich_native_push_devices?" + binding + (token ? "&token=eq." + encodeURIComponent(token) : ""), "DELETE");
+}
+
+async function nativeAction(input: any, employee: string) {
+  const device = input.deviceId;
+  if (typeof device !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(device))
+    return reply({ error: "invalid_device" }, 400);
+  if (input.action === "native_unsubscribe") {
+    await revokeNative(employee, device);
+    return reply({ ok: true });
+  }
+  const config = rustoreConfig();
+  if (!config) return reply({ error: "native_push_not_configured" }, 503);
+  if (input.action === "native_subscribe") {
+    const token = input.token;
+    if (typeof token !== "string" || !/^[\x21-\x7e]{8,2048}$/.test(token))
+      return reply({ error: "invalid_subscription" }, 400);
+    const saved = await db("rpc/rusich_native_push_register", "POST", { p_employee: employee, p_device: device, p_token: token });
+    return saved ? reply({ ok: true }) : reply({ error: "device_already_bound" }, 409);
+  }
+  const devices = await db("rpc/rusich_native_push_recipients", "POST", { p_employee: employee });
+  const saved = devices.find((row: {id:string}) => row.id === device.toLowerCase());
+  if (!saved) return reply({ error: "subscription_not_registered" }, 404);
+  const result = await sendRustore(config, saved.token, "", true);
+  if (result === "expired") {
+    await revokeNative(employee, device, saved.token);
+    return reply({ error: "subscription_expired" }, 410);
+  }
+  return result === "sent" ? reply({ ok: true }) : reply({ error: "push_delivery_failed" }, 502);
+}
+
 async function dispatch() {
   const config = (await db("rusich_push_config?id=eq.main&select=*"))[0];
   if (!config) throw new Error("Push is not configured");
   webpush.setVapidDetails("mailto:admin@rusich.example", config.public_key, config.private_key);
   const queue = await db("rpc/rusich_push_claim", "POST", {});
+  const native = rustoreConfig();
+  const nativeByEmployee = new Map<string, {id:string;token:string}[]>();
   let delivered = 0;
   for (const item of queue) {
     const subs = await db("rusich_push_subscriptions?employee_id=eq." + encodeURIComponent(item.employee_id) + "&select=*");
@@ -78,6 +137,24 @@ async function dispatch() {
         } else failed = true;
       }
     }
+    if (native) {
+      const employee = String(item.employee_id);
+      if (!nativeByEmployee.has(employee))
+        nativeByEmployee.set(employee, await db("rpc/rusich_native_push_recipients", "POST", { p_employee: employee }));
+      const devices = nativeByEmployee.get(employee) || [];
+      for (const device of devices) {
+        const key = "rustore:" + device.id;
+        if (done.includes(key)) continue;
+        const delivery = await sendRustore(native, device.token, item.payload.link);
+        if (delivery === "sent") {
+          done.push(key);
+          delivered++;
+        } else if (delivery === "expired") {
+          await revokeNative(employee, device.id, device.token);
+          nativeByEmployee.set(employee, (nativeByEmployee.get(employee) || []).filter(row => row.id !== device.id));
+        } else failed = true;
+      }
+    }
     if (failed) {
       await db("rusich_push_queue?id=eq." + item.id, "PATCH", {
         payload: { ...item.payload, delivered: done }, locked_until: null,
@@ -91,7 +168,9 @@ Deno.serve(async req => {
   if (req.method === "OPTIONS") return new Response(null, { headers: cors });
   if (req.method !== "POST") return reply({ error: "Method not allowed" }, 405);
   try {
-    const input = await req.json();
+    const raw = await req.text();
+    if (raw.length > 16384) return reply({ error: "request_too_large" }, 413);
+    const input = JSON.parse(raw);
     const config = (await db("rusich_push_config?id=eq.main&select=public_key,dispatch_secret"))[0];
     if (!config) return reply({ error: "Push is not configured" }, 503);
     if (input.action === "key") return reply({ publicKey: config.public_key });
@@ -111,11 +190,13 @@ Deno.serve(async req => {
       }, "test");
       return reply({ encrypted: !!request.body });
     }
-    if (!["subscribe", "unsubscribe", "test"].includes(input.action)) return reply({ error: "Unknown action" }, 400);
+    if (!["subscribe", "unsubscribe", "test", "native_subscribe", "native_unsubscribe", "native_test"].includes(input.action))
+      return reply({ error: "Unknown action" }, 400);
     const employee = String(input.employeeId || "");
     if (!employee || employee.length > 100) return reply({ error: "invalid_employee" }, 400);
     if (!await authorizedEmployee(req, employee)) return reply({ error: "auth_required" }, 401);
     if (!await db("rpc/rusich_push_allow_attempt", "POST", { p_employee: employee })) return reply({ error: "Too many attempts" }, 429);
+    if (input.action.startsWith("native_")) return await nativeAction(input, employee);
     const sub = input.subscription;
     if (!validEndpoint(sub?.endpoint)) {
       let host = "";

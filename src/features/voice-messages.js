@@ -140,7 +140,7 @@ async function playVoice(button) {
   button.disabled=true;
   button.textContent='Загрузка…';
   try {
-    const url=new URL(m.file_url);
+    const url=rusichStorageUrl(m.file_url);
     if(url.origin!==new URL(SUPABASE_URL).origin || !url.pathname.startsWith('/storage/v1/object/public/chat-files/voice_')) throw Error();
     const [,secret,nonce]=url.hash.split('.');
     url.hash='';

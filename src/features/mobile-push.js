@@ -1,5 +1,4 @@
 // Push subscriptions belong to this browser installation and the selected employee.
-const RUSICH_PUSH_URL = 'https://kjiybjmisztrwymkwwsg.supabase.co/functions/v1/rusich-push';
 const RUSICH_PUSH_LOCAL = 'rusich_push_employee_v1';
 const RUSICH_PUSH_CHECKED = 'rusich_push_checked_v1';
 let rusichPushPrepared = null;
@@ -14,7 +13,7 @@ async function rusichPushRequest(payload) {
   const timeout = setTimeout(() => controller.abort(), 15000);
   let response;
   try {
-    response = await fetch(RUSICH_PUSH_URL, {
+    response = await fetch(SUPABASE_URL + '/functions/v1/rusich-push', {
       method: 'POST', headers: { 'Content-Type': 'application/json', ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}) }, body: JSON.stringify(payload), signal: controller.signal
     });
   } finally { clearTimeout(timeout); }
