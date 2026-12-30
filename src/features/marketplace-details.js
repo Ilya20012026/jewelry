@@ -38,11 +38,12 @@ async function openSeoCardDetails(nmId, title) {
     }
 
     const description = String(card.description || '');
+    const article = internalMarketplaceArticle(card.vendor_code, nmId);
     const shortDescription = description.length > 360 ? `${description.slice(0, 360)}…` : description;
 
     content.innerHTML = `
       <div style="line-height:1.6;">
-        <div><strong>Артикул продавца:</strong> ${escapeHtml(card.vendor_code || '—')}</div>
+        <div><strong>Артикул РУСИЧЪ:</strong> ${escapeHtml(article)}</div>
         <div><strong>Название:</strong> ${escapeHtml(card.title || '—')}</div>
         ${description ? `<details><summary style="cursor:pointer;"><strong>Описание карточки</strong></summary><p style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;">${escapeHtml(shortDescription)}</p></details>` : ''}
         <div><strong>Категория:</strong> ${escapeHtml(card.subject_name || '—')}</div>
@@ -57,7 +58,7 @@ async function openSeoCardDetails(nmId, title) {
     const ask = document.getElementById('seo_ask');
     if (ask) {
       ask.hidden = getCurrentUser()?.role !== 'admin';
-      ask.dataset.article = card.vendor_code || '';
+      ask.dataset.article = article === 'Не привязан' ? '' : article;
       ask.dataset.nm = String(nmId);
     }
     modal.style.display = 'flex';

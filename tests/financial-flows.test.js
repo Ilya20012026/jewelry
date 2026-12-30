@@ -460,14 +460,14 @@ test('Партия сохраняет нормы, учитывает две оп
   c.completeStage4(second.id);
   for(const n of [5,5.5,6,7,7.5,8]) c.completeStageN(second.id,n);
   assert.equal(second.finished,true);
-  assert.equal(second.totalCost,70);
-  assert.deepEqual(materials.map(m=>m.stock),[95,70,91,82,92,79.7,96,31]);
+  assert.equal(second.totalCost,71);
+  assert.deepEqual(materials.map(m=>m.stock),[94,70,91,82,92,79.7,96,31]);
   assert.equal(accounting.lotLabel(data,data.stock[1]),'Крест · Серебро');
   data.supplies.push({id:'s2',items:[{stockId:data.stock[1].id,qty:2}],status:'sent'});
   c.finishSupply('s2');
   assert.equal(data.stock.length,1);
   assert.equal(data.stock[0].remainingValue,30.15);
-  assert.equal(data.archive[1].cost,70);
+  assert.equal(data.archive[1].cost,71);
 });
 
 test('К-001 · удалённая операция заменяется только после подтверждения для выбранной партии',()=>{
@@ -551,4 +551,131 @@ test('FBS · дефицит, выпуск, брак, резерв, отмена,
     assert.equal(data.stock[0].remainingValue,(good-1)*10);
     assert.equal(c.fbsBalances().size,0);
   }
+});
+
+test('Сквозной цикл v.3: общая опока, переделка, ФБС и полная поставка ФБО', async () => {
+  const products = [
+    {id:'a', article:'К-001', name:'Крест', normWax:1, matWax:'wax'},
+    {id:'b', article:'К-002', name:'Кулон', normWax:1, matWax:'wax'},
+  ];
+  const materials = [
+    ['wax','wax','г'], ['plaster','formomass','г'], ['water','water','мл'],
+    ['power','energy','кВт·ч'], ['metal','metal','г'], ['other','metal','г'],
+  ].map(([id,type,unit]) => ({id,type,unit,name:id,price:1,stock:100,density:1,infinite:id==='power'}));
+  const carrier = {id:'tc',name:'Перевозчик',phone:'+70000000000'};
+  const data = {
+    products, materials, contractors:[carrier], settings:[{production_manual_rate:2}],
+    opokas:[{id:'flask',name:'85 × 180',mass:10,water:5,gating_weight:5}],
+    cycles:[{id:'cycle',name:'Полный цикл',hours:2,kw:2,matEnergy:'power'}],
+    batches:[], groups:[], tasks:[], employees:[], chats:[], archive:[],
+    stock:[{id:'old',productId:'a',productName:'Крест',batchId:'old',remaining:1,costPerUnit:10,remainingValue:10}],
+    supplies:[1,2].map(n => ({id:-n,wbOrderId:String(n),wbArticle:'К-001',status:'new',items:[{qty:1}]})),
+  };
+  const c = createAppContext(data);
+  for (const feature of ['../domain/wb-ledger.js','batches.js','supplies.js']) loadFeature(c,feature);
+  c.renderBatches = c.renderSupplies = () => {};
+  c.navigator = {onLine:true};
+  const uploaded = [];
+  c.crypto = {randomUUID: () => 'proof-' + uploaded.length};
+  c.initCloud = async () => ({storage:{from: bucket => ({upload: async key => {
+    assert.equal(bucket,'rusich-supply-proof'); uploaded.push(key); return {};
+  }})}});
+  let picker;
+  c.document.createElement = () => picker = {files:[{type:'image/jpeg',size:64}],click(){}};
+  const lot = batch => data.stock.find(row => row.batchId === String(batch.id));
+  const material = id => materials.find(row => row.id===id);
+  const set = (batch, fields) => {
+    for (const [key,value] of Object.entries(fields)) c.formFields[key+'_'+batch.id] = String(value);
+  };
+  function wax(batch) {
+    set(batch,{s1_wax:'wax',s1:batch.qty});
+    c.completeStage1(batch.id);
+  }
+  function form(batch) {
+    set(batch,{s2_opoka:'flask',s2_mat_mass:'plaster',s2_mat_water:'water',flasks:1,s3:'cycle',cycles:1});
+    c.completeStage2(batch.id);
+    c.completeStage3(batch.id);
+  }
+  function cast(batch, used, returned, metal = 'metal') {
+    set(batch,{s4_mat_metal:metal,s4_used:used,s4_ret:returned});
+    c.completeStage4(batch.id);
+  }
+  function throughCoating(batch) {
+    for (const stage of [5,5.5,6,7]) c.completeStageN(batch.id,stage);
+  }
+  const start = (title, fulfillment, rows) => c.recordProduction({
+    title, fulfillment, items:rows.map(([product,qty]) => ({productId:product.id,productName:product.name,qty})),
+  });
+  start('ФБО','fbo',[[products[0],2],[products[1],3]]);
+  start('ФБС','fbs',[[products[0],2]]);
+  const [a,b,fbs] = data.batches;
+  const balance = () => c.fbsBalances().get('a');
+  assert.deepEqual([balance().physical,balance().planned,balance().reserved,balance().free],[1,2,2,-1]);
+  wax(a); wax(b);
+  c.document.getElementById('flask_peer_'+a.id+'_'+b.id).checked = true;
+  material('wax').stock = 4;
+  form(a);
+  assert.deepEqual([a.stage,b.stage,material('plaster').stock,material('water').stock],[2,2,100,100]);
+  material('wax').stock = 95;
+  form(a);
+  assert.deepEqual([a.stageCosts[2],b.stageCosts[2],a.stageCosts[3],b.stageCosts[3]],[8,12,1.6,2.4]);
+  assert.deepEqual(['wax','plaster','water','power'].map(id=>material(id).stock),[90,90,95,100]);
+  cast(b,30,5);
+  assert.deepEqual([a.stageCosts[4],b.stageCosts[4],material('metal').stock],[10,15,75]);
+  throughCoating(a); throughCoating(b);
+  set(a,{qc_rejected:1,qc_metal:2});
+  c.completeStageN(a.id,7.5);
+  assert.equal(a.stage,7.5);
+  a.stages[7.5] = {photo:'test-proof.jpg'};
+  c.completeStageN(a.id,7.5);
+  c.completeStageN(a.id,8);
+  c.completeStageN(b.id,7.5);
+  c.completeStageN(b.id,8);
+  assert.deepEqual([a.stage,a.qty,a.totalCost,material('metal').stock,lot(b).remainingValue],[1,1,23.6,77,38.4]);
+  assert.equal(lot(a),undefined);
+  assert.equal(c.fbsAllows([{stockItem:lot(b),qty:3}],'fbo'),false);
+  assert.equal(c.fbsLots(data.supplies[0]).some(row=>row.id===lot(b).id),false);
+  wax(a); form(a); cast(a,10,2,'other');
+  assert.deepEqual([a.stage,material('other').stock],[4,100]);
+  cast(a,10,2);
+  set(a,{qc_rejected:0,qc_metal:0});
+  throughCoating(a);
+  c.completeStageN(a.id,7.5);
+  c.completeStageN(a.id,8);
+  assert.deepEqual([lot(a).remaining,lot(a).remainingValue,material('wax').stock,material('metal').stock],[2,58.6,84,69]);
+
+  vm.runInContext("for(const id of ['1','2']) fbsChecks.set(id,{phase:'active',updated_at:new Date().toISOString()})",c);
+  c.shipFbsSupply(-1);
+  c.shipFbsSupply(-2);
+  assert.equal(data.archive.length,1);
+  assert.equal(balance().free,-1);
+  wax(fbs); form(fbs); cast(fbs,10,2);
+  throughCoating(fbs); c.completeStageN(fbs.id,7.5); c.completeStageN(fbs.id,8);
+  assert.equal(balance().free,1);
+  c.shipFbsSupply(-2);
+  c.shipFbsSupply(-2);
+  assert.deepEqual([lot(fbs).remaining,lot(fbs).remainingValue,data.archive[1].cost],[1,19,19]);
+
+  const allocations = [a,b].map(row=>({stockItem:lot(row),qty:row.qty}));
+  assert.equal(c.fbsAllows(allocations.slice(0,1),'fbo'),false);
+  assert.equal(c.fbsAllows(allocations,'fbo'),true);
+  c.recordSupply({title:'Полная ФБО',date:'2027-01-03',carrier_id:carrier.id,transport_cost:30.01,
+    counterparty:carrier,fulfillment:'fbo',items:allocations.map(({stockItem,qty})=>({stockId:stockItem.id,qty}))});
+  const supply = data.supplies.at(-1), task = data.tasks.find(row=>row.supplyId===supply.id);
+  await c.markSupplyBox(supply.id);
+  await picker.onchange();
+  assert.deepEqual([supply.status,lot(a).remaining,lot(b).remaining],['box',2,3]);
+  await c.markSupplySent(supply.id);
+  await picker.onchange();
+  assert.deepEqual([supply.status,supply.goods_cost,task.done,uploaded.length],['transit',97,false,2]);
+  assert.deepEqual(Array.from(supply.items,row=>row.cost),[58.6,38.4]);
+  assert.deepEqual(accounting.allocateCostByQuantity(supply.transport_cost,[2,3]),[12,18.01]);
+  assert.equal(accounting.sumMoney([supply.goods_cost,supply.transport_cost]),127.01);
+  const outbound = data._syncMoves.filter(row => row.table==='stock' && row.ref===String(supply.id));
+  assert.deepEqual(outbound.map(row=>[row.delta,row.value]),[[-2,-58.6],[-3,-38.4]]);
+  await c.receiveFboSupply(supply.id);
+  await c.receiveFboSupply(supply.id);
+  assert.deepEqual([supply.status,task.done,data.archive.length,data.stock.length],['done',true,4,1]);
+  c.updateSupplyDelivery({...supply},'2027-01-03',carrier.id,'2027-01-05',35.01);
+  assert.deepEqual([supply.goods_cost,supply.transport_cost,task.date_end,lot(fbs).remainingValue],[97,35.01,'2027-01-05',19]);
 });

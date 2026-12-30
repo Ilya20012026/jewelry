@@ -177,6 +177,7 @@ async function deleteTombstonedChatParticipants(keys) {
    Основная синхронизация
    ============================================================ */
 async function runAutosync(dataGetter, dataSetter) {
+  if (navigator.onLine===false || (typeof offlineWorkspace!=='undefined' && offlineWorkspace.restricted())) return;
   if (_syncInProgress) { _syncPending = true; return; }
   _syncInProgress = true;
   setCloudIndicator('syncing');
@@ -187,12 +188,14 @@ async function runAutosync(dataGetter, dataSetter) {
     if (!result.ok) throw Error(result.error);
     if (live !== dataGetter()) throw Error('Локальные данные заменены во время синхронизации');
     dataSetter(live);
+    if (typeof offlineDrafts!=='undefined') void offlineDrafts.sync();
     setCloudIndicator('online');
     showToast('✅ Синхронизировано', 'success');
   } catch (e) {
     console.error('Autosync error:', e);
     setCloudIndicator('error');
     showToast('❌ Ошибка синхронизации: ' + e.message, 'error');
+    if (typeof offlineWorkspace!=='undefined') void offlineWorkspace.connectionFailed().catch(()=>{});
   } finally {
     _syncInProgress = false;
     if (_syncPending) {

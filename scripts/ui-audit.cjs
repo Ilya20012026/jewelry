@@ -122,6 +122,83 @@ const server = http.createServer((req, res) => {
       const missing = await page.evaluate(names => names.filter(n => typeof window[n] !== 'function'), names);
       console.log('Handlers', names.length, 'missing', missing);
       if (missing.length) fail();
+      const personalSettings = page.getByRole('dialog', { name: 'Настройки', exact: true });
+      await page.getByRole('button', { name: 'Настройки', exact: true }).click();
+      assert.equal(await personalSettings.isVisible(), true);
+      assert.ok(await personalSettings.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth + 1));
+      await personalSettings.getByLabel('Тема').selectOption('light');
+      assert.equal(await page.locator('html').getAttribute('data-rusich-theme'), 'light');
+      await personalSettings.getByRole('button', { name: 'Настроить уведомления' }).click();
+      const notifications = page.getByRole('dialog', { name: 'Настройка push-уведомлений' });
+      assert.equal(await notifications.isVisible(), true);
+      await notifications.getByRole('button', { name: 'Закрыть', exact: true }).click();
+      await personalSettings.getByRole('button', { name: 'Закрыть настройки' }).click();
+      await page.getByRole('button', { name: 'Настройки', exact: true }).click();
+      assert.equal(await personalSettings.getByLabel('Тема').inputValue(), 'light');
+      await personalSettings.getByLabel('Тема').selectOption('dark');
+      await personalSettings.getByRole('button', { name: 'Закрыть настройки' }).click();
+      console.log('Personal settings passed', viewport.width);
+      if (viewport.width === 1280 || viewport.width === 390) {
+        await page.evaluate(() => {
+          const adapter = window.initCloud;
+          let link;
+          const statement = { net_revenue: 500, cost_of_sales: 97, marketplace_cost: 93, shipping_cost: 30.01, operating_cost: 10 };
+          window.initCloud = async () => {
+            const client = await adapter();
+            return { ...client, from(table) {
+              if (table === 'rusich_wb_fbo_links') return {
+                select: () => ({ in: async () => ({ data: link ? [link] : [] }) }),
+                insert: row => ({ select: () => ({ maybeSingle: async () => {
+                  link = row;
+                  return { data: row };
+                } }) })
+              };
+              if (table === 'wb_finance_details') return { select: () => ({ in: () => ({ order: () => ({
+                range: async () => ({ data: [
+                  { rrd_id: '1', report_id: '101', wb_gi_id: '501', wb_report_type: 1, wb_currency: 'RUB',
+                    document_type: 'Продажа', wb_operation: 'Продажа', quantity: 6, retail_amount: 600, for_pay: 540,
+                    wb_reward: 40, wb_reward_vat: 8, acquiring_fee: 12 },
+                  { rrd_id: '2', report_id: '101', wb_gi_id: '501', wb_report_type: 1, wb_currency: 'RUB',
+                    document_type: 'Возврат', wb_operation: 'Возврат', quantity: 1, retail_amount: 100, for_pay: 90,
+                    wb_reward: 6, wb_reward_vat: 2, acquiring_fee: 2, delivery_service: 20 },
+                ] })
+              }) }) }) };
+              if (table === 'rusich_finance_periods') {
+                const records = [{ ...statement, month: '2026-12-01' }, { ...statement, month: '2027-01-01' }];
+                return { select: () => ({
+                  eq: () => ({ maybeSingle: async () => ({ data: records[0] }) }),
+                  gte: () => ({ lte: async () => ({ data: records }) })
+                }) };
+              }
+              return client.from(table);
+            } };
+          };
+          data.supplies.push({ id: 'finance-fixture', title: 'Поставка для сверки', status: 'done',
+            fulfillment: 'fbo', shippedAt: '2026-12-15T12:00:00Z', items: [{ qty: 5 }],
+            goods_cost: 97, transport_cost: 30.01 });
+          showMain('company');
+          showCompanyTab('finance');
+          document.getElementById('finance_period').value = '2026-12';
+          document.getElementById('finance_from').value = '2026-12';
+          document.getElementById('finance_to').value = '2027-01';
+          void openFinancePeriod();
+          window.restoreFinanceFixture = () => {
+            window.initCloud = adapter;
+            data.supplies = data.supplies.filter(row => row.id !== 'finance-fixture');
+          };
+        });
+        await page.waitForFunction(() => document.getElementById('finance_range_result').textContent.includes('539,98'));
+        await page.getByRole('button', { name: 'Привязать номер WB' }).click();
+        const form = page.locator('#finance_fbo_link_form');
+        await form.locator('[name="wb_gi_id"]').fill('501');
+        await form.getByRole('button', { name: 'Сохранить привязку' }).click();
+        await page.waitForFunction(() => {
+          const summary = document.getElementById('finance_shipments').textContent;
+          return summary.includes('302,99') && summary.includes('60,6') && summary.includes('WB 101');
+        });
+        await page.evaluate(() => window.restoreFinanceFixture());
+        console.log('Finance passed', viewport.width);
+      }
       await page.evaluate(async()=>{
         const owner=getCurrentUser();
         const staff={id:'preview',role:'master',name:'Иван'};
@@ -153,6 +230,12 @@ const server = http.createServer((req, res) => {
         showMain('company');showCompanyTab('calendar');
       });
       await require('./workspace-audit.cjs')(page,viewport.width);
+      if (process.env.UI_AUDIT_WORKSPACE_ONLY) {
+        assert.deepEqual(errors,[]);
+        console.log('Workspace passed',viewport.width);
+        await context.close();
+        continue;
+      }
       await page.evaluate(()=>openLedger('goods'));
       const revision=page.locator('dialog.goods-revision');
       await revision.locator('[data-i="0"]').fill('3');

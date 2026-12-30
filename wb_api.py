@@ -1741,6 +1741,7 @@ FINANCE_FIELDS = [
     "rrdId", "reportId", "nmId", "vendorCode", "title", "subjectName", "docTypeName",
     "quantity", "retailAmount", "forPay", "acquiringFee", "deliveryService", "penalty",
     "additionalPayment", "paidStorage", "deduction", "paidAcceptance", "saleDt", "orderDt", "rrDate",
+    "srid", "giId", "orderId", "reportType", "currency", "sellerOperName", "vw", "vwNds",
 ]
 
 HISTORY_START = datetime(2024, 1, 29, tzinfo=MOSCOW_TZ).date()
@@ -1782,7 +1783,8 @@ def fetch_finance_reports(days=31):
         print("🔒 Финансовые данные не сохранены: настройте секрет GitHub SUPABASE_SERVICE_ROLE_KEY; не публикуем их в доступную anon таблицу.")
         return False
     supabase = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
-    history_start, history_end, next_cursor = _next_history_window(supabase, "finance_backfill_next")
+    cursor_key = "finance_supply_matching_backfill_next"
+    history_start, history_end, next_cursor = _next_history_window(supabase, cursor_key)
     today = now_moscow().date()
     current_start = today - timedelta(days=30)
     list_url = "https://finance-api.wildberries.ru/api/finance/v1/sales-reports/list"
@@ -1852,11 +1854,12 @@ def fetch_finance_reports(days=31):
                 if not isinstance(page, list) or not page:
                     break
                 for item in page:
-                    # Only allowlisted business fields are persisted; identifiers
-                    # and seller/buyer banking or tax details are deliberately omitted.
+                    # Preserve supply identity and the existing hashed order key only.
                     raw_id = item.get("rrdId")
                     if raw_id is None:
                         continue
+                    supply_id = str(item.get("giId") or "")
+                    assembly_id = str(item.get("orderId") or "")
                     all_rows.append({
                         "rrd_id": str(raw_id), "report_id": str(item.get("reportId") or "") or None,
                         "nm_id": str(item.get("nmId") or "") or None,
@@ -1872,6 +1875,14 @@ def fetch_finance_reports(days=31):
                         "paid_storage": _number_or_none(item.get("paidStorage")),
                         "deduction": _number_or_none(item.get("deduction")),
                         "paid_acceptance": _number_or_none(item.get("paidAcceptance")),
+                        "wb_order_key": _wb_order_digest(item["srid"]) if item.get("srid") else None,
+                        "wb_assembly_id": assembly_id if assembly_id.isascii() and assembly_id.isdecimal() and not assembly_id.startswith("0") and len(assembly_id) <= 19 else None,
+                        "wb_gi_id": supply_id if supply_id.isascii() and supply_id.isdecimal() and not supply_id.startswith("0") and len(supply_id) <= 19 else None,
+                        "wb_report_type": item.get("reportType"),
+                        "wb_currency": item.get("currency"),
+                        "wb_operation": item.get("sellerOperName"),
+                        "wb_reward": _number_or_none(item.get("vw")),
+                        "wb_reward_vat": _number_or_none(item.get("vwNds")),
                         "sale_date": (item.get("saleDt") or item.get("orderDt") or item.get("rrDate") or item.get("rrDt") or "")[:10] or None,
                     })
                 last_id = page[-1].get("rrdId")
@@ -1884,7 +1895,7 @@ def fetch_finance_reports(days=31):
                 supabase.table("wb_finance_details").upsert(all_rows[offset:offset + 500], on_conflict="rrd_id").execute()
             total_details += len(all_rows)
             print(f"✅ Финансы ({period_label}): строк {len(all_rows)}, сводок {len(summary_rows)} за {start_date} — {end_date}.")
-        _set_private_state(supabase, "finance_backfill_next", next_cursor)
+        _set_private_state(supabase, cursor_key, next_cursor)
         print(f"✅ Финансовые строки: {total_details}; сводки: {total_summaries}; текущее окно {current_start} — {today}; следующий исторический период: {next_cursor}")
         return True
     except Exception as e:

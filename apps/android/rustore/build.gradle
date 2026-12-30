@@ -6,17 +6,24 @@ def ruStoreProject = providers.gradleProperty('rusichProject').orNull
 if (ruStoreProject == null || !(ruStoreProject ==~ /[A-Za-z0-9_-]{1,80}/)) {
     throw new GradleException('Pass the registered RuStore project ID with -PrusichProject.')
 }
+def testSite = providers.gradleProperty('rusichTestSite').orNull
+def testUri = testSite == null ? null : URI.create(testSite)
+if (testUri?.scheme != 'https' || !testUri.host || testUri.host == 'ilya20012026.github.io' ||
+        testUri.userInfo || testUri.query || testUri.fragment || !testUri.path.endsWith('/') ||
+        !(testUri.port in [-1, 443])) {
+    throw new GradleException('Pass an isolated HTTPS test site ending in / with -PrusichTestSite.')
+}
 
 android {
     namespace 'ru.rusich.office'
     compileSdk 35
     defaultConfig {
-        applicationId 'ru.rusich.office'
+        applicationId 'ru.rusich.office.pushpilot'
         minSdk 26
         targetSdk 35
         versionCode 2
         versionName '3.0.0-rustore-test'
-        manifestPlaceholders = [rusichProject: ruStoreProject]
+        manifestPlaceholders = [rusichProject: ruStoreProject, rusichTestSite: testSite]
     }
     buildFeatures { buildConfig = false }
     sourceSets {

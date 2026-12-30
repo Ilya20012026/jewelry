@@ -1,11 +1,12 @@
 import webpush from "npm:web-push@3.6.7";
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { GoogleAuth } from "npm:google-auth-library@10.5.0";
 
 const base = Deno.env.get("SUPABASE_URL")!;
 const service = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const headers = { apikey: service, Authorization: "Bearer " + service, "Content-Type": "application/json" };
 const cors = {
-  "Access-Control-Allow-Origin": "https://ilya20012026.github.io",
+  "Access-Control-Allow-Origin": Deno.env.get("RUSICH_PUSH_APP_ORIGIN") || "https://ilya20012026.github.io",
   "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-rusich-dispatch",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
@@ -58,6 +59,67 @@ function rustoreConfig() {
   return /^[A-Za-z0-9_-]{1,80}$/.test(project) && token ? { project, token } : null;
 }
 
+type NativeResult = "sent" | "expired" | "retry";
+type NativeSender = {
+  provider: "fcm" | "rustore";
+  employee?: string;
+  diagnosticChat?: string;
+  send: (token: string, link: unknown, test?: boolean) => Promise<NativeResult>;
+};
+
+function nativeSender(): NativeSender | null {
+  const project = Deno.env.get("RUSICH_FCM_PROJECT_ID");
+  const credentials = Deno.env.get("RUSICH_FCM_SERVICE_ACCOUNT");
+  const employee = Deno.env.get("RUSICH_FCM_PILOT_EMPLOYEE");
+  const diagnosticChat = Deno.env.get("RUSICH_FCM_DIAGNOSTIC_CHAT");
+  const rustore = rustoreConfig();
+  if (project || credentials) {
+    if (rustore || !project || !/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(project) || !credentials ||
+        !employee || employee.length > 100) return null;
+    return {
+      provider: "fcm", employee, diagnosticChat,
+      send: (token, link, test) => sendFcm(project, credentials, token, link, test, !!diagnosticChat && link === diagnosticChat),
+    };
+  }
+  return rustore ? { provider: "rustore", send: (token, link, test) => sendRustore(rustore, token, link, test) } : null;
+}
+
+let fcmAuth: GoogleAuth | undefined;
+async function sendFcm(project: string, credentials: string, token: string, link: unknown, test = false, diagnostic = false): Promise<NativeResult> {
+  try {
+    if (!fcmAuth) {
+      const { project_id, client_email, private_key } = JSON.parse(credentials);
+      if (project_id !== project || typeof client_email !== "string" || typeof private_key !== "string") {
+        return "retry";
+      }
+      fcmAuth = new GoogleAuth({
+        credentials: { client_email, private_key },
+        scopes: ["https://www.googleapis.com/auth/firebase.messaging"],
+      });
+    }
+    const access = await fcmAuth.getAccessToken();
+    if (!access) return "retry";
+    const route = typeof link === "string" && /^chat:[a-z0-9_:\-]{1,100}$/i.test(link) ? link : "";
+    const response = await fetch("https://fcm.googleapis.com/v1/projects/" + project + "/messages:send", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + access, "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(6000),
+      body: JSON.stringify({ message: {
+        token,
+        data: { route, kind: test ? "test" : "notification" },
+        ...(diagnostic ? { notification: { title: "РУСИЧЪ · тест чата", body: "Новое сообщение из тестового чата." } } : {}),
+        android: { priority: "HIGH", ttl: test ? "120s" : "3600s" },
+      } }),
+    });
+    if (response.ok) return "sent";
+    const payload = await response.json().catch(() => null);
+    if (response.status === 404 && payload?.error?.details?.some(
+      (detail: { errorCode?: string }) => detail.errorCode === "UNREGISTERED"
+    )) return "expired";
+  } catch { /* Leave the message eligible for a retry. */ }
+  return "retry";
+}
+
 async function sendRustore(config: {project:string;token:string}, token: string, link: unknown, test=false) {
   const route = typeof link === "string" && /^(chat|task|board|batch|supply|calendar|assistant):[a-z0-9_:\-]{1,100}$/i.test(link) ? link : "";
   try {
@@ -89,8 +151,10 @@ async function nativeAction(input: any, employee: string) {
     await revokeNative(employee, device);
     return reply({ ok: true });
   }
-  const config = rustoreConfig();
-  if (!config) return reply({ error: "native_push_not_configured" }, 503);
+  const config = nativeSender();
+  if (!config || (config.employee && config.employee !== employee)) {
+    return reply({ error: "native_push_not_configured" }, 503);
+  }
   if (input.action === "native_subscribe") {
     const token = input.token;
     if (typeof token !== "string" || !/^[\x21-\x7e]{8,2048}$/.test(token))
@@ -101,7 +165,7 @@ async function nativeAction(input: any, employee: string) {
   const devices = await db("rpc/rusich_native_push_recipients", "POST", { p_employee: employee });
   const saved = devices.find((row: {id:string}) => row.id === device.toLowerCase());
   if (!saved) return reply({ error: "subscription_not_registered" }, 404);
-  const result = await sendRustore(config, saved.token, "", true);
+  const result = await config.send(saved.token, "", true);
   if (result === "expired") {
     await revokeNative(employee, device, saved.token);
     return reply({ error: "subscription_expired" }, 410);
@@ -112,13 +176,16 @@ async function nativeAction(input: any, employee: string) {
 async function dispatch() {
   const config = (await db("rusich_push_config?id=eq.main&select=*"))[0];
   if (!config) throw new Error("Push is not configured");
+  const native = nativeSender();
   webpush.setVapidDetails("mailto:admin@rusich.example", config.public_key, config.private_key);
   const queue = await db("rpc/rusich_push_claim", "POST", {});
-  const native = rustoreConfig();
   const nativeByEmployee = new Map<string, {id:string;token:string}[]>();
   let delivered = 0;
   for (const item of queue) {
-    const subs = await db("rusich_push_subscriptions?employee_id=eq." + encodeURIComponent(item.employee_id) + "&select=*");
+    const diagnostic = !!native?.diagnosticChat && native.diagnosticChat === item.payload.link &&
+      native.employee === String(item.employee_id);
+    const subs = diagnostic ? [] :
+      await db("rusich_push_subscriptions?employee_id=eq." + encodeURIComponent(item.employee_id) + "&select=*");
     const done: string[] = item.payload.delivered || [];
     let failed = false;
     for (const sub of subs) {
@@ -137,15 +204,16 @@ async function dispatch() {
         } else failed = true;
       }
     }
-    if (native) {
+    if (native && (!native.employee || native.employee === String(item.employee_id)) &&
+        (!native.diagnosticChat || diagnostic)) {
       const employee = String(item.employee_id);
       if (!nativeByEmployee.has(employee))
         nativeByEmployee.set(employee, await db("rpc/rusich_native_push_recipients", "POST", { p_employee: employee }));
       const devices = nativeByEmployee.get(employee) || [];
       for (const device of devices) {
-        const key = "rustore:" + device.id;
+        const key = native.provider + ":" + device.id;
         if (done.includes(key)) continue;
-        const delivery = await sendRustore(native, device.token, item.payload.link);
+        const delivery = await native.send(device.token, item.payload.link);
         if (delivery === "sent") {
           done.push(key);
           delivered++;

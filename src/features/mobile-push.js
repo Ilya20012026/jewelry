@@ -4,6 +4,48 @@ const RUSICH_PUSH_CHECKED = 'rusich_push_checked_v1';
 let rusichPushPrepared = null;
 let pushTestPending = null;
 let restoringDevice = false;
+const nativePushBinding = 'rusich_native_push_binding_v1';
+let nativePushEnrollment = null;
+let nativePushTimer;
+function readNativePushBinding() {
+  try { return JSON.parse(localStorage.getItem(nativePushBinding)); }
+  catch { return null; }
+}
+function startNativePushEnrollment(employeeId, prompt = false) {
+  if (nativePushEnrollment) return;
+  const enrollment = { employeeId: String(employeeId), requested: false };
+  nativePushEnrollment = enrollment;
+  nativePushTimer = setTimeout(() => {
+    if (nativePushEnrollment !== enrollment) return;
+    nativePushEnrollment = null;
+    if (String(getCurrentUser()?.id) === enrollment.employeeId) {
+      checkPushDevice();
+      rusichPushStatus('Не удалось получить подтверждение от Android. Повторите попытку.', 'error');
+    }
+  }, 25000);
+  if (prompt) window.RusichNative.send('request-notifications');
+  else requestNativePushToken(enrollment);
+}
+function requestNativePushToken(enrollment) {
+  if (enrollment.requested) return;
+  enrollment.requested = true;
+  window.RusichNative.send('native-push-register');
+}
+async function detachNativePush(employeeId) {
+  clearTimeout(nativePushTimer);
+  const enrollment = nativePushEnrollment;
+  nativePushEnrollment = null;
+  window.RusichNative?.send('native-push-unlink');
+  const binding = readNativePushBinding();
+  const owner = String(employeeId);
+  if (binding?.employeeId === owner) localStorage.removeItem(nativePushBinding);
+  if (enrollment?.employeeId === owner && enrollment.registering) {
+    await enrollment.registering.catch(() => {});
+  }
+  const deviceId = enrollment?.employeeId === owner && enrollment.deviceId ||
+    (binding?.employeeId === owner ? binding.deviceId : null);
+  if (deviceId) await rusichPushRequest({action:'native_unsubscribe', employeeId, deviceId});
+}
 async function rusichPushRequest(payload) {
   const sb = await initCloud();
   const { data: sessionData } = await sb?.auth?.getSession?.() || {};
@@ -52,6 +94,12 @@ function isRusichPushEnabled() {
 }
 // A browser grant alone is not consent to link this device to a different employee.
 async function restoreRusichPush() {
+  if (window.RusichNative?.pushProvider?.()) {
+    const employeeId = getCurrentUser()?.id;
+    if (employeeId && readNativePushBinding()?.employeeId === String(employeeId)
+        && window.RusichNative.permission() === 'granted') startNativePushEnrollment(employeeId);
+    return;
+  }
   if(restoringDevice||!rusichPushSupported())return;
   if(!window.Notification && getCurrentUser()?.id && localStorage.getItem(RUSICH_PUSH_LOCAL)===String(getCurrentUser().id)){
     try{
@@ -168,6 +216,16 @@ function checkPushDevice() {
   const test=document.getElementById('rusich_push_test');
   const retry=document.getElementById('rusich_push_retry');
   const platform = window.RusichNative?.platform();
+  if (window.RusichNative?.pushProvider?.()) {
+    const employeeId = getCurrentUser()?.id;
+    const linked = window.RusichNative.permission() === 'granted' &&
+      !!employeeId && readNativePushBinding()?.employeeId === String(employeeId);
+    if (retry) retry.hidden = true;
+    if (test) test.disabled = !linked;
+    submit.textContent = linked ? 'Отключить уведомления' : 'Включить уведомления';
+    submit.disabled = !employeeId || !!nativePushEnrollment;
+    return rusichPushStatus(linked ? 'Системные уведомления включены.' : 'Разрешите уведомления Android для этого устройства.');
+  }
   if (platform) {
     const granted = window.RusichNative.permission() === 'granted';
     if (retry) retry.hidden = true;
@@ -305,6 +363,22 @@ function closeRusichPushPanel() {
   document.getElementById('chat_notifications_button')?.focus();
 }
 async function saveRusichPush() {
+  if (window.RusichNative?.pushProvider?.() && getCurrentUser()) {
+    const {id} = getCurrentUser();
+    if (readNativePushBinding()?.employeeId === String(id) && window.RusichNative.permission() === 'granted') {
+      document.getElementById('rusich_push_submit').disabled = true;
+      try { await detachNativePush(id); checkPushDevice(); }
+      catch {
+        checkPushDevice();
+        rusichPushStatus('Уведомления отключены на телефоне. Сервер не подтвердил отключение.', 'error');
+      }
+    } else {
+      startNativePushEnrollment(id, window.RusichNative.permission() !== 'granted');
+      document.getElementById('rusich_push_submit').disabled = true;
+      rusichPushStatus('Подключаем системные уведомления…', 'busy');
+    }
+    return;
+  }
   if (window.RusichNative?.platform() && getCurrentUser()) return window.RusichNative.send('request-notifications');
   cancelPushTest();
   const user = getCurrentUser();
@@ -424,6 +498,18 @@ function pushTestReceipt(message) {
   rusichPushStatus('Тест получен этим браузером.'+(android?' Если баннера нет, проверьте уведомления браузера в настройках Android.':''),'success');
 }
 async function testRusichPush() {
+  if (window.RusichNative?.pushProvider?.() && getCurrentUser()) {
+    const binding = readNativePushBinding();
+    const employeeId = getCurrentUser().id;
+    if (binding?.employeeId !== String(employeeId)) return;
+    try {
+      await rusichPushRequest({action:'native_test', employeeId, deviceId:binding.deviceId});
+      rusichPushStatus('Служба push приняла тест. Проверьте системные уведомления на устройстве.', 'success');
+    } catch (error) {
+      rusichPushStatus(rusichPushError(error), 'error');
+    }
+    return;
+  }
   if (window.RusichNative?.platform() && getCurrentUser()) {
     window.RusichNative.send('test-notification');
     return rusichPushStatus('Отправлен тест системного уведомления.');
@@ -529,8 +615,47 @@ function openPendingRusichPush() {
   }
 }
 window.addEventListener?.('rusich-native-notification-state', () => {
+  if (window.RusichNative?.pushProvider?.()) {
+    if (nativePushEnrollment && window.RusichNative.permission() === 'granted') {
+      requestNativePushToken(nativePushEnrollment);
+    } else if (!nativePushEnrollment) {
+      void restoreRusichPush();
+    }
+  }
   const panel = document.getElementById('rusich_push_panel');
   if (panel && !panel.hidden) checkPushDevice();
+});
+window.addEventListener?.('rusich-native-push-device', async ({ detail }) => {
+  const enrollment = nativePushEnrollment;
+  const match = /^native-push-device:([0-9a-f-]{36}):(.+)$/i.exec(detail);
+  if (!enrollment || enrollment.registering) return;
+  const { employeeId } = enrollment;
+  clearTimeout(nativePushTimer);
+  if (String(getCurrentUser()?.id) !== employeeId) {
+    nativePushEnrollment = null;
+    return;
+  }
+  if (!match) {
+    nativePushEnrollment = null;
+    checkPushDevice();
+    return rusichPushStatus('Android не выдал токен уведомлений. Проверьте подключение и повторите.', 'error');
+  }
+  try {
+    enrollment.deviceId = match[1];
+    enrollment.registering = rusichPushRequest({action:'native_subscribe', employeeId, deviceId:match[1], token:match[2]});
+    await enrollment.registering;
+    if (nativePushEnrollment !== enrollment) return;
+    nativePushEnrollment = null;
+    if (String(getCurrentUser()?.id) !== employeeId) return;
+    localStorage.setItem(nativePushBinding, JSON.stringify({employeeId, deviceId:match[1]}));
+    window.RusichNative.send('native-push-linked');
+    checkPushDevice();
+  } catch (error) {
+    if (nativePushEnrollment !== enrollment) return;
+    nativePushEnrollment = null;
+    checkPushDevice();
+    rusichPushStatus(rusichPushError(error), 'error');
+  }
 });
 document.addEventListener?.('visibilitychange',()=>{
   const dialog=document.getElementById('rusich_push_panel');

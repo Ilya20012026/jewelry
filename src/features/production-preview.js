@@ -102,7 +102,11 @@
     const o=data.opokas.find(r=>String(r.id)===by('s2_opoka_'+id)?.value);
     const c=data.cycles.find(r=>String(r.id)===by('s3_'+id)?.value);
     const count=number('flasks_'+id);
-    if(o)output(stage,'Всего · '+fmt(o.mass*count,3)+' г смеси · '+fmt(o.water*count,3)+' мл воды');
+    if(o) {
+      const sprue = b.stages[1]?.patternsOnly && Number(o.gating_weight) > 0
+        ? ' · '+fmt(o.gating_weight*count,3)+' г воска на литник' : '';
+      output(stage,'Всего · '+fmt(o.mass*count,3)+' г смеси · '+fmt(o.water*count,3)+' мл воды'+sprue);
+    }
     if(c)output(stage,'Расход · '+fmt(c.kw*c.hours*number('cycles_'+id),3)+' кВт·ч');
     if(b.stage===4) {
       const used=number('s4_used_'+id),returned=number('s4_ret_'+id);

@@ -46,7 +46,7 @@ async function renderPrivateWbCustomerInbox(sb, fromDate, toDate) {
       selectAllRows(sb.from('wb_buyer_chat_event_digests').select('event_date,chat_hash,sender,message_text').gte('event_date', fromDate).lte('event_date', toDate).in('sender', ['client', 'seller']).order('event_date', { ascending: false })),
     ]);
     if (recordsTable) recordsTable.innerHTML = records.length ? records.slice(0, 1000).map(row => {
-      const product = [row.vendor_code, row.nm_id, row.product_name].filter(Boolean).join(' · ') || 'Товар не определён';
+      const product = [internalMarketplaceArticle(row.vendor_code, row.nm_id), row.product_name].filter(Boolean).join(' · ') || 'Товар не определён';
       const notes = [row.pros ? `Плюсы: ${row.pros}` : '', row.cons ? `Минусы: ${row.cons}` : ''].filter(Boolean).join(' / ') || '—';
       return `<tr><td>${escapeHtml(row.created_at ? new Date(row.created_at).toLocaleDateString('ru-RU') : '—')}</td><td>${row.record_type === 'question' ? 'Вопрос' : 'Отзыв'}${row.is_answered ? ' · отвечен' : ' · ждёт ответа'}</td><td>${escapeHtml(product)}</td><td>${row.rating ? `${escapeHtml(row.rating)} ★` : '—'}</td><td>${escapeHtml(row.body || '—')}</td><td>${escapeHtml(notes)}</td></tr>`;
     }).join('') : '<tr><td colspan="6" class="hint">Неотвеченных вопросов и отзывов за период нет или синхронизация ещё не выполнялась.</td></tr>';
@@ -100,7 +100,7 @@ async function renderPrivateWbOperations(sb, fromDate, toDate) {
   ]);
   const stockStatus = document.getElementById('wb_stock_history_status');
   if (stockStatus) stockStatus.textContent = stock.length ? `Загружено ${stock.length} строк истории остатков WB за период. WB хранит отчёты максимум за 3 месяца; CSV обновляется примерно раз в 2 часа.` : 'История остатков появится после завершения фонового CSV-отчёта WB (обычно не мгновенно).';
-  putRows('wb_stock_history_table', stock.slice(0, 1000), 7, row => `<tr><td>${escapeHtml(row.snapshot_date || '—')}</td><td>${escapeHtml([row.warehouse_name, row.region_name].filter(Boolean).join(' · ') || '—')}</td><td>${escapeHtml(row.vendor_code || row.nm_id || '—')}</td><td>${escapeHtml(row.tech_size || '—')}</td><td>${Number(row.quantity) || 0}</td><td>${Number(row.in_way_to_client) || 0}</td><td>${Number(row.in_way_from_client) || 0}</td></tr>`);
+  putRows('wb_stock_history_table', stock.slice(0, 1000), 7, row => `<tr><td>${escapeHtml(row.snapshot_date || '—')}</td><td>${escapeHtml([row.warehouse_name, row.region_name].filter(Boolean).join(' · ') || '—')}</td><td>${escapeHtml(internalMarketplaceArticle(row.vendor_code, row.nm_id))}</td><td>${escapeHtml(row.tech_size || '—')}</td><td>${Number(row.quantity) || 0}</td><td>${Number(row.in_way_to_client) || 0}</td><td>${Number(row.in_way_from_client) || 0}</td></tr>`);
 
   const statusNames = {1:'Не запланирована',2:'Запланирована',3:'Разрешена отгрузка',4:'Идёт приёмка',5:'Принята',6:'Отгружена на воротах'};
   const sent = supplies.reduce((sum, row) => sum + (Number(row.quantity) || 0), 0);
@@ -113,7 +113,7 @@ async function renderPrivateWbOperations(sb, fromDate, toDate) {
     ['Детализировано позиций', items.length.toLocaleString('ru-RU'), 'Для последних обновлённых поставок'],
   ]);
   putRows('wb_fbw_table', supplies.slice(0, 500), 7, row => `<tr><td>${escapeHtml(row.supply_id ?? row.preorder_id ?? '—')}</td><td>${escapeHtml(statusNames[row.status_id] || `Статус ${row.status_id ?? '—'}`)}</td><td>${escapeHtml(row.warehouse_name || '—')}</td><td>${escapeHtml(row.created_at ? new Date(row.created_at).toLocaleDateString('ru-RU') : '—')}</td><td>${Number(row.quantity) || 0}</td><td>${Number(row.accepted_quantity) || 0}</td><td>${Number(row.discrepancies) || 0}</td></tr>`);
-  putRows('wb_fbw_items_table', items.slice(0, 1000), 7, row => `<tr><td>${escapeHtml(row.supply_ref || '—')}</td><td>${escapeHtml(row.vendor_code || row.nm_id || '—')}</td><td>${escapeHtml(row.barcode || '—')}</td><td>${escapeHtml(row.tech_size || '—')}</td><td>${Number(row.quantity) || 0}</td><td>${Number(row.accepted_quantity) || 0}</td><td>${Number(row.corrected_quantity) || 0}</td></tr>`);
+  putRows('wb_fbw_items_table', items.slice(0, 1000), 7, row => `<tr><td>${escapeHtml(row.supply_ref || '—')}</td><td>${escapeHtml(internalMarketplaceArticle(row.vendor_code, row.nm_id))}</td><td>${escapeHtml(row.barcode || '—')}</td><td>${escapeHtml(row.tech_size || '—')}</td><td>${Number(row.quantity) || 0}</td><td>${Number(row.accepted_quantity) || 0}</td><td>${Number(row.corrected_quantity) || 0}</td></tr>`);
   const fbwStatus = document.getElementById('wb_fbw_status');
   if (fbwStatus) fbwStatus.textContent = supplies.length ? 'Данные FBW синхронизированы отдельно от заказов FBS; сведения о покупателях и управление черновиками сюда не попадают.' : 'Поставки FBW появятся после фоновой синхронизации. Подключение только для чтения.';
 
@@ -195,8 +195,8 @@ async function renderPrivateWbFinance(sb, fromDate, toDate) {
 
   try {
     const [reports, details] = await Promise.all([
-      selectAllRows(sb.from('wb_finance_reports').select('report_id,report_type,date_from,date_to,retail_amount_sum,for_pay_sum,delivery_service_sum,paid_storage_sum,paid_acceptance_sum,penalty_sum,deduction_sum,additional_payment_sum,bank_payment_sum').gte('date_from', fromDate).lte('date_to', toDate).eq('report_type', 1)),
-      selectAllRows(sb.from('wb_finance_details').select('rrd_id,report_id,nm_id,vendor_code,title,document_type,quantity,retail_amount,for_pay,acquiring_fee,delivery_service,penalty,additional_payment,paid_storage,deduction,paid_acceptance,sale_date').gte('sale_date', fromDate).lte('sale_date', toDate).order('sale_date', { ascending: false })),
+      selectAllRows(sb.from('wb_finance_reports').select('report_id:report_id::text,report_type,date_from,date_to,retail_amount_sum,for_pay_sum,delivery_service_sum,paid_storage_sum,paid_acceptance_sum,penalty_sum,deduction_sum,additional_payment_sum,bank_payment_sum').gte('date_from', fromDate).lte('date_to', toDate).eq('report_type', 1).order('report_id')),
+      selectAllRows(sb.from('wb_finance_details').select('rrd_id:rrd_id::text,report_id:report_id::text,nm_id,vendor_code,title,document_type,quantity,retail_amount,for_pay,acquiring_fee,delivery_service,penalty,additional_payment,paid_storage,deduction,paid_acceptance,sale_date').gte('sale_date', fromDate).lte('sale_date', toDate).order('sale_date', { ascending: false }).order('rrd_id')),
     ]);
     const sum = field => reports.reduce((total, row) => total + (Number(row[field]) || 0), 0);
     if (reports.length) {
@@ -208,11 +208,11 @@ async function renderPrivateWbFinance(sb, fromDate, toDate) {
         ['Штрафы, хранение и удержания', money(sum('penalty_sum') + sum('deduction_sum') + sum('paid_storage_sum') + sum('paid_acceptance_sum'))],
         ['Дополнительные начисления', money(sum('additional_payment_sum'))],
       ]);
-      if (detailTable) detailTable.innerHTML = details.length ? details.slice(0, 500).map(row => '<tr><td>' + escapeHtml(row.sale_date || '—') + '</td><td>' + escapeHtml(row.vendor_code || row.nm_id || '—') + '</td><td>' + escapeHtml(row.document_type || '—') + '</td><td>' + (Number(row.quantity) || 0) + '</td><td>' + money(row.retail_amount) + '</td><td>' + money(row.for_pay) + '</td><td>' + money(row.acquiring_fee) + '</td><td>' + money(row.delivery_service) + '</td><td>' + money(row.penalty) + '</td><td>' + money(row.paid_storage) + '</td><td>' + money((Number(row.deduction) || 0) + (Number(row.paid_acceptance) || 0) + (Number(row.additional_payment) || 0)) + '</td></tr>').join('') : '<tr><td colspan="11" class="hint">Нет детализации за выбранный период.</td></tr>';
+      if (detailTable) detailTable.innerHTML = details.length ? details.slice(0, 500).map(row => '<tr><td>' + escapeHtml(row.sale_date || '—') + '</td><td>' + escapeHtml(internalMarketplaceArticle(row.vendor_code, row.nm_id)) + '</td><td>' + escapeHtml(row.document_type || '—') + '</td><td>' + (Number(row.quantity) || 0) + '</td><td>' + money(row.retail_amount) + '</td><td>' + money(row.for_pay) + '</td><td>' + money(row.acquiring_fee) + '</td><td>' + money(row.delivery_service) + '</td><td>' + money(row.penalty) + '</td><td>' + money(row.paid_storage) + '</td><td>' + money((Number(row.deduction) || 0) + (Number(row.paid_acceptance) || 0) + (Number(row.additional_payment) || 0)) + '</td></tr>').join('') : '<tr><td colspan="11" class="hint">Нет детализации за выбранный период.</td></tr>';
       const holdRows = [];
       details.forEach(row => {
         [['Штраф', row.penalty], ['Прочее удержание', row.deduction], ['Хранение', row.paid_storage], ['Приёмка', row.paid_acceptance], ['Эквайринг', row.acquiring_fee], ['Логистика', row.delivery_service]].forEach(pair => {
-          if (Number(pair[1])) holdRows.push('<tr><td>' + escapeHtml(pair[0]) + '</td><td>' + money(pair[1]) + '</td><td>' + escapeHtml(row.vendor_code || row.title || 'Строка отчёта WB') + '</td><td>' + escapeHtml(row.sale_date || '—') + '</td></tr>');
+          if (Number(pair[1])) holdRows.push('<tr><td>' + escapeHtml(pair[0]) + '</td><td>' + money(pair[1]) + '</td><td>' + escapeHtml(internalMarketplaceArticle(row.vendor_code, row.nm_id)) + '</td><td>' + escapeHtml(row.sale_date || '—') + '</td></tr>');
         });
       });
       if (penaltyTable) penaltyTable.innerHTML = holdRows.length ? holdRows.slice(0, 1000).join('') : '<tr><td colspan="4" class="hint">Удержаний и расходов WB за период не найдено.</td></tr>';

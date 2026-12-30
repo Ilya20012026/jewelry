@@ -1,6 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application android:name=".RuStoreApplication">
+    <application android:name=".RuStoreApplication" android:label="РУСИЧЪ · тест пушей">
         <meta-data android:name="ru.rustore.sdk.pushclient.project_id" android:value="${rusichProject}" />
+        <meta-data android:name="ru.rusich.office.test_site" android:value="${rusichTestSite}" />
         <service android:name=".RuStoreMessages" android:exported="false">
             <intent-filter>
                 <action android:name="ru.rustore.sdk.pushclient.MESSAGING_EVENT" />

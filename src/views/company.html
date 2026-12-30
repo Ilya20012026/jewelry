@@ -252,7 +252,7 @@
         <label class="production-field">Месяц<input type="month" id="finance_period" onchange="openFinancePeriod()"></label>
         <form id="finance_period_form" onsubmit="saveFinancePeriod(event)">
           <div class="production-grid">
-            <label class="production-field">Чистая выручка, ₽<input name="net_revenue" type="number" step="0.01" required></label>
+            <label class="production-field">Выручка за вычетом возвратов, ₽<input name="net_revenue" type="number" step="0.01" required></label>
             <label class="production-field">Себестоимость проданных изделий, ₽<input name="cost_of_sales" type="number" step="0.01" required></label>
             <label class="production-field">Комиссии и услуги маркетплейсов, ₽<input name="marketplace_cost" type="number" step="0.01" required></label>
             <label class="production-field">Доставка, признанная расходом, ₽<input name="shipping_cost" type="number" step="0.01" required></label>
@@ -263,11 +263,40 @@
           <button type="submit" class="action ok">Сохранить отчёт</button>
         </form>
         <div id="finance_ebitda" class="summary service-overview-grid"></div>
+        <h4>EBITDA за период</h4>
+        <div class="production-grid">
+          <label class="production-field">С месяца<input type="month" id="finance_from" onchange="refreshFinanceRange()"></label>
+          <label class="production-field">По месяц включительно<input type="month" id="finance_to" onchange="refreshFinanceRange()"></label>
+        </div>
+        <p id="finance_range_result" role="status"></p>
       </section>
       <section class="card">
-        <h3>Отгрузки ФБО за месяц</h3>
-        <p class="hint">Затраты поставок показываются для сверки с отчётом и счётом ТК.</p>
+        <h3>Маржа отгрузок WB за выбранный месяц</h3>
+        <p class="hint">ФБС сверяется по заказу. Для ФБО один раз укажите номер поставки WB. Итоги обновляются по мере импорта отчётов. Маржа учитывает затраты всей отгрузки, включая ещё не проданные изделия.</p>
         <div id="finance_shipments"></div>
+        <form id="finance_fbo_link_form" hidden onsubmit="saveFinanceFboLink(event)">
+          <label class="production-field">Номер поставки WB<input name="wb_gi_id" inputmode="numeric" pattern="[1-9][0-9]{0,18}" maxlength="19" required></label>
+          <p role="status"></p>
+          <button type="submit" class="action ok">Сохранить привязку</button>
+          <button type="button" class="action" onclick="closeFinanceShipment()">Закрыть</button>
+        </form>
+        <form id="finance_supply_form" hidden onsubmit="saveFinanceShipment(event)">
+          <h4 id="finance_supply_title"></h4>
+          <label class="production-field">Номера отчётов WB и дата сверки<input name="source" required maxlength="200"></label>
+          <div class="production-grid">
+            <label class="production-field">Продано, шт.<input name="sold" type="number" step="1" min="0" required></label>
+            <label class="production-field">Возвращено, шт.<input name="returned" type="number" step="1" min="0" required></label>
+            <label class="production-field">Выручка до возвратов и удержаний, ₽<input name="sales" type="number" step="0.01" min="0" required></label>
+            <label class="production-field">Возвраты покупателям, ₽<input name="refunds" type="number" step="0.01" min="0" required></label>
+            <label class="production-field">Комиссии WB с учётом сторно, ₽<input name="commissions" type="number" step="0.01" required></label>
+            <label class="production-field">Логистика и прочие услуги WB, ₽<input name="services" type="number" step="0.01" required></label>
+            <label class="production-field">Себестоимость возвратов, оприходованных обратно, ₽<input name="restock_cost" type="number" step="0.01" min="0" required></label>
+          </div>
+          <p class="hint">Расходы указывайте положительной суммой, чистое возмещение — отрицательной. Услуги WB указывайте отдельно от комиссии и доставки ТК. Если расхода нет, укажите 0.</p>
+          <p id="finance_supply_status" role="status"></p>
+          <button type="submit" class="action ok">Сохранить сверку</button>
+          <button type="button" class="action" onclick="closeFinanceShipment()">Закрыть</button>
+        </form>
       </section>
       <section class="card">
         <h3>Сверка с отчётами Wildberries</h3>

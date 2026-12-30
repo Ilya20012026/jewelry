@@ -2,14 +2,14 @@
 <html lang="ru">
 <head>
 <meta charset="UTF-8">
-<title>РУСИЧЪ v.3</title>
+<title>РУСИЧЪ v.2</title>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="data:,">
 <meta name="theme-color" content="#000000">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="РУСИЧЪ v.3">
+<meta name="apple-mobile-web-app-title" content="РУСИЧЪ v.2">
 <script src="src/native-shell.js"></script>
 <script src="src/pwa.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js" defer></script>
@@ -39,7 +39,7 @@
 </div>
 <div id="login_screen" class="login-screen" style="display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: #09090b; z-index: 10000; flex-direction: column; align-items: center; justify-content: center; font-family: var(--font-body);">
   <div style="background: rgba(255,255,255,0.02); border: 1px solid var(--border-light); padding: 48px; border-radius: var(--r-xl); width: 100%; max-width: 400px; text-align: center; box-shadow: var(--float-2);">
-<h1 style="font-family: var(--font-head); font-size: 28px; letter-spacing: 4px; text-transform: uppercase; color: #fff; margin-bottom: 8px;">РУСИЧЪ v.3</h1>
+<h1 style="font-family: var(--font-head); font-size: 28px; letter-spacing: 4px; text-transform: uppercase; color: #fff; margin-bottom: 8px;">РУСИЧЪ v.2</h1>
     <h2 id="login_heading" style="font-size: 11px; color: rgba(255,255,255,0.4); letter-spacing: 3px; text-transform: uppercase; margin-bottom: 32px;">Вход в систему</h2>
     <form id="app_auth_form" onsubmit="doLogin(event)" style="display: flex; flex-direction: column; gap: 16px; text-align: left;">
       <div id="login_credentials">
@@ -71,10 +71,11 @@
 <div id="app_main" style="display:none;">
   <button id="navigation_backdrop" class="navigation-backdrop" aria-label="Закрыть меню" hidden></button>
   <aside id="workspace_navigation" class="workspace-navigation" aria-label="Навигация по приложению">
-    <div class="workspace-brand"><span class="workspace-emblem" aria-hidden="true">Р</span><div><strong>РУСИЧЪ</strong><small>Производство · v.3</small></div>
+    <div class="workspace-brand"><span class="workspace-emblem" aria-hidden="true">Р</span><div><strong>РУСИЧЪ</strong><small>Производство · v.2</small></div>
       <button id="navigation_close" class="navigation-close" aria-label="Закрыть меню">×</button>
     </div>
     <nav id="workspace_routes" aria-label="Разделы приложения"></nav>
+    <button class="offline-drafts-toggle" type="button" onclick="offlineWorkspace.open()" title="Черновики" aria-label="Черновики"><span aria-hidden="true">▤</span><span>Черновики</span></button>
     <button type="button" class="release-check" data-release-check hidden>Проверить обновления</button>
   </aside>
   <div class="top-bar-wrapper">
@@ -87,6 +88,9 @@
         <span id="current_user_avatar" style="margin-right:8px;"></span>
         <span id="current_user_name" class="current-user-label" style="font-family:var(--font-head); font-size:10px; color:rgba(255,255,255,0.5); letter-spacing:2px; text-transform:uppercase;"></span>
         <span id="cloud_dot" title="Облако: офлайн"></span>
+        <button type="button" class="personal-settings-toggle" onclick="openPersonalSettings()" aria-label="Настройки" title="Настройки">
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"/><circle cx="12" cy="12" r="7"/></svg>
+        </button>
         <button id="notif_bell" aria-label="Уведомления" aria-controls="notifications_panel" aria-expanded="false" title="Уведомления" onclick="toggleNotifications()" style="position:relative; background:none; border:none; cursor:pointer; color:#fff; padding:6px; display:flex; align-items:center; justify-content:center;">
   <!-- Контурный белый колокольчик -->
   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -168,6 +172,28 @@
 <script src="cloud.js"></script>
 <script src="autosync.js"></script>
 <script src="src/workspace-navigation.js"></script>
+<dialog id="personal_settings" class="personal-settings" aria-labelledby="personal_settings_title">
+  <header>
+    <h2 id="personal_settings_title">Настройки</h2>
+    <form method="dialog"><button class="personal-settings-toggle" aria-label="Закрыть настройки">×</button></form>
+  </header>
+  <section aria-labelledby="personal_notifications_title">
+    <h3 id="personal_notifications_title">Уведомления</h3>
+    <button type="button" class="action" onclick="toggleRusichPush()">Настроить уведомления</button>
+  </section>
+  <section>
+    <label for="personal_theme">Тема</label>
+    <select id="personal_theme" onchange="setPersonalTheme(this.value)">
+      <option value="dark">Тёмная</option>
+      <option value="light">Светлая</option>
+    </select>
+  </section>
+  <section aria-labelledby="personal_sync_title">
+    <h3 id="personal_sync_title">Синхронизация</h3>
+    <p id="personal_sync_status" role="status"></p>
+    <button id="personal_sync_button" type="button" class="action" onclick="syncFromPersonalSettings()">Синхронизировать</button>
+  </section>
+</dialog>
 <script src="src/bootstrap.js"></script>
 </body>
 </html>

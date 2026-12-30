@@ -1,3 +1,6 @@
+function internalMarketplaceArticle(vendorCode, nmId) {
+  return findProductByWbArticle(data.products || [], vendorCode, nmId)?.article || 'Не привязан';
+}
 let stockViewRequest = 0;
 async function renderWbStocks() {
   const request = ++stockViewRequest;
@@ -85,7 +88,7 @@ async function renderWbStocks() {
       html += `
         <tr>
           <td>${escapeHtml(displayName)}</td>
-          <td>${escapeHtml(article)}</td>
+          <td>${escapeHtml(product?.article || 'Не привязан')}</td>
           <td>${fbsQty}</td>
           <td>${fboQty}</td>
           <td>${wbTotal}</td>
@@ -181,7 +184,7 @@ async function renderWbOverview() {
     const topProducts = [...byProduct.values()].sort((a, b) => b.orders - a.orders || b.amount - a.amount).slice(0, 10);
     productsView.innerHTML = topProducts.length ? topProducts.map(row => {
       const card = cardMap.get(row.nmId) || {};
-      return `<tr><td>${escapeHtml(card.title || 'Название не найдено')}</td><td>${escapeHtml(card.vendor_code || row.nmId)}</td><td>${count(row.views)}</td><td>${count(row.carts)}</td><td>${count(row.orders)}</td><td>${count(row.buyouts)}</td><td>${row.orders ? (row.buyouts / row.orders * 100).toFixed(1) : '0.0'}%</td><td>${money(row.amount)}</td></tr>`;
+      return `<tr><td>${escapeHtml(card.title || 'Название не найдено')}</td><td>${escapeHtml(internalMarketplaceArticle(card.vendor_code, row.nmId))}</td><td>${count(row.views)}</td><td>${count(row.carts)}</td><td>${count(row.orders)}</td><td>${count(row.buyouts)}</td><td>${row.orders ? (row.buyouts / row.orders * 100).toFixed(1) : '0.0'}%</td><td>${money(row.amount)}</td></tr>`;
     }).join('') : '<tr><td colspan="8" class="hint">За выбранный период нет данных воронки.</td></tr>';
     const days = new Map();
     rows.forEach(row => {
@@ -297,11 +300,11 @@ async function renderWbSearchMetrics() {
       ['С рейтингом отзывов', rows.filter(row => row.feedback_rating != null).length.toLocaleString('ru-RU'), 'Оценка WB рядом с поисковыми метриками'],
     ];
     summary.innerHTML = metrics.map(([label, value, note]) => `<article class="wb-overview-kpi"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong><small>${escapeHtml(note)}</small></article>`).join('');
-    table.innerHTML = rows.map(row => `<tr><td>${escapeHtml(row.title || 'Карточка WB')}</td><td>${escapeHtml(row.vendor_code || row.nm_id)}</td><td>${row.avg_position == null ? '—' : Number(row.avg_position).toLocaleString('ru-RU', { maximumFractionDigits: 1 })}</td><td>${row.avg_position_dynamic == null ? '—' : Number(row.avg_position_dynamic).toLocaleString('ru-RU', { maximumFractionDigits: 1 })}</td><td>${row.feedback_rating == null ? '—' : Number(row.feedback_rating).toLocaleString('ru-RU', { maximumFractionDigits: 1 })}</td><td>${row.visibility == null ? '—' : Number(row.visibility).toLocaleString('ru-RU', { maximumFractionDigits: 1 })}</td><td>${row.open_card == null ? '—' : Number(row.open_card).toLocaleString('ru-RU', { maximumFractionDigits: 0 })}</td><td>${row.add_to_cart == null ? '—' : Number(row.add_to_cart).toLocaleString('ru-RU', { maximumFractionDigits: 0 })}</td><td>${row.orders == null ? '—' : Number(row.orders).toLocaleString('ru-RU', { maximumFractionDigits: 0 })}</td></tr>`).join('') || '<tr><td colspan="9" class="hint">Пустой ответ Search Report.</td></tr>';
+    table.innerHTML = rows.map(row => `<tr><td>${escapeHtml(row.title || 'Карточка WB')}</td><td>${escapeHtml(internalMarketplaceArticle(row.vendor_code, row.nm_id))}</td><td>${row.avg_position == null ? '—' : Number(row.avg_position).toLocaleString('ru-RU', { maximumFractionDigits: 1 })}</td><td>${row.avg_position_dynamic == null ? '—' : Number(row.avg_position_dynamic).toLocaleString('ru-RU', { maximumFractionDigits: 1 })}</td><td>${row.feedback_rating == null ? '—' : Number(row.feedback_rating).toLocaleString('ru-RU', { maximumFractionDigits: 1 })}</td><td>${row.visibility == null ? '—' : Number(row.visibility).toLocaleString('ru-RU', { maximumFractionDigits: 1 })}</td><td>${row.open_card == null ? '—' : Number(row.open_card).toLocaleString('ru-RU', { maximumFractionDigits: 0 })}</td><td>${row.add_to_cart == null ? '—' : Number(row.add_to_cart).toLocaleString('ru-RU', { maximumFractionDigits: 0 })}</td><td>${row.orders == null ? '—' : Number(row.orders).toLocaleString('ru-RU', { maximumFractionDigits: 0 })}</td></tr>`).join('') || '<tr><td colspan="9" class="hint">Пустой ответ Search Report.</td></tr>';
     if (queryTable) {
-      const queries = await selectAllRows(sb.from('wb_search_queries').select('search_text,product_title,vendor_code,frequency,frequency_dynamic,week_frequency,avg_position,open_card,add_to_cart,orders').eq('snapshot_date', latest.data.snapshot_date).order('orders', { ascending: false }).limit(500));
+      const queries = await selectAllRows(sb.from('wb_search_queries').select('search_text,product_title,nm_id,vendor_code,frequency,frequency_dynamic,week_frequency,avg_position,open_card,add_to_cart,orders').eq('snapshot_date', latest.data.snapshot_date).order('orders', { ascending: false }).limit(500));
       const fmt = value => value == null ? '—' : Number(value).toLocaleString('ru-RU', { maximumFractionDigits: 1 });
-      queryTable.innerHTML = queries.map(row => `<tr><td>${escapeHtml(row.search_text)}</td><td>${escapeHtml(row.product_title || row.vendor_code || '')}</td><td>${fmt(row.week_frequency ?? row.frequency)}</td><td>${fmt(row.frequency_dynamic)}</td><td>${fmt(row.avg_position)}</td><td>${fmt(row.open_card)}</td><td>${fmt(row.add_to_cart)}</td><td>${fmt(row.orders)}</td></tr>`).join('') || '<tr><td colspan="8" class="hint">Для этого среза WB не вернул поисковые фразы.</td></tr>';
+      queryTable.innerHTML = queries.map(row => `<tr><td>${escapeHtml(row.search_text)}</td><td>${escapeHtml(row.product_title || internalMarketplaceArticle(row.vendor_code, row.nm_id))}</td><td>${fmt(row.week_frequency ?? row.frequency)}</td><td>${fmt(row.frequency_dynamic)}</td><td>${fmt(row.avg_position)}</td><td>${fmt(row.open_card)}</td><td>${fmt(row.add_to_cart)}</td><td>${fmt(row.orders)}</td></tr>`).join('') || '<tr><td colspan="8" class="hint">Для этого среза WB не вернул поисковые фразы.</td></tr>';
     }
     status.textContent = `Срез на ${latest.data.snapshot_date} · обновление примерно раз в 2 часа; источник требует Jam.`;
   } catch (error) {
@@ -340,7 +343,7 @@ async function renderWbItemRatingMetrics() {
       ['Товаров в отчёте', rows.length.toLocaleString('ru-RU'), `${rows.filter(row => row.is_shadowed).length} скрыто в каталоге`],
       ['Оценки 5★ / 1★', `${fmt(stars.fiveStar?.current, 0)} / ${fmt(stars.oneStar?.current, 0)}`, 'Прирост за выбранный период'],
     ].map(([label, value, note]) => `<article class="wb-overview-kpi"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong><small>${escapeHtml(note)}</small></article>`).join('');
-    table.innerHTML = rows.map(row => `<tr><td>${escapeHtml(row.title || 'Карточка WB')}</td><td>${escapeHtml(row.vendor_code || row.nm_id)}</td><td>${fmt(row.card_rating, 1)} / 10</td><td>${fmt(row.feedback_rating, 2)} / 5</td><td>${fmt(row.feedback_count, 0)}</td><td>${row.feedback_count_dynamic == null ? '—' : `${Number(row.feedback_count_dynamic) > 0 ? '+' : ''}${fmt(row.feedback_count_dynamic, 0)}`}</td><td>${fmt(row.five_star_count, 0)} / ${fmt(row.one_star_count, 0)}</td><td>${row.is_shadowed ? '<span class="stock-low-badge">Скрыта WB</span>' : 'В каталоге'}</td></tr>`).join('') || '<tr><td colspan="8" class="hint">WB вернул пустой список товаров.</td></tr>';
+    table.innerHTML = rows.map(row => `<tr><td>${escapeHtml(row.title || 'Карточка WB')}</td><td>${escapeHtml(internalMarketplaceArticle(row.vendor_code, row.nm_id))}</td><td>${fmt(row.card_rating, 1)} / 10</td><td>${fmt(row.feedback_rating, 2)} / 5</td><td>${fmt(row.feedback_count, 0)}</td><td>${row.feedback_count_dynamic == null ? '—' : `${Number(row.feedback_count_dynamic) > 0 ? '+' : ''}${fmt(row.feedback_count_dynamic, 0)}`}</td><td>${fmt(row.five_star_count, 0)} / ${fmt(row.one_star_count, 0)}</td><td>${row.is_shadowed ? '<span class="stock-low-badge">Скрыта WB</span>' : 'В каталоге'}</td></tr>`).join('') || '<tr><td colspan="8" class="hint">WB вернул пустой список товаров.</td></tr>';
     status.textContent = `Срез ${seller.snapshot_date} · WB обновляет отчёт раз в час · источник доступен без «Джем».`;
   } catch (error) {
     empty(error.message || 'Рейтинг WB пока недоступен.');
@@ -397,7 +400,7 @@ async function renderFinanceDashboard() {
     if (priceTable) priceTable.innerHTML = prices.length
       ? prices.map(price => {
         const card = cardMap[String(price.nm_id)];
-        return `<tr><td>${escapeHtml(card?.vendor_code || price.nm_id || '—')}</td><td>${priceRange(price.min_price, price.max_price, price.price)}</td><td>${fmt(price.discount, 1)} %</td><td>${priceRange(price.discounted_min_price, price.discounted_max_price, price.discounted_price)}</td><td>${fmt(price.club_discount, 1)} %</td><td>—</td></tr>`;
+        return `<tr><td>${escapeHtml(internalMarketplaceArticle(card?.vendor_code, price.nm_id))}</td><td>${priceRange(price.min_price, price.max_price, price.price)}</td><td>${fmt(price.discount, 1)} %</td><td>${priceRange(price.discounted_min_price, price.discounted_max_price, price.discounted_price)}</td><td>${fmt(price.club_discount, 1)} %</td><td>—</td></tr>`;
       }).join('')
       : '<tr><td colspan="5" style="text-align:center;padding:20px;color:rgba(255,255,255,0.5);">Нет сохранённых цен WB</td></tr>';
 
@@ -468,7 +471,7 @@ async function renderFinanceDashboard() {
         const buyoutPercent = row.order_count > 0 ? ((row.buyout_count / row.order_count) * 100).toFixed(1) : 0;
 
         return `<tr>
-          <td>${escapeHtml(cardMap[String(row.nm_id)]?.vendor_code || row.nm_id || '—')}</td>
+          <td>${escapeHtml(internalMarketplaceArticle(cardMap[String(row.nm_id)]?.vendor_code, row.nm_id))}</td>
           <td>${escapeHtml(row.title)}</td>
           <td style="color: #4ade80; font-weight: 600;">${row.order_sum.toFixed(2)} ₽</td>
           <td>${row.order_count}</td>
@@ -646,7 +649,7 @@ async function renderSeoDashboard() {
       table.innerHTML = sorted.map(item => {
         const card = cardMap[String(item.nm_id)];
         const title = card?.title || 'Название не найдено';
-        const article = card?.vendor_code || item.nm_id || '—';
+        const article = internalMarketplaceArticle(card?.vendor_code, item.nm_id);
         const safeTitle = escapeHtml(title);
 
         const open = item.open_count || 0;
@@ -839,18 +842,18 @@ async function generateWbReport() {
     const cardMap = new Map(cards.map(card => [String(card.nm_id), card]));
     const sheets = [];
     if (funnel.length) {
-      const columns = ['Дата', 'Артикул WB', 'Артикул продавца', 'Название', 'Показы', 'Переходы', 'Корзины', 'Заказы воронки', 'Сумма заказов воронки, ₽', 'Выкупы воронки', 'Отмены', 'Средняя цена, ₽'];
+      const columns = ['Дата', 'ID карточки WB', 'Артикул РУСИЧЪ', 'Название', 'Показы', 'Переходы', 'Корзины', 'Заказы воронки', 'Сумма заказов воронки, ₽', 'Выкупы воронки', 'Отмены', 'Средняя цена, ₽'];
       const rows = funnel.map(item => {
         const card = cardMap.get(String(item.nm_id)) || {};
-        return [item.date, String(item.nm_id || ''), card.vendor_code, card.title, Number(item.view_count) || 0, Number(item.open_count) || 0, Number(item.cart_count) || 0, Number(item.order_count) || 0, Number(item.order_sum) || 0, Number(item.buyout_count) || 0, Number(item.cancel_count) || 0, Number(item.avg_price) || 0];
+        return [item.date, String(item.nm_id || ''), internalMarketplaceArticle(card.vendor_code, item.nm_id), card.title, Number(item.view_count) || 0, Number(item.open_count) || 0, Number(item.cart_count) || 0, Number(item.order_count) || 0, Number(item.order_sum) || 0, Number(item.buyout_count) || 0, Number(item.cancel_count) || 0, Number(item.avg_price) || 0];
       });
       sheets.push(spreadsheetMlSheet('Воронка WB', from + ' — ' + to + ' · сумма заказов не равна выплате', columns, rows, [92, 100, 145, 300, 90, 90, 90, 105, 150, 100, 90, 120]));
     }
     if (prices.length) {
-      const priceColumns = ['Артикул WB', 'Артикул продавца', 'Название', 'Цена от, ₽', 'Цена до, ₽', 'Скидка, %', 'Цена со скидкой от, ₽', 'Цена со скидкой до, ₽', 'Скидка клуба, %'];
+      const priceColumns = ['ID карточки WB', 'Артикул РУСИЧЪ', 'Название', 'Цена от, ₽', 'Цена до, ₽', 'Скидка, %', 'Цена со скидкой от, ₽', 'Цена со скидкой до, ₽', 'Скидка клуба, %'];
       const priceRows = prices.map(row => {
         const card = cardMap.get(String(row.nm_id)) || {};
-        return [String(row.nm_id || ''), card.vendor_code, card.title, row.min_price ?? row.price, row.max_price ?? row.price, row.discount, row.discounted_min_price ?? row.discounted_price, row.discounted_max_price ?? row.discounted_price, row.club_discount];
+        return [String(row.nm_id || ''), internalMarketplaceArticle(card.vendor_code, row.nm_id), card.title, row.min_price ?? row.price, row.max_price ?? row.price, row.discount, row.discounted_min_price ?? row.discounted_price, row.discounted_max_price ?? row.discounted_price, row.club_discount];
       });
       sheets.push(spreadsheetMlSheet('Цены WB', 'Текущие цены по диапазону размеров; не финансовый отчёт', priceColumns, priceRows, [100, 145, 260, 100, 100, 90, 150, 150, 120]));
     }
@@ -864,8 +867,8 @@ async function generateWbReport() {
     let promotionReadable = false;
     try {
       const [reports, details] = await Promise.all([
-        selectAllRows(sb.from('wb_finance_reports').select('report_id,report_type,date_from,date_to,currency,retail_amount_sum,for_pay_sum,delivery_service_sum,paid_storage_sum,paid_acceptance_sum,penalty_sum,deduction_sum,additional_payment_sum,bank_payment_sum').gte('date_from', from).lte('date_to', to).eq('report_type', 1)),
-        selectAllRows(sb.from('wb_finance_details').select('rrd_id,report_id,nm_id,vendor_code,title,document_type,quantity,retail_amount,for_pay,acquiring_fee,delivery_service,penalty,additional_payment,paid_storage,deduction,paid_acceptance,sale_date').gte('sale_date', from).lte('sale_date', to).order('sale_date', { ascending: true })),
+        selectAllRows(sb.from('wb_finance_reports').select('report_id:report_id::text,report_type,date_from,date_to,currency,retail_amount_sum,for_pay_sum,delivery_service_sum,paid_storage_sum,paid_acceptance_sum,penalty_sum,deduction_sum,additional_payment_sum,bank_payment_sum').gte('date_from', from).lte('date_to', to).eq('report_type', 1).order('date_from').order('report_id')),
+        selectAllRows(sb.from('wb_finance_details').select('rrd_id:rrd_id::text,report_id:report_id::text,nm_id,vendor_code,title,document_type,quantity,retail_amount,for_pay,acquiring_fee,delivery_service,penalty,additional_payment,paid_storage,deduction,paid_acceptance,sale_date').gte('sale_date', from).lte('sale_date', to).order('sale_date').order('rrd_id')),
       ]);
       financeReports = reports;
       financeDetails = details;
@@ -874,8 +877,8 @@ async function generateWbReport() {
       const reportColumns = ['ID отчёта', 'С даты', 'По дату', 'Оборот, ₽', 'К перечислению за товары, ₽', 'Логистика, ₽', 'Хранение, ₽', 'Приёмка, ₽', 'Штрафы, ₽', 'Удержания, ₽', 'Доп. начисления, ₽', 'Фактически к перечислению, ₽'];
       const reportRows = reports.map(row => [String(row.report_id), row.date_from, row.date_to, Number(row.retail_amount_sum) || 0, Number(row.for_pay_sum) || 0, Number(row.delivery_service_sum) || 0, Number(row.paid_storage_sum) || 0, Number(row.paid_acceptance_sum) || 0, Number(row.penalty_sum) || 0, Number(row.deduction_sum) || 0, Number(row.additional_payment_sum) || 0, Number(row.bank_payment_sum) || 0]);
       if (reports.length) sheets.push(spreadsheetMlSheet('Финансы · сводки', from + ' — ' + to + ' · только общие отчёты WB типа 1', reportColumns, reportRows, [110, 90, 90, 110, 160, 110, 110, 110, 100, 110, 140, 160]));
-      const detailColumns = ['Дата', 'Артикул WB', 'Артикул продавца', 'Название', 'Документ', 'Кол-во', 'Оборот, ₽', 'К перечислению, ₽', 'Эквайринг, ₽', 'Логистика, ₽', 'Штраф, ₽', 'Хранение, ₽', 'Удержание, ₽', 'Приёмка, ₽', 'Доп. начисление, ₽'];
-      const detailRows = details.map(row => [row.sale_date, String(row.nm_id || ''), row.vendor_code, row.title, row.document_type, Number(row.quantity) || 0, Number(row.retail_amount) || 0, Number(row.for_pay) || 0, Number(row.acquiring_fee) || 0, Number(row.delivery_service) || 0, Number(row.penalty) || 0, Number(row.paid_storage) || 0, Number(row.deduction) || 0, Number(row.paid_acceptance) || 0, Number(row.additional_payment) || 0]);
+      const detailColumns = ['Дата', 'ID карточки WB', 'Артикул РУСИЧЪ', 'Название', 'Документ', 'Кол-во', 'Оборот, ₽', 'К перечислению, ₽', 'Эквайринг, ₽', 'Логистика, ₽', 'Штраф, ₽', 'Хранение, ₽', 'Удержание, ₽', 'Приёмка, ₽', 'Доп. начисление, ₽', 'ID отчёта', 'ID операции'];
+      const detailRows = details.map(row => [row.sale_date, String(row.nm_id || ''), internalMarketplaceArticle(row.vendor_code, row.nm_id), row.title, row.document_type, Number(row.quantity) || 0, Number(row.retail_amount) || 0, Number(row.for_pay) || 0, Number(row.acquiring_fee) || 0, Number(row.delivery_service) || 0, Number(row.penalty) || 0, Number(row.paid_storage) || 0, Number(row.deduction) || 0, Number(row.paid_acceptance) || 0, Number(row.additional_payment) || 0, row.report_id, row.rrd_id]);
       if (details.length) sheets.push(spreadsheetMlSheet('Финансы · операции', from + ' — ' + to + ' · фактические строки WB', detailColumns, detailRows, [90, 100, 140, 240, 150, 70, 105, 130, 105, 105, 95, 100, 100, 100, 120]));
     } catch (privateError) {
       console.info('Private WB finance data is not available for export:', privateError?.message || privateError);
@@ -886,7 +889,7 @@ async function generateWbReport() {
       adsCount = ads.length;
       adsReadable = true;
       if (ads.length) {
-        const columns = ['Дата', 'Кампания', 'Артикул WB', 'Размещение', 'Атрибуция', 'Показы', 'Клики', 'CTR, %', 'CPC, ₽', 'Расход, ₽', 'Корзины', 'Заказы', 'Конверсия, %', 'Шт.', 'Атрибутированный оборот, ₽', 'Отмены', 'Позиция', 'ДРР, %'];
+        const columns = ['Дата', 'Кампания', 'ID карточки WB', 'Размещение', 'Атрибуция', 'Показы', 'Клики', 'CTR, %', 'CPC, ₽', 'Расход, ₽', 'Корзины', 'Заказы', 'Конверсия, %', 'Шт.', 'Атрибутированный оборот, ₽', 'Отмены', 'Позиция', 'ДРР, %'];
         const rows = ads.map(row => [row.date, String(row.advert_id || ''), String(row.nm_id || ''), row.placement, row.conversion_type, Number(row.views) || 0, Number(row.clicks) || 0, Number(row.ctr) || 0, Number(row.cpc) || 0, Number(row.spend) || 0, Number(row.add_to_cart) || 0, Number(row.orders) || 0, Number(row.conversion_rate) || 0, Number(row.units) || 0, Number(row.attributed_sales) || 0, Number(row.canceled) || 0, Number(row.avg_position) || 0, Number(row.drr_percent) || 0]);
         sheets.push(spreadsheetMlSheet('Реклама WB', from + ' — ' + to + ' · атрибуция показана отдельными строками', columns, rows, [90, 100, 100, 110, 120, 80, 80, 90, 90, 105, 85, 75, 110, 70, 160, 75, 90, 90]));
       }
@@ -939,8 +942,8 @@ async function generateWbReport() {
         selectAllRows(sb.from('wb_buyer_chat_event_digests').select('event_date,chat_hash,sender,message_text').gte('event_date', from).lte('event_date', to).in('sender', ['client', 'seller']).order('event_date', { ascending: true })),
       ]);
       if (records.length) {
-        const columns = ['Дата', 'Тип', 'Артикул WB', 'Артикул продавца', 'Товар', 'Оценка', 'Обращение', 'Плюсы', 'Минусы'];
-        const rows = records.map(row => [row.created_at, row.record_type === 'question' ? 'Вопрос' : 'Отзыв', String(row.nm_id || ''), row.vendor_code, row.product_name, row.rating, row.body, row.pros, row.cons]);
+        const columns = ['Дата', 'Тип', 'ID карточки WB', 'Артикул РУСИЧЪ', 'Товар', 'Оценка', 'Обращение', 'Плюсы', 'Минусы'];
+        const rows = records.map(row => [row.created_at, row.record_type === 'question' ? 'Вопрос' : 'Отзыв', String(row.nm_id || ''), internalMarketplaceArticle(row.vendor_code, row.nm_id), row.product_name, row.rating, row.body, row.pros, row.cons]);
         sheets.push(spreadsheetMlSheet('Вопросы и отзывы WB', from + ' — ' + to + ' · приватно, контакты и имена исключены', columns, rows, [150, 100, 100, 140, 220, 80, 320, 220, 220]));
       }
       const chatRows = messages.filter(row => row.message_text).map(row => [row.event_date, row.chat_hash, row.sender === 'client' ? 'Покупатель' : 'Продавец', row.message_text]);
@@ -963,13 +966,13 @@ async function generateWbReport() {
       if (latestSearch.error) throw latestSearch.error;
       if (latestSearch.data?.snapshot_date) {
         const searchRows = await selectAllRows(sb.from('wb_search_product_metrics').select('nm_id,title,vendor_code,is_advertised,rating,feedback_rating,price_min,price_max,avg_position,avg_position_dynamic,median_position,visibility,open_card,add_to_cart,open_to_cart,orders,cart_to_order,currency').eq('snapshot_date', latestSearch.data.snapshot_date).order('avg_position', { ascending: true }));
-        const columns = ['Снимок', 'Артикул WB', 'Артикул продавца', 'Название', 'Продвигается', 'Рейтинг карточки', 'Рейтинг отзывов', 'Цена от', 'Цена до', 'Средняя позиция', 'Динамика позиции', 'Медианная позиция', 'Видимость', 'Переходы', 'Корзины', 'Переход → корзина', 'Заказы', 'Корзина → заказ', 'Валюта'];
-        const rows = searchRows.map(row => [latestSearch.data.snapshot_date, String(row.nm_id || ''), row.vendor_code, row.title, row.is_advertised ? 'Да' : 'Нет', row.rating, row.feedback_rating, row.price_min, row.price_max, row.avg_position, row.avg_position_dynamic, row.median_position, row.visibility, row.open_card, row.add_to_cart, row.open_to_cart, row.orders, row.cart_to_order, row.currency || 'RUB']);
+        const columns = ['Снимок', 'ID карточки WB', 'Артикул РУСИЧЪ', 'Название', 'Продвигается', 'Рейтинг карточки', 'Рейтинг отзывов', 'Цена от', 'Цена до', 'Средняя позиция', 'Динамика позиции', 'Медианная позиция', 'Видимость', 'Переходы', 'Корзины', 'Переход → корзина', 'Заказы', 'Корзина → заказ', 'Валюта'];
+        const rows = searchRows.map(row => [latestSearch.data.snapshot_date, String(row.nm_id || ''), internalMarketplaceArticle(row.vendor_code, row.nm_id), row.title, row.is_advertised ? 'Да' : 'Нет', row.rating, row.feedback_rating, row.price_min, row.price_max, row.avg_position, row.avg_position_dynamic, row.median_position, row.visibility, row.open_card, row.add_to_cart, row.open_to_cart, row.orders, row.cart_to_order, row.currency || 'RUB']);
         if (rows.length) sheets.push(spreadsheetMlSheet('Поиск и позиции WB', 'Срез ' + latestSearch.data.snapshot_date + ' · подписка Jam; динамика и охват из Search Report', columns, rows, [90, 100, 145, 240, 90, 100, 110, 90, 90, 110, 110, 110, 100, 90, 90, 120, 80, 120, 70]));
         const searchQueries = await selectAllRows(sb.from('wb_search_queries').select('nm_id,search_text,product_title,vendor_code,frequency,frequency_dynamic,week_frequency,avg_position,avg_position_dynamic,open_card,add_to_cart,orders,currency').eq('snapshot_date', latestSearch.data.snapshot_date).order('orders', { ascending: false }));
         if (searchQueries.length) {
-          const queryColumns = ['Снимок', 'Артикул WB', 'Поисковый запрос', 'Товар', 'Артикул продавца', 'Частота', 'Динамика частоты', 'Частота за неделю', 'Средняя позиция', 'Динамика позиции', 'Переходы', 'Корзины', 'Заказы', 'Валюта'];
-          const queryRows = searchQueries.map(row => [latestSearch.data.snapshot_date, String(row.nm_id || ''), row.search_text, row.product_title, row.vendor_code, row.frequency, row.frequency_dynamic, row.week_frequency, row.avg_position, row.avg_position_dynamic, row.open_card, row.add_to_cart, row.orders, row.currency || 'RUB']);
+          const queryColumns = ['Снимок', 'ID карточки WB', 'Поисковый запрос', 'Товар', 'Артикул РУСИЧЪ', 'Частота', 'Динамика частоты', 'Частота за неделю', 'Средняя позиция', 'Динамика позиции', 'Переходы', 'Корзины', 'Заказы', 'Валюта'];
+          const queryRows = searchQueries.map(row => [latestSearch.data.snapshot_date, String(row.nm_id || ''), row.search_text, row.product_title, internalMarketplaceArticle(row.vendor_code, row.nm_id), row.frequency, row.frequency_dynamic, row.week_frequency, row.avg_position, row.avg_position_dynamic, row.open_card, row.add_to_cart, row.orders, row.currency || 'RUB']);
           sheets.push(spreadsheetMlSheet('Поисковые запросы WB', 'Top-запросы по товарам из WB Search Report · срез ' + latestSearch.data.snapshot_date, queryColumns, queryRows, [90, 100, 220, 240, 145, 90, 120, 110, 110, 110, 90, 90, 90, 70]));
         }
       }

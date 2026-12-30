@@ -329,6 +329,7 @@ function completeStage1(bid) {
 
   b.stages[1].waxUsed = used;
   b.stages[1].waxId = waxId;
+  if (b.stages.production) b.stages[1].patternsOnly = true;
   b.stages[1].waxDensity = Number(matById(waxId).density)||0;
   b.stages[1].done = true;
   b.stageCosts[1] = cost;
@@ -376,23 +377,30 @@ function completeStage2(bid) {
   const gating = RusichAccounting.roundQuantity(Number(opoka.gating_weight || 0) * units, 3);
   const gatingShares = RusichAccounting.allocateUnitsByQuantity(gating, weights, 3);
   if (!gatingShares) return alert('Проверьте вес литника.');
-  if (!validateMaterialConsumption([
+  const materials = [
     { id: matMassId, qty: mass },
     { id: matWaterId, qty: water },
-  ])) return;
+  ];
+  // Older records may already include the sprue in the measured wax.
+  const gatingWaxId = b.stages[1].patternsOnly && gating > 0 ? b.stages[1].waxId : null;
+  if (gatingWaxId != null) {
+    if (!stageMaterial(gatingWaxId, 'wax')) return alert('Воск для литника больше недоступен на складе.');
+    materials.push({ id: gatingWaxId, qty: gating });
+  }
+  if (!validateMaterialConsumption(materials)) return;
 
-  const expected = RusichAccounting.sumMoney([
-    RusichAccounting.issueCost(matById(matMassId), mass),
-    RusichAccounting.issueCost(matById(matWaterId), water)
-  ]);
+  const expected = RusichAccounting.sumMoney(materials.map(({id, qty}) => RusichAccounting.issueCost(matById(id), qty)));
   const costs = RusichAccounting.allocateCostByQuantity(expected, weights);
   if (!costs) return alert('Не удалось распределить стоимость формовки.');
-  const c1 = writeOffMaterial(matMassId, mass, true, b); if (c1 === null) return;
-  const c2 = writeOffMaterial(matWaterId, water, true, b); if (c2 === null) return;
+  for (const {id, qty} of materials) writeOffMaterial(id, qty, true, b);
 
   const shared = members.length > 1 ? { id: String(uid()), members: members.map(row => String(row.id)) } : null;
   members.forEach((row, i) => {
     Object.assign(row.stages[2], { opokaId, opokaName: opoka.name, units, gatingWeight: gatingShares[i], matMassId, matWaterId });
+    if (gatingWaxId != null) {
+      row.stages[2].gatingWaxId = gatingWaxId;
+      row.stages[2].gatingWaxDensity = Number(matById(gatingWaxId).density) || 0;
+    }
     if (shared) row.stages[2].shared = shared;
     row.stageCosts[2] = costs[i];
     closeProductionStep(row, 2);
@@ -450,12 +458,16 @@ function completeStage4(bid) {
   if (!metal) return alert("Выбранный металл не найден. Обновите справочник.");
   const members = sharedFlaskMembers(b, 4);
   if (!members) return alert('Состав общей опоки изменился. Обновите данные.');
+  if (members.some(row => {
+    const run = row.stages.production;
+    const packedMetal = run?.packedMetalId ??
+      run?.runs?.find(previous => previous.stages?.[8]?.good > 0)?.stages?.[4]?.metalId;
+    return run?.packed > 0 && packedMetal != null && String(packedMetal) !== String(metal.id);
+  })) return alert('Для переделки выберите металл уже упакованных изделий этой партии.');
   // Metal follows the size of the wax patterns. The common flask and kiln costs follow piece counts.
-  const waxWeights = members.length === 1 ? [1] : members.map(row => {
-    const grams = Number(row.stages[1].waxUsed) + Number(row.stages[2].gatingWeight || 0);
-    const density = Number(row.stages[1].waxDensity);
-    return Math.max(1, Math.round(1000 * grams / (density > 0 ? density : 1)));
-  });
+  const volumes = members.length === 1 ? [] : members.map(row => estimateFlaskMetal(row, 1));
+  const waxWeights = members.length === 1 ? [1] : members.map((row, i) =>
+    Math.max(1, Math.round(1000 * (volumes.includes(null) ? flaskWaxGrams(row) : volumes[i]))));
   const netShares = RusichAccounting.allocateUnitsByQuantity(consumed, waxWeights, 3);
   const returnedShares = RusichAccounting.allocateUnitsByQuantity(ret, waxWeights, 3);
   if (!netShares || !returnedShares) return alert('Проверьте вес восковок в опоке.');
@@ -687,6 +699,7 @@ function completeStageN(bid, stageNum) {
     Object.assign(b.stageCosts,{8:cost,labour,overhead});
     Object.assign(b.stages[8],{good,rejected,labour,overhead});
     if (run) {
+      if (good > 0 && run.packedMetalId == null && b.stages[4]?.metalId != null) run.packedMetalId = b.stages[4].metalId;
       run.packed += good;
       if (run.pending > 0) {
         closeProductionStep(b, 8);
@@ -781,6 +794,16 @@ function flaskWaxGrams(batch) {
   const opoka = data.opokas.find(row => String(row.id) === String(batch.stages[2].opokaId));
   return Number(batch.stages[1].waxUsed || 0) + Number(batch.stages[2].gatingWeight ?? opoka?.gating_weight ?? 0);
 }
+function estimateFlaskMetal(batch, metalDensity) {
+  const patterns = Number(batch.stages[1].waxUsed || 0);
+  const waxDensity = batch.stages[1].waxDensity ?? matById(batch.stages[1].waxId)?.density;
+  const sprue = flaskWaxGrams(batch) - patterns;
+  const patternMetal = estimateCastingWeight(patterns, waxDensity, metalDensity);
+  const sprueMetal = sprue > 0
+    ? estimateCastingWeight(sprue, batch.stages[2].gatingWaxDensity ?? waxDensity, metalDensity)
+    : 0;
+  return patternMetal === null || sprueMetal === null ? null : patternMetal + sprueMetal;
+}
 function calcTheoreticalMetal(bid) {
   const b = data.batches.find(x => String(x.id) === String(bid));
   if (!b) return;
@@ -790,8 +813,7 @@ function calcTheoreticalMetal(bid) {
 
   if(!metalId) { document.getElementById("s4_theoretical_"+bid).textContent=''; return; }
   if (metal && metal.density > 0) {
-    const estimates = (sharedFlaskMembers(b, 4) || [b]).map(row =>
-      estimateCastingWeight(flaskWaxGrams(row), row.stages[1].waxDensity ?? matById(row.stages[1].waxId)?.density, metal.density));
+    const estimates = (sharedFlaskMembers(b, 4) || [b]).map(row => estimateFlaskMetal(row, metal.density));
     const theoretical = estimates.includes(null) ? null : estimates.reduce((total, value) => total + value, 0);
     document.getElementById("s4_theoretical_"+bid).textContent = theoretical===null?'Нет плотности воска · внесите фактический вес':`≈ ${fmt(theoretical, 3)} г`;
   } else {
@@ -875,7 +897,7 @@ function renderBatchCard(b) {
     if (st === 1) {
       html += `<div class="row">
         <select id="s1_wax_${b.id}">${stageOptions("wax",p.matWax)}</select>
-        <input id="s1_${b.id}" type="number" step="0.001" placeholder="Вес воска, г">
+        <input id="s1_${b.id}" type="number" step="0.001" placeholder="${s.production ? 'Вес восковок без литника, г' : 'Вес воска, г'}">
         <input type="file" id="s1_photo_${b.id}" accept="image/*" style="display:none" onchange="uploadStagePhoto('${b.id}', 1, this)">
         <button class="action" onclick="document.getElementById('s1_photo_${b.id}').click()">📷 Фото</button>
         <button class="action ok" onclick="completeStage1(${b.id})">Этап завершён</button>
@@ -897,6 +919,10 @@ function renderBatchCard(b) {
         <button class="action ok" onclick="completeStage2(${b.id})">Завершить формовку</button>
       </div>`;
       const peers = flaskPeers(b);
+      if (s[1].patternsOnly) {
+        const wax = matById(s[1].waxId);
+        html += `<p class="stage-info">Воск на литник списывается по норме опоки. Материал — ${escapeHtml(wax?.name || 'воск первой партии')}.</p>`;
+      }
       if (peers.length) html += `<fieldset class="ru-fields"><legend>Другие изделия в этих опоках</legend>${peers.map(peer =>
         `<label><input type="checkbox" id="flask_peer_${b.id}_${peer.id}"> ${escapeHtml(peer.productName)} · ${peer.qty} шт.</label>`
       ).join('')}</fieldset>`;

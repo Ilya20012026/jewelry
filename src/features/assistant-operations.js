@@ -142,6 +142,8 @@
   add('supply_finish','supplies','Завершить поставку со списанием',/^(заверши|закрой).*поставк/,'supplies',r=>r.wbOrderId?shipFbsSupply(r.id):finishSupply(r.id),{filter:r=>r.status==='sent'||(r.wbOrderId&&pending(r)),items:true,note:'Изделия будут списаны со склада. Операция попадёт в архив.'});
   add('supply_import','supplies','Загрузить заказы FBS',/^(загрузи|импортируй).*(fbs|фбс)/,'',()=>importWbFbsOrders(),{note:'Будут обработаны заказы FBS из WB и связанные поставки.'});
   add('supply_chat','supplies','Открыть чат поставки',/^открой чат поставк/,'supplies',r=>openSupplyChat(r.id,r.title),{note:'Если чата ещё нет, он будет создан.'});
+  add('office_sheets','documents','Открыть документацию',/^открой.*(документаци|таблиц|внутренний офис|книг)/,'',()=>{});
+  add('finance_open','finance','Открыть финансы РУСИЧЪ',/^открой.*(финанс|сверку.*wb)/,'',()=>{});
   for(const [id,route,title,re,source,run] of [
     ['employee_edit','employees','Карточка сотрудника и доступ',/^(измени|открой|отредактируй|отзови).*сотрудник/,'employees',r=>openEmployeeModal(r.id)],
     ['contractor_edit','contractors','Изменить контрагента',/^(измени|отредактируй|открой).*контрагент /,'contractors',r=>editContractor(r.id)],

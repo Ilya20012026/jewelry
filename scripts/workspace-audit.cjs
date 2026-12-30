@@ -9,6 +9,7 @@ module.exports=async function checkWorkspace(page,width){
   }
   await page.evaluate(()=>{
     const rows=[];
+    const storedFiles=new Map();
     window.initCloud=async()=>({
       rpc:async(name,{op,args})=>{
         if(name!=='rusich_documents')return {data:[]};
@@ -18,6 +19,7 @@ module.exports=async function checkWorkspace(page,width){
         }
         if(op==='create'){
           const row={...args,id:String(rows.length+1),mine:true,protected:!!args.password,locked:!!args.password};
+          if(row.kind==='file')row.key=row.id;
           delete row.password;
           rows.push(row);
           return {data:{id:row.id,key:row.id}};
@@ -29,8 +31,8 @@ module.exports=async function checkWorkspace(page,width){
         if(op==='discard')rows.splice(rows.indexOf(item),1);
         return {data:{}};
       },
-      storage:{from:()=>({upload:async key=>{
-        if(!window.failUpload)return {};
+      storage:{from:()=>({download:async key=>({data:storedFiles.get(key)}),upload:async (key,file)=>{
+        if(!window.failUpload){storedFiles.set(key,file);return {};}
         rows.find(row=>row.id===key).pending=true;
         return {error:{message:'offline'}};
       }})}
@@ -55,8 +57,14 @@ module.exports=async function checkWorkspace(page,width){
   await modal.locator('[name=url]').fill('https://docs.google.com/spreadsheets/d/demo/edit');
   await submit();
   await doc.locator('a .sheet i').waitFor();
-  await doc.locator('input[type=file]').setInputFiles({name:'Остатки.xlsx',mimeType:'application/octet-stream',buffer:Buffer.from('fixture')});
+  const files = doc.locator('input[type=file]:not([webkitdirectory])');
+  assert.equal(await doc.locator('a[href$="demo/edit"]').getAttribute('target'),'_blank');
+  await files.setInputFiles({name:'Остатки.xlsx',mimeType:'application/octet-stream',buffer:Buffer.from('fixture')});
   await doc.getByText('Остатки.xlsx').waitFor();
+  const download=page.waitForEvent('download');
+  await click('Остатки.xlsx');
+  assert.equal((await download).suggestedFilename(),'Остатки.xlsx');
+  await click('Продажи');
   assert.ok(await doc.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   if(process.env.DOCS_PREVIEW)await doc.screenshot({path:process.env.DOCS_PREVIEW+'/docs-'+width+'.png'});
   await doc.getByLabel('Действия — Отчёт WB').click();
@@ -78,7 +86,7 @@ module.exports=async function checkWorkspace(page,width){
   await doc.getByText('Только одна').waitFor();
   assert.equal(await doc.getByText('Только одна').count(),1);
   await page.evaluate(()=>window.failUpload=true);
-  await doc.locator('input[type=file]').setInputFiles({name:'Прервано.pdf',mimeType:'application/pdf',buffer:Buffer.from('fixture')});
+  await files.setInputFiles({name:'Прервано.pdf',mimeType:'application/pdf',buffer:Buffer.from('fixture')});
   await doc.locator('.doc-pending').waitFor();
   await click('Прервано.pdf');
   await modal.getByText('Убрать незавершённую загрузку').click();

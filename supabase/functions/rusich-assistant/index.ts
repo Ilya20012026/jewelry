@@ -180,7 +180,17 @@ async function readSource(a: Record<string,unknown>,owner:string) {
     if(result.truncated) return {error:"narrow_period"};
     rows=result.rows;
   } else rows=await db(source+"?"+q);
-  const safe=(r:any)=>project(source.startsWith("individual_order_")?{...r.payload,id:r.id}:r,sources[source]);
+  const articleLabels = source.startsWith("wb_") && sources[source].includes("nm_id")
+    ? await loadWbInternalArticles() : null;
+  const safe=(r:any)=>{
+    const result=project(source.startsWith("individual_order_")?{...r.payload,id:r.id}:r,sources[source]);
+    if (!articleLabels) return result;
+    delete result.vendor_code;
+    delete result.supplier_article;
+    delete result.article;
+    if (r.nm_id != null) result.internal_article=articleLabels.get(String(r.nm_id)) || null;
+    return result;
+  };
   // Filter only projected business fields. Never interpolate user input in PostgREST expressions.
   if(search) rows=rows.map(safe).filter(r=>Object.values(r).some(v=>v!=null&&
     (typeof v==="object"?JSON.stringify(v):String(v)).toLowerCase().replace(/ё/g,"е").includes(search)));
@@ -229,13 +239,20 @@ async function wbRanking(a: Record<string,unknown>) {
     if(offset>=50000) truncated=true;
   }
   const {rows:cards,truncated:cardTruncated}=await allRows("wb_cards",new URLSearchParams({select:"nm_id,vendor_code,title",order:"nm_id.asc"}));
-  const names=new Map(cards.map((r:Record<string,unknown>)=>[String(r.nm_id),r]));
+  const articles=internalArticles(cards, await articleProducts());
+  const names=new Map(cards.map((r:Record<string,unknown>)=>[String(r.nm_id),{
+    title:r.title, internal_article:articles.get(String(r.nm_id)) || null
+  }]));
   const metric=a.metric==="views"?"view_count":"open_count";
   const ranked=[...grouped].map(([nm_id,stats])=>({nm_id,...(names.get(nm_id) as object||{}),...stats}))
     .sort((x,y)=>Number(y[metric])-Number(x[metric])).slice(0,30);
   const {rows:stockRows}=await latestWbStock();
   const stocks=new Map<string,unknown>();
-  for(const r of stockRows) if(!stocks.has(String(r.nm_id))) stocks.set(String(r.nm_id),project(r,sources.wb_stocks));
+  for(const r of stockRows) if(!stocks.has(String(r.nm_id))) {
+    const stock=project(r,sources.wb_stocks);
+    delete stock.article;
+    stocks.set(String(r.nm_id),stock);
+  }
   return {from,to,metric,rows:ranked.map(r=>({...r,stock:stocks.get(String(r.nm_id))||null})),
     rows_read:offset,truncated:truncated||cardTruncated, note:"Открытия карточки и показы различаются. Остатки — последний доступный снимок, возможна задержка."};
 }
@@ -364,7 +381,7 @@ const tool=(name:string,description:string,properties:Record<string,unknown>,req
   type:"function",name,description,parameters:{type:"object",properties,required,additionalProperties:false},
 });
 // This list only authorizes opening a local preview. Execution requires the user's UI confirmation.
-const workspaceOperations=["supply","batch","card","message","sms","material_new","product_new","order_new","cycle_new","flask_new","employee_new","category_new","contractor_new","calendar_new","calendar_done","calendar_reopen","calendar_delete","board_new","board_rename","column_new","column_rename","card_move","card_edit","card_calendar","card_delete","column_delete","board_delete","folder_create","folder_add","folder_move","folder_remove","folder_edit","chat_new","chat_restore","chat_archive","chat_pin","chat_unpin","chat_open","participant_add","notifications_read","participant_remove","chat_clear","group_finish","receipt","manual","count","goods","opening_lot","lots","journal","minimum","stock_issue","batch_stage","order_finish","order_print","supply_box","supply_send","supply_receive_fbo","supply_finish","supply_import","supply_chat","employee_edit","contractor_edit","product_edit","cycle_edit","flask_edit","shift_employee","shift_hours","chat_people","chat_delete","video","import","conflicts","archive","checklist","download","jobs","sync","pull","wb_overview","wb_seo","wb_prices","wb_stocks","wb_report","product_delete","material_delete","batch_delete","supply_delete","contractor_delete","category_delete","archive_delete","employee_delete","local_clear"];
+const workspaceOperations=["supply","batch","card","message","sms","material_new","product_new","order_new","cycle_new","flask_new","employee_new","category_new","contractor_new","calendar_new","calendar_done","calendar_reopen","calendar_delete","board_new","board_rename","column_new","column_rename","card_move","card_edit","card_calendar","card_delete","column_delete","board_delete","folder_create","folder_add","folder_move","folder_remove","folder_edit","chat_new","chat_restore","chat_archive","chat_pin","chat_unpin","chat_open","participant_add","notifications_read","participant_remove","chat_clear","group_finish","receipt","manual","count","goods","opening_lot","lots","journal","minimum","stock_issue","batch_stage","order_finish","order_print","supply_box","supply_send","supply_receive_fbo","supply_finish","supply_import","supply_chat","employee_edit","contractor_edit","product_edit","cycle_edit","flask_edit","shift_employee","shift_hours","chat_people","chat_delete","video","import","conflicts","archive","checklist","download","jobs","sync","pull","wb_overview","wb_seo","wb_prices","wb_stocks","wb_report","office_sheets","finance_open","product_delete","material_delete","batch_delete","supply_delete","contractor_delete","category_delete","archive_delete","employee_delete","local_clear"];
 const tools=[
   tool("check_material_thresholds","Только для сырья и материалов РУСИЧЪ. Сопоставляет остаток с минимумом в карточке материала.",{},[]),
   tool("read_data","Чтение данных приложения. Доступные источники перечислены в описании системных данных.",{
@@ -478,6 +495,31 @@ function articleKey(s:string) {
   const letters:Record<string,string>={A:"А",B:"В",C:"С",E:"Е",H:"Н",K:"К",M:"М",O:"О",P:"Р",T:"Т",X:"Х",Y:"У"};
   return String(s||"").toUpperCase().replace(/[\s‑–—-]/g,"").replace(/[A-Z]/g,c=>letters[c]||c);
 }
+function articleProducts() {
+  return activeRows("products", new URLSearchParams({select:"id,article,wb_nm_id",order:"id.asc"}));
+}
+async function loadWbInternalArticles() {
+  const [catalog,products]=await Promise.all([
+    allRows("wb_cards",new URLSearchParams({select:"nm_id,vendor_code",order:"nm_id.asc"})),articleProducts()
+  ]);
+  return catalog.truncated ? new Map<string,string>() : internalArticles(catalog.rows,products);
+}
+function internalArticles(cards:any[], products:any[]) {
+  const counts=new Map<string,number>();
+  for (const card of cards) {
+    const code=articleKey(card.vendor_code);
+    if (code) counts.set(code,(counts.get(code)||0)+1);
+  }
+  const result=new Map<string,string>();
+  for (const card of cards) {
+    const id=String(card.nm_id), code=articleKey(card.vendor_code);
+    const linked=products.filter(product=>String(product.wb_nm_id??"")===id);
+    const sameCode=code&&counts.get(code)===1?products.filter(product=>articleKey(product.article)===code):[];
+    const match=linked.length===1?linked[0]:!linked.length&&sameCode.length===1&&!sameCode[0].wb_nm_id?sameCode[0]:null;
+    if (match?.article) result.set(id,match.article);
+  }
+  return result;
+}
 function report(answer:string,sources:string[],route:string) { return {answer,sources,route,proposals:[]}; }
 function shortList(lines:string[],limit=6) {
   return lines.slice(0,limit).map(s=>"• "+s).join("\n")+(lines.length>limit?"\nЕщё "+(lines.length-limit)+" в разделе.":"");
@@ -532,13 +574,14 @@ async function wbAnswer(q:string,previous:string,canReadProducts=true) {
   const sku=codes[0];
   const fbs=/\bfbs\b|фбс/.test(q),fbo=/\bfbo\b|фбо/.test(q);
   const wb=fbs||fbo||/\bwb\b|(?:^|\s)вб(?:\s|$|[?.,!])|вайлдбер|wildberries/.test(q);
-  const nm=q.match(/(?:^|\s|№)(\d{7,14})(?!\d)/)?.[1];
+  const nm=q.match(/(?:карточк[а-яё]*|артикул)\s+(?:wb\s+|вб\s+)?(?:№\s*)?(\d{5,14})(?![\d.-])/i)?.[1]
+    || q.match(/(?:^|\s|№)(\d{7,14})(?!\d)/)?.[1];
   const ads=/реклам/.test(q);
   const views=/показ(?:ов|ы|а|ах)(?:\s|[?.!,]|$)/.test(q)&&!ads;
   const opens=/открыва|открыти|открыли|переход.*карточ/.test(q);
   const sales=/продаж|заказ|выкуп|корзин|воронк|конверси/.test(q) || !!sku&&/^а (?:по )?\S+\s*\??$/.test(q)&&/продаж|заказ|выкуп/.test(previous);
   const stock=/остат|наличи|заканч|на складе|мало|исчерпа|остал[ои]|законч|распродан/.test(q)||((fbs||fbo)&&!sales&&!ads&&!opens);
-  if(!sku && !wb && !ads && !(opens&&/товар|карточ|артикул|чаще открыва/.test(q)) && !(/товар/.test(q)&&stock)) return null;
+  if(!sku && !nm && !wb && !ads && !(opens&&/товар|карточ|артикул|чаще открыва/.test(q)) && !(/товар/.test(q)&&stock)) return null;
   if(!sku && !nm && /артикул|[«"]/.test(q)) return null;
   const countCards=wb&&!sku&&!nm&&/сколько.*карточ/.test(q)&&!opens&&!views&&!sales&&!stock&&!ads;
   if(!opens&&!sales&&!stock&&!ads&&!views&&!countCards) return null;
@@ -554,19 +597,16 @@ async function wbAnswer(q:string,previous:string,canReadProducts=true) {
   const {rows:cards,truncated}=await allRows("wb_cards",new URLSearchParams({select:"nm_id,vendor_code",order:"nm_id.asc"}));
   if(truncated) throw Error("partial_data");
   if(countCards) return report("Загружено карточек WB — "+cards.length+".",["WB · Карточки товаров"],"analytics");
-  const products = canReadProducts ? await activeRows("products", new URLSearchParams({select:"id,article,wb_nm_id",order:"id.asc"})) : [];
-  const names = new Map(cards.map(card => {
-    const linked = products.filter(product => String(product.wb_nm_id ?? "") === String(card.nm_id));
-    const sameCode = products.filter(product => !product.wb_nm_id && articleKey(product.article) === articleKey(card.vendor_code));
-    const product = linked.length === 1 ? linked[0] : !linked.length && sameCode.length === 1 ? sameCode[0] : null;
-    return [String(card.nm_id), product?.article || card.vendor_code || String(card.nm_id)];
-  }));
+  const products = canReadProducts ? await articleProducts() : [];
+  const articles = internalArticles(cards, products);
+  const names = new Map(cards.map(card => [String(card.nm_id),
+    articles.get(String(card.nm_id)) || "Изделие не привязано (карточка № " + card.nm_id + ")"]));
   const internal = sku ? products.filter(product => articleKey(product.article) === sku) : [];
   if(internal.length > 1) return report("В РУСИЧЪ несколько изделий с этим артикулом. Уточните номер карточки WB.", ["РУСИЧЪ · Изделия"], "analytics");
   const linkedId = internal[0]?.wb_nm_id;
   const matches = nm || linkedId
     ? cards.filter(card => String(card.nm_id) === String(nm || linkedId))
-    : sku ? cards.filter(card => articleKey(card.vendor_code) === sku) : [];
+    : sku && internal.length === 1 ? cards.filter(card => articleKey(card.vendor_code) === sku) : [];
   if((sku||nm) && matches.length!==1) return report(matches.length?"Найдено несколько карточек. Уточните номер WB.":"Такого артикула нет в загруженных карточках WB. Проверьте код.",["WB · Карточки товаров"],"analytics");
   const id=sku||nm?String(matches[0].nm_id):undefined;
   const title=(id?names.get(id)+" · ":"")+"WB";
@@ -628,7 +668,7 @@ async function wbAnswer(q:string,previous:string,canReadProducts=true) {
     const rows=snapshot.rows.filter((r:any)=>!id || String(r.nm_id)===id);
     const valid=rows.filter((r:any)=>[r.fbs_quantity,r.fbo_quantity].every(n=>n!=null && Number.isFinite(+n)));
     const includeFbs=!fbo||fbs,includeFbo=!fbs||fbo;
-    const items=valid.map((r:any)=>({code:names.get(String(r.nm_id))||r.article||r.nm_id,n:(includeFbs?+r.fbs_quantity:0)+(includeFbo?+r.fbo_quantity:0)}));
+    const items=valid.map((r:any)=>({code:names.get(String(r.nm_id))||"Изделие не привязано (карточка № "+r.nm_id+")",n:(includeFbs?+r.fbs_quantity:0)+(includeFbo?+r.fbo_quantity:0)}));
     const missing=(id?1:new Set([...names.keys(),...rows.map((r:any)=>String(r.nm_id))]).size)-valid.length;
     const label="Остатки "+(includeFbs&&includeFbo?"FBS + FBO":includeFbs?"FBS":"FBO")+(snapshot.date?" на "+ruDate(snapshot.date):"");
     // Same default as the WB low-stock notification in rusich_ai_monitor.

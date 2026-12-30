@@ -87,6 +87,30 @@ async function dbDelete(key) {
   });
 }
 
+// Draft edits and acknowledgements share one IndexedDB write lock across tabs.
+async function updateDraftStore(owner, update) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE, 'readwrite');
+    const store = tx.objectStore(STORE);
+    const key = 'offline-drafts:' + owner;
+    let result, failure;
+    tx.oncomplete = () => resolve(result);
+    tx.onabort = () => reject(failure || tx.error || Error('Не удалось сохранить черновик'));
+    const request = store.get(key);
+    request.onsuccess = () => {
+      try {
+        const state = request.result || {};
+        result = update(state);
+        store.put(state,key);
+      } catch (error) {
+        failure = error;
+        tx.abort();
+      }
+    };
+  });
+}
+
 /* ---------- Публичные функции для приложения ---------- */
 
 /** Загружает объект data из IndexedDB (или null, если пусто) */
@@ -141,6 +165,16 @@ async function clearData() {
     await dbDelete('pre-v2');
     await dbDelete('before-import');
     await dbDelete('before-conflict');
+    await dbDelete('offline-access');
+    const db = await openDB();
+    await new Promise((resolve,reject)=>{
+      const tx=db.transaction(STORE,'readwrite');
+      const store=tx.objectStore(STORE);
+      const keys=store.getAllKeys(IDBKeyRange.bound('offline-drafts:','offline-drafts:\uffff'));
+      keys.onsuccess=()=>keys.result.forEach(key=>store.delete(key));
+      tx.oncomplete=resolve;
+      tx.onabort=()=>reject(tx.error||Error('Не удалось очистить черновики'));
+    });
     localRevision = 0;
   } finally { cacheClosed = false; }
 }

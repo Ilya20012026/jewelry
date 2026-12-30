@@ -14,6 +14,7 @@ internal sealed class RusichDesktop : Form
     private readonly NotifyIcon tray;
     private readonly Icon icon;
     private readonly bool smoke;
+    private readonly bool localSmoke;
     private bool exiting;
     private string lastChat;
     private DateTime lastAlertUtc;
@@ -24,14 +25,16 @@ internal sealed class RusichDesktop : Form
     {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        bool smoke = args.Length == 1 && args[0] == "--smoke";
-        Application.Run(new RusichDesktop(smoke));
+        bool localSmoke = args.Length == 1 && args[0] == "--smoke-local";
+        bool smoke = localSmoke || (args.Length == 1 && args[0] == "--smoke");
+        Application.Run(new RusichDesktop(smoke, localSmoke));
         return smoke ? smokeExitCode : 0;
     }
 
-    private RusichDesktop(bool smoke)
+    private RusichDesktop(bool smoke, bool localSmoke)
     {
         this.smoke = smoke;
+        this.localSmoke = localSmoke;
         Text = "РУСИЧЪ";
         MinimumSize = new Size(420, 540);
         Size = new Size(1250, 850);
@@ -77,7 +80,24 @@ internal sealed class RusichDesktop : Form
                 if (!smoke && popup.IsUserInitiated) LaunchExternal(popup.Uri);
             };
             core.WebMessageReceived += OnWebMessage;
-            if (smoke)
+            if (localSmoke)
+            {
+                core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
+                    CoreWebView2WebResourceRequestSourceKinds.All);
+                core.WebResourceRequested += (view, request) =>
+                {
+                    bool document = request.Request.Uri == AppAddress.AbsoluteUri;
+                    var body = document ? new MemoryStream(System.Text.Encoding.UTF8.GetBytes(
+                        "<!doctype html><script>window.chrome.webview.postMessage('chat:local-smoke')</script>")) : null;
+                    request.Response = environment.CreateWebResourceResponse(body, document ? 200 : 404,
+                        document ? "OK" : "Not Found", "Content-Type: text/html; charset=utf-8");
+                };
+                var timer = new Timer { Interval = 10000 };
+                timer.Tick += (senderTimer, timerArgs) => { exiting = true; Close(); };
+                FormClosed += (closedSender, closedArgs) => timer.Dispose();
+                timer.Start();
+            }
+            else if (smoke)
             {
                 core.NavigationCompleted += (view, navigation) =>
                 {
@@ -125,12 +145,19 @@ internal sealed class RusichDesktop : Form
 
     private void OnWebMessage(object sender, CoreWebView2WebMessageReceivedEventArgs message)
     {
-        if (smoke || !InScope(message.Source) || !InScope(web.CoreWebView2.Source) ||
+        if ((smoke && !localSmoke) || !InScope(message.Source) || !InScope(web.CoreWebView2.Source) ||
             (Visible && WindowState != FormWindowState.Minimized && ActiveForm == this)) return;
         string payload;
         try { payload = message.TryGetWebMessageAsString(); }
         catch (ArgumentException) { return; }
         if (payload == null || payload.Length > 108 || !Regex.IsMatch(payload, @"\Achat:[A-Za-z0-9_:\-]{1,100}\z")) return;
+        if (localSmoke)
+        {
+            smokeExitCode = payload == "chat:local-smoke" ? 0 : 1;
+            exiting = true;
+            Close();
+            return;
+        }
         lastChat = payload;
         if (DateTime.UtcNow - lastAlertUtc < TimeSpan.FromSeconds(4)) return;
         lastAlertUtc = DateTime.UtcNow;

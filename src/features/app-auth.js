@@ -64,6 +64,7 @@ async function requestRusichLogin(event) {
     if (!data?.access_token || !data?.refresh_token) throw new Error('SERVICE_UNAVAILABLE');
     const { error: sessionError } = await sb.auth.setSession({ access_token: data.access_token, refresh_token: data.refresh_token });
     if (sessionError) throw sessionError;
+    if (typeof offlineWorkspace!=='undefined') offlineWorkspace.lock();
     location.reload();
   } catch (error) {
     const text = String(error?.message || '');
@@ -99,6 +100,7 @@ async function restoreRusichAppSession() {
   }
   const authUser = sessionData?.session?.user;
   if (!authUser?.id) {
+    if (typeof offlineWorkspace!=='undefined') offlineWorkspace.lock();
     if (expired || callback.has('access_token')) setRusichLoginStatus('Ссылка уже использована или устарела. Введите логин и пароль. Если не успели их создать, попросите новое приглашение.', true);
     return false;
   }
@@ -111,12 +113,14 @@ async function restoreRusichAppSession() {
     return false;
   }
   if (!access?.active || !['owner', 'manager', 'employee'].includes(access.access_role)) {
+    if (typeof offlineWorkspace!=='undefined') offlineWorkspace.lock();
     await sb.auth.signOut();
     setRusichLoginStatus('Для этого аккаунта нет активного доступа. Попросите руководителя проверить приглашение.', true);
     return false;
   }
 
   if (!access.username) {
+    if (typeof offlineWorkspace!=='undefined') offlineWorkspace.lock();
     showRusichCredentialSetup();
     return false;
   }
@@ -149,6 +153,7 @@ async function restoreRusichAppSession() {
   }
   let employee = (data?.employees || []).find(item => String(item.id) === String(access.employee_id));
   if (!employee) {
+    if (typeof offlineWorkspace!=='undefined') offlineWorkspace.lock();
     await sb.auth.signOut();
     setRusichLoginStatus('Приглашение не связано с карточкой сотрудника. Руководителю нужно проверить доступ в разделе сотрудников.', true);
     return false;
@@ -165,6 +170,8 @@ async function restoreRusichAppSession() {
     authUserId: authUser.id,
   };
   window.__rusichAppAuthReady = true;
+  if (typeof offlineWorkspace!=='undefined')
+    await offlineWorkspace.verifyUser(window.__rusichAppUser).catch(()=>{});
   setRusichLoginStatus('');
   return true;
 }

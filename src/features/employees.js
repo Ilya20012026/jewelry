@@ -368,6 +368,7 @@ function showApp() {
   document.getElementById("app_main").style.display = "block";
   const user = getCurrentUser();
   applyRoleRestrictions(user);
+  if (typeof applyPersonalTheme === 'function') applyPersonalTheme();
 
 
   const nameEl = document.getElementById("current_user_name");
@@ -412,6 +413,8 @@ function showApp() {
 } // <-- ВОТ ЭТА СКОБКА ЗАКРЫВАЕТ ФУНКЦИЮ showApp
 
 function hideApp() {
+  document.querySelector('#personal_settings[open]')?.close();
+  delete document.documentElement.dataset.rusichTheme;
   if (typeof personalCalendar!=='undefined') personalCalendar.clear();
   document.querySelector('.message-editor[open]')?.close();
   if(typeof documentsHub!=="undefined") documentsHub.clear();
@@ -426,8 +429,13 @@ async function endRusichSession(localOnly = false) {
   const sb = await initCloud();
   if (!sb?.auth) throw Error('Служба входа недоступна');
   const outgoingEmployee = getCurrentUser()?.id;
+  if (window.RusichNative?.pushProvider?.() && typeof detachNativePush === 'function') {
+    try { await detachNativePush(outgoingEmployee); }
+    catch { /* The native receiver was disabled locally before the request. */ }
+  }
   const {error} = await sb.auth.signOut({scope:localOnly ? 'local' : 'global'});
   if (error) throw Error('Не удалось завершить сеанс. Проверьте подключение.');
+  if (typeof offlineWorkspace!=='undefined') offlineWorkspace.lock();
   window.__rusichAppAuthReady = false;
   window.__rusichAppUser = null;
   clearAuthSession();

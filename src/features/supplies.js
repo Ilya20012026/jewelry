@@ -31,7 +31,7 @@ function fbsBalances() {
       const physical = (data.stock || []).filter(row => match(row) && !fboPlannedLot(row)).reduce((n,r)=>n+Number(r.remaining),0);
       const planned = (data.batches || []).filter(b=>match(b) && !b.finished && !b.cancelled && b.stages?.production?.fulfillment !== 'fbo')
         .reduce((n,b)=>n+(Number(b.stages?.production?.target ?? b.qty)||0),0);
-      byProduct.set(key,{label:product?.article || s.wbArticle || '#' + s.wbOrderId,
+      byProduct.set(key,{label:product?.article || 'Изделие не привязано',
         physical,planned,reserved:0,free:physical,unmatched:id==null});
     }
     const row = byProduct.get(key);
@@ -42,8 +42,39 @@ function fbsBalances() {
 }
 
 function fbsAllows(rows, fulfillment) {
+  const allocations = Array.from(rows);
+  if (fulfillment === 'fbo') {
+    const plannedGroups = new Map();
+    for (const {stockItem} of allocations) {
+      const batch = data.batches?.find(row => String(row.id) === String(stockItem.batchId));
+      if (batch?.stages?.production?.fulfillment === 'fbo') {
+        plannedGroups.set(batch.groupId == null ? 'batch:' + batch.id : 'group:' + batch.groupId, batch);
+      }
+    }
+    for (const batch of plannedGroups.values()) {
+      const members = batch.groupId == null ? [batch] : data.batches.filter(row => String(row.groupId) === String(batch.groupId));
+      if (members.some(row => !row.finished || row.cancelled)) {
+        alert('Поставка ФБО готовится после полного выпуска задания, включая переделку брака.');
+        return false;
+      }
+      const memberIds = new Set(members.map(row => String(row.id)));
+      const lots = data.stock.filter(lot => memberIds.has(String(lot.batchId)) && Number(lot.remaining) > 0);
+      const alreadyShipped = (data.supplies || []).filter(s => s.fulfillment === 'fbo' && ['transit', 'done'].includes(s.status))
+        .flatMap(s => s.items || []);
+      const incomplete = members.some(row => {
+        const sameBatch = id => String(id) === String(row.id);
+        const dispatched = alreadyShipped.filter(item => sameBatch(item.batchId)).reduce((sum, item) => sum + Number(item.qty), 0);
+        const selected = allocations.filter(({stockItem}) => sameBatch(stockItem.batchId)).reduce((sum, item) => sum + item.qty, 0);
+        return selected + dispatched < Number(row.stages?.production?.target ?? row.qty);
+      });
+      if (incomplete || lots.some(lot => !allocations.some(({stockItem, qty}) => String(stockItem.id) === String(lot.id) && qty === Number(lot.remaining)))) {
+        alert('Добавьте в поставку ФБО все оставшиеся изделия из этого производственного задания.');
+        return false;
+      }
+    }
+  }
   const balances = fbsBalances();
-  for (const {stockItem,qty} of rows) {
+  for (const {stockItem,qty} of allocations) {
     if (fboPlannedLot(stockItem)) {
       if (fulfillment !== 'fbo') {
         alert('Эта партия изготовлена для поставки ФБО.');
@@ -317,6 +348,7 @@ function updateSupplyDelivery(original,date,carrierId,arrival,freight){
   const delivery=supplyTransport(date,sameCarrier?'':carrierId,arrival,freight);
   // Preserve the original contact even if the directory entry changed or disappeared.
   if(sameCarrier)for(const key of ['carrier_id','carrier_name','carrier_phone','carrier_contact'])delivery[key]=s[key]??null;
+  if (s.fulfillment === 'fbo' && !delivery.carrier_id) throw Error('Выберите перевозчика для ФБО.');
   const updatedAt=new Date().toISOString();
   const task=(data.tasks||[]).find(t=>String(t.supplyId)===String(s.id)&&t.type==='supply_task');
   if(task){
@@ -731,7 +763,7 @@ function renderSupplies() {
                 <option value="" ${!item.stockId ? 'selected' : ''}>Выберите партию</option>
                 ${fbsLots(s).map(row => `<option value="${escapeHtml(row.id)}" ${String(row.id) === String(item.stockId) ? 'selected' : ''}>${escapeHtml(RusichAccounting.lotLabel(data,row))} · ${escapeHtml(row.batchId || '—')} · ${escapeHtml(row.remaining)} шт</option>`).join('')}
               </select></label>`).join('') : ''}
-            ${s.wbOrderId ? `<div style="font-size:12px;color:#444;margin-bottom:8px;"><b>${s.status==='review'?'Проверьте отказ или возврат. ':s.status==='transit'?'В доставке · проверьте передачу. ':''}Заказ WB:</b> #${escapeHtml(s.wbOrderId)} · ${s.wbArticle ? `артикул ${escapeHtml(s.wbArticle)} · ` : ''}${(+s.wbPrice || 0).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2})} ${String(s.wbCurrencyCode || 643)==='643'?'₽':`(валюта ${escapeHtml(s.wbCurrencyCode)})`}${s.items?.some(i => !i.stockId) ? ' · <b style="color:#c53030">Выберите партию или дождитесь выпуска</b>' : ''}</div>` : ''}
+            ${s.wbOrderId ? `<div style="font-size:12px;color:#444;margin-bottom:8px;"><b>${s.status==='review'?'Проверьте отказ или возврат. ':s.status==='transit'?'В доставке · проверьте передачу. ':''}Заказ WB:</b> #${escapeHtml(s.wbOrderId)} · ${escapeHtml((data.products || []).find(product => String(product.id) === String(fbsProductId(s)))?.article || 'Изделие не привязано')} · ${(+s.wbPrice || 0).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2})} ${String(s.wbCurrencyCode || 643)==='643'?'₽':`(валюта ${escapeHtml(s.wbCurrencyCode)})`}${s.items?.some(i => !i.stockId) ? ' · <b style="color:#c53030">Выберите партию или дождитесь выпуска</b>' : ''}</div>` : ''}
             ${s.pdfUrl ? `<a href="${s.pdfUrl}" target="_blank" style="font-size:12px; color:#2b6cb0;">📎 Скачать PDF</a>` : ''}
           </div>
           <div style="display:flex; gap:6px; flex-wrap:wrap;">

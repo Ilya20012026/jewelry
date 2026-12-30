@@ -545,6 +545,8 @@ function planSync(local, cloud, markers, downloadOnly) {
 let syncTail = Promise.resolve();
 function queueSync(local, downloadOnly = false) {
   const job = syncTail.then(() => {
+    if (typeof offlineWorkspace!=='undefined' && offlineWorkspace.restricted())
+      throw Error('Нет связи с сервером. Сохраните изменения как черновик.');
     if (typeof data !== 'undefined' && data !== local) throw Error('Локальные данные уже заменены.');
     return reconcile(local,downloadOnly);
   });

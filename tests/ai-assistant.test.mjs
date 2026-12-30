@@ -71,6 +71,16 @@ test('Ассистент использует внутренний артику�
   assert.doesNotMatch(result.answer, /WB-456/);
 });
 
+test('Одинаковый код двух карточек WB не подтверждает внутренний артикул', async () => {
+  const result = await askDirect('Сколько на ФБС по карточке WB 15789 на 18.12.2026?', {
+    products: [{ id: 'p', article: 'К-020' }],
+    wb_cards: [{ nm_id: 15789, vendor_code: 'K-020' }, { nm_id: 16789, vendor_code: 'К-020' }],
+    wb_stocks: [{ nm_id: 15789, date: '2026-12-18', fbs_quantity: 9, fbo_quantity: 0 }]
+  });
+  assert.match(result.answer, /Изделие не привязано.*15789/);
+  assert.match(result.answer, /9/);
+});
+
 test('Определение заказа и выкупа не подменяется отчётом по продажам',async()=>{
   const r=await askDirect('В чём разница между заказом и выкупом на WB? Объясни одним коротким предложением без цифр.',{});
   assert.match(r.answer,/оформил покупку.*получил/);
@@ -90,7 +100,7 @@ test('Открытые поставки и неполное покрытие WB'
 });
 test('Открытия и остатки используют разные выборки WB, в том числе товары без открытий',async()=>{
   const r=await askDirect('Какие товары чаще открывали в этом месяце и какие заканчиваются?',{
-    wb_cards:[{nm_id:1,vendor_code:'К-002'},{nm_id:2,vendor_code:'П-002'},{nm_id:3,vendor_code:'А-003'}],
+    products:[{id:'p1',article:'К-002',wb_nm_id:1},{id:'p2',article:'П-002',wb_nm_id:2}], wb_cards:[{nm_id:1,vendor_code:'К-002'},{nm_id:2,vendor_code:'П-002'},{nm_id:3,vendor_code:'А-003'}],
     wb_funnel:[{nm_id:1,date:'2026-12-01',open_count:300},{nm_id:1,date:'2026-12-02',open_count:15}],
     wb_stocks:[{date:'2026-12-19',nm_id:1,fbs_quantity:12,fbo_quantity:2},{date:'2026-12-19',nm_id:2,fbs_quantity:2,fbo_quantity:0}]
   });
@@ -104,7 +114,7 @@ test('Открытия и остатки используют разные вы�
 test('Артикул в двух алфавитах, без подмены заказов выкупами и с сохранением периода',async()=>{
   for(const code of ['к-002','K‑002']) {
     const r=await askDirect('дай простое пояснение по продажам '+code,{
-      wb_cards:[{nm_id:1,vendor_code:'К-002'},{nm_id:2,vendor_code:'П-002'}],
+      products:[{id:'p1',article:'К-002',wb_nm_id:1},{id:'p2',article:'П-002',wb_nm_id:2}], wb_cards:[{nm_id:1,vendor_code:'К-002'},{nm_id:2,vendor_code:'П-002'}],
       wb_funnel:params=>params.get('nm_id')==='eq.1' && params.getAll('date').join(',')==='gte.2026-12-01,lte.2026-12-19'?
         [{date:'2026-12-01',nm_id:1,open_count:315,cart_count:18,order_count:3,buyout_count:1,cancel_count:1}]:[]
     },[{role:'user',content:'Какие товары открывали с 01.12.2026 по 19.12.2026?'}]);
@@ -156,12 +166,12 @@ test('WB различает итог открытий, сумму заказов
   assert.match(sum.answer,/Сумма заказов — 210/);
   const opens=await askDirect('Сколько всего открытий на WB за 01.12.2026–10.12.2026?',fixture);
   assert.match(opens.answer,/Открытий 16/);
-  const follow=await askDirect('А за вчера?',{wb_cards,wb_funnel:p=>p.get('nm_id')==='eq.1234567890'?[{nm_id:'1234567890',order_count:2,buyout_count:0,cancel_count:0}]:[]},
+  const follow=await askDirect('А за вчера?',{wb_cards,products:[{id:'p',article:'К-020',wb_nm_id:'1234567890'}],wb_funnel:p=>p.get('nm_id')==='eq.1234567890'?[{nm_id:'1234567890',order_count:2,buyout_count:0,cancel_count:0}]:[]},
     [{role:'user',content:'Сколько заказов по К-020?'}]);
   assert.match(follow.answer,/К-020[\s\S]+Заказов 2/);
 });
 test('WB остатки на дату и FBS учитываются по отдельности',async()=>{
-  const result=await askDirect('Сколько на ФБС К-020 на 18.12.2026?',{wb_cards:[{nm_id:1,vendor_code:'К-020'}],
+  const result=await askDirect('Сколько на ФБС К-020 на 18.12.2026?',{products:[{id:'p',article:'К-020',wb_nm_id:1}],wb_cards:[{nm_id:1,vendor_code:'К-020'}],
     wb_stocks:p=>p.get('date')==='eq.2026-12-18'?[{date:'2026-12-18',nm_id:1,fbs_quantity:4,fbo_quantity:11}]:[]});
   assert.match(result.answer,/FBS на 18.12.2026 — 4 шт/);
 });
@@ -387,6 +397,26 @@ test('chat only sends projected source fields to OpenAI', async () => {
     const requests = calls.filter(c => c.url.includes('api.openai.com'));
     assert.equal(requests.length, 2);
     assert.ok(!JSON.stringify(requests).includes('secret-pin'));
+  } finally { globalThis.fetch = originalFetch; }
+});
+test('Общий поиск WB отдаёт модели внутренний артикул', async () => {
+  try {
+    let round = 0;
+    const calls = mockServer('owner', url => {
+      if (url.includes('rusich_ai_allow_call')) return json(true);
+      if (url.includes('/wb_cards?')) return json([{ nm_id: 123, vendor_code: 'EXTERNAL-991' }]);
+      if (url.includes('/products?')) return json([{ id: 'p', article: 'К-020', wb_nm_id: 123 }]);
+      if (url.includes('/deleted?')) return json([]);
+      if (url.includes('api.openai.com')) {
+        return json(++round === 1 ? { output: [{ type: 'function_call', call_id: 'article', name: 'read_data',
+          arguments: JSON.stringify({ source: 'wb_cards', query: 'К-020', limit: 10 }) }] }
+          : { output: [{ type: 'message', content: [{ type: 'output_text', text: 'Готово' }] }] });
+      }
+    });
+    assert.equal((await (await invoke({ action: 'chat', question: 'Расскажи о карточке' })).json()).answer, 'Готово');
+    const request = JSON.stringify(calls.filter(c => c.url.includes('api.openai.com')));
+    assert.match(request, /internal_article.*К-020/);
+    assert.doesNotMatch(request, /EXTERNAL-991/);
   } finally { globalThis.fetch = originalFetch; }
 });
 test('Cloudflare Workers AI uses its account endpoint and keeps app data server-side', async () => {

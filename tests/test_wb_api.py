@@ -368,6 +368,8 @@ class WildberriesSyncTests(unittest.TestCase):
             "rrdId": 9007199254740993, "reportId": 101, "nmId": 123456789, "vendorCode": "K-15",
             "title": "Кольцо", "docTypeName": "Продажа", "quantity": 1,
             "retailAmount": "100", "forPay": "80", "penalty": "2", "rrDate": "2024-01-29",
+            "vw": "15.442", "vwNds": "3.09", "reportType": 2, "currency": "RUB",
+            "sellerOperName": "Продажа", "giId": 501, "orderId": 8567,
             "srid": "must-not-be-saved", "tin": "must-not-be-saved",
         }])
         with patch.object(wb_api, "SUPABASE_SERVICE_ROLE_KEY", "private"), \
@@ -382,6 +384,11 @@ class WildberriesSyncTests(unittest.TestCase):
         saved = supabase.tables["wb_finance_details"].rows[0]
         self.assertEqual(saved["rrd_id"], "9007199254740993")
         self.assertNotIn("srid", saved)
+        self.assertEqual(saved["wb_order_key"], wb_api._wb_order_digest("must-not-be-saved"))
+        self.assertEqual(saved["wb_gi_id"], "501")
+        self.assertEqual(saved["wb_report_type"], 2)
+        self.assertEqual(saved["wb_assembly_id"], "8567")
+        self.assertEqual(saved["wb_reward"], 15.442)
         self.assertNotIn("tin", saved)
         self.assertEqual(saved["sale_date"], "2024-01-29")
         self.assertNotIn("rrDt", post.call_args_list[1].kwargs["json"]["fields"])

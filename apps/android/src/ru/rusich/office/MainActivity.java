@@ -18,19 +18,22 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebMessage;
 import android.webkit.WebMessagePort;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebResourceError;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 
 public final class MainActivity extends Activity {
     public interface PushProvider {
+        default String provider() { return "rustore"; }
         void requestToken(java.util.function.Consumer<String> reply);
         void setLinked(boolean linked);
         boolean isLinked();
     }
 
-    private static final String SITE = "https://ilya20012026.github.io/jewelry/";
-    private static final Uri ORIGIN = Uri.parse("https://ilya20012026.github.io");
+    private Uri site = Uri.parse("https://ilya20012026.github.io/jewelry/");
+    private Uri origin;
     private static final String CHANNEL = "rusich-chats";
     private static final int PICK_FILE = 31, MEDIA = 32, NOTIFICATIONS = 33;
     private WebView web;
@@ -39,9 +42,20 @@ public final class MainActivity extends Activity {
     private PermissionRequest media;
     private String pendingChat;
     private boolean foreground;
+    private boolean bundledWorkspace;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        try {
+            Bundle metadata = getPackageManager().getApplicationInfo(getPackageName(), PackageManager.GET_META_DATA).metaData;
+            if (metadata != null && metadata.containsKey("ru.rusich.office.test_site")) {
+                site = Uri.parse(metadata.getString("ru.rusich.office.test_site"));
+                bundledWorkspace = metadata.getBoolean("ru.rusich.office.bundled_workspace");
+            }
+        } catch (PackageManager.NameNotFoundException error) {
+            throw new IllegalStateException("Cannot read app configuration", error);
+        }
+        origin = new Uri.Builder().scheme(site.getScheme()).authority(site.getAuthority()).build();
         NotificationManager notifications = getSystemService(NotificationManager.class);
         notifications.createNotificationChannel(new NotificationChannel(CHANNEL, "Рабочие чаты", NotificationManager.IMPORTANCE_DEFAULT));
         web = new WebView(this);
@@ -64,6 +78,10 @@ public final class MainActivity extends Activity {
         web.getSettings().setSupportMultipleWindows(false);
         web.getSettings().setMixedContentMode(android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         web.setWebViewClient(new WebViewClient() {
+            @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                if (!bundledWorkspace || !inScope(request.getUrl())) return null;
+                return workspaceAsset(request.getUrl());
+            }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 if (!request.isForMainFrame() || inScope(request.getUrl())) return false;
                 if (request.hasGesture() && "https".equals(request.getUrl().getScheme())) openBrowser(request.getUrl());
@@ -72,6 +90,9 @@ public final class MainActivity extends Activity {
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) { closePort(); }
             @Override public void onPageFinished(WebView view, String url) {
                 if (inScope(Uri.parse(url))) connect();
+            }
+            @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request.isForMainFrame()) showStartupError("Не удалось открыть РУСИЧЪ. Проверьте подключение и повторите.");
             }
         });
         web.setWebChromeClient(new WebChromeClient() {
@@ -92,13 +113,67 @@ public final class MainActivity extends Activity {
         });
         setContentView(web);
         readIntent(getIntent());
-        if (state == null || web.restoreState(state) == null) web.loadUrl(SITE);
+        if (bundledWorkspace || state == null || web.restoreState(state) == null) openWorkspace();
+    }
+
+    private void openWorkspace() {
+        if (!bundledWorkspace) {
+            web.loadUrl(site.toString());
+            return;
+        }
+        try (java.io.InputStream input = getAssets().open("workspace/index.html");
+             java.io.ByteArrayOutputStream html = new java.io.ByteArrayOutputStream()) {
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = input.read(buffer)) != -1) html.write(buffer, 0, count);
+            web.loadDataWithBaseURL(site.toString(), html.toString("UTF-8"), "text/html", "UTF-8", site.toString());
+        } catch (java.io.IOException error) {
+            showStartupError("Не удалось прочитать встроенный интерфейс РУСИЧЪ.");
+        }
+    }
+
+    private void showStartupError(String message) {
+        android.widget.LinearLayout panel = new android.widget.LinearLayout(this);
+        panel.setOrientation(android.widget.LinearLayout.VERTICAL);
+        panel.setGravity(android.view.Gravity.CENTER);
+        int padding = Math.round(24 * getResources().getDisplayMetrics().density);
+        panel.setPadding(padding, padding, padding, padding);
+        android.widget.TextView status = new android.widget.TextView(this);
+        status.setText(message);
+        panel.addView(status);
+        android.widget.Button retry = new android.widget.Button(this);
+        retry.setText("Повторить");
+        retry.setOnClickListener(view -> {
+            setContentView(web);
+            openWorkspace();
+        });
+        panel.addView(retry);
+        setContentView(panel);
+    }
+
+    private WebResourceResponse workspaceAsset(Uri target) {
+        String path = target.getPath().substring(site.getPath().length());
+        if (path.isEmpty()) path = "index.html";
+        if (!path.matches("[A-Za-z0-9_./-]+") || path.startsWith("/") || path.contains("..")) {
+            return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found",
+                java.util.Collections.emptyMap(), null);
+        }
+        String mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(
+            android.webkit.MimeTypeMap.getFileExtensionFromUrl(path));
+        if (path.endsWith(".js")) mime = "application/javascript";
+        try {
+            return new WebResourceResponse(mime == null ? "application/octet-stream" : mime, "UTF-8",
+                getAssets().open("workspace/" + path));
+        } catch (java.io.IOException error) {
+            return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found",
+                java.util.Collections.emptyMap(), null);
+        }
     }
 
     private boolean inScope(Uri uri) {
-        return uri != null && "https".equals(uri.getScheme()) && ORIGIN.getHost().equals(uri.getHost())
+        return uri != null && "https".equals(uri.getScheme()) && origin.getHost().equals(uri.getHost())
             && (uri.getPort() == -1 || uri.getPort() == 443) && uri.getUserInfo() == null
-            && uri.getPath() != null && uri.getPath().startsWith("/jewelry/");
+            && uri.getPath() != null && uri.getPath().startsWith(site.getPath());
     }
 
     private void connect() {
@@ -110,22 +185,24 @@ public final class MainActivity extends Activity {
                 if (endpoint != port || !inScope(Uri.parse(web.getUrl()))) return;
                 String value = message.getData();
                 if ("ready".equals(value)) {
-                    if (getApplication() instanceof PushProvider) port.postMessage(new WebMessage("rustore-available"));
+                    if (getApplication() instanceof PushProvider) {
+                        port.postMessage(new WebMessage("native-push:" + ((PushProvider) getApplication()).provider()));
+                    }
                     sendNotificationState(); sendPendingChat();
                 }
                 else if ("request-notifications".equals(value) && foreground) requestNotificationAccess();
                 else if ("test-notification".equals(value) && foreground) showNotification(null);
-                else if ("rustore-register".equals(value) && foreground) requestPushToken();
-                else if ("rustore-linked".equals(value) || "rustore-unlink".equals(value)) {
+                else if ("native-push-register".equals(value) && foreground) requestPushToken();
+                else if ("native-push-linked".equals(value) || "native-push-unlink".equals(value)) {
                     if (getApplication() instanceof PushProvider)
-                        ((PushProvider) getApplication()).setLinked("rustore-linked".equals(value));
+                        ((PushProvider) getApplication()).setLinked("native-push-linked".equals(value));
                 }
                 else if (validRoute(value) && !foreground &&
                     (!(getApplication() instanceof PushProvider) || !((PushProvider) getApplication()).isLinked())) showNotification(value);
             }
         });
         // Pass a port only to the Rusich origin. Other frames receive no native bridge.
-        web.postWebMessage(new WebMessage("rusich-android", new WebMessagePort[]{pair[1]}), ORIGIN);
+        web.postWebMessage(new WebMessage("rusich-android", new WebMessagePort[]{pair[1]}), origin);
     }
 
     private void requestPushToken() {
@@ -134,13 +211,13 @@ public final class MainActivity extends Activity {
         final WebMessagePort endpoint = port;
         ((PushProvider) getApplication()).requestToken(token -> runOnUiThread(() -> {
             if (endpoint != port || port == null || !inScope(Uri.parse(web.getUrl()))) return;
-            if (token == null) { endpoint.postMessage(new WebMessage("rustore-unavailable")); return; }
+            if (token == null) { endpoint.postMessage(new WebMessage("native-push-unavailable")); return; }
             String device = getPreferences(MODE_PRIVATE).getString("rustore-device", "");
             if (device.isEmpty()) {
                 device = java.util.UUID.randomUUID().toString();
                 getPreferences(MODE_PRIVATE).edit().putString("rustore-device", device).apply();
             }
-            endpoint.postMessage(new WebMessage("rustore-device:" + device + ":" + token));
+            endpoint.postMessage(new WebMessage("native-push-device:" + device + ":" + token));
         }));
     }
 
@@ -187,7 +264,7 @@ public final class MainActivity extends Activity {
 
     private void askMedia(PermissionRequest request) {
         Uri origin = request.getOrigin();
-        if (!"https".equals(origin.getScheme()) || !ORIGIN.getHost().equals(origin.getHost()) ||
+        if (!"https".equals(origin.getScheme()) || !this.origin.getHost().equals(origin.getHost()) ||
             (origin.getPort() != -1 && origin.getPort() != 443) || !foreground) { request.deny(); return; }
         java.util.Set<String> toAsk = new java.util.LinkedHashSet<>();
         for (String resource : request.getResources()) {

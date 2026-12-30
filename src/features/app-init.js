@@ -3,6 +3,7 @@ async function initApp() {
     // Shift prompt decisions wait until the first cloud sync has had a chance
     // to confirm whether today's shift already exists on another device.
     window.__shiftPromptSyncState = 'pending';
+    if (typeof offlineWorkspace!=='undefined' && await offlineWorkspace.beforeInit()) return;
     let loaded = await migrateFromLocalStorage();
     if (!loaded) loaded = await loadData();
     data = loaded || JSON.parse(JSON.stringify(EMPTY_DATA));
@@ -22,6 +23,8 @@ async function initApp() {
     // Only schedule production from a successfully synchronized calendar.
     const afterSync = d => {
       data = d;
+      if (typeof offlineWorkspace!=='undefined')
+        void offlineWorkspace.remember(d,getCurrentUser()).catch(()=>{});
       renderAll();
       if(_currentChatId)renderChatMessages(_currentChatId);
       if (getCurrentUser()) checkScheduledTasks();

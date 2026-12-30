@@ -4,6 +4,57 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const { stripTypeScriptTypes } = require('node:module');
 
+test('FCM sends a queued chat notification without exposing its contents', async () => {
+  const code = stripTypeScriptTypes(fs.readFileSync('supabase/functions/rusich-push/index.ts', 'utf8').replace(/^import .*$/gm, ''));
+  const environment = {
+    SUPABASE_URL: 'https://db.test',
+    RUSICH_FCM_PROJECT_ID: 'rusich-push-pilot',
+    RUSICH_FCM_PILOT_EMPLOYEE: 'recipient',
+    RUSICH_FCM_SERVICE_ACCOUNT: JSON.stringify({
+      project_id: 'rusich-push-pilot', client_email: 'push@test.invalid', private_key: 'unused in mock',
+    }),
+  };
+  let handle, deleted, sent;
+  vm.runInNewContext(code, {
+    Response, AbortSignal,
+    Deno: {env:{get:key=>environment[key]}, serve:callback=>{handle=callback}},
+    GoogleAuth: class { async getAccessToken() { return 'mock-access'; } },
+    webpush: {setVapidDetails(){}},
+    fetch: async (target, options) => {
+      if (target.startsWith('https://fcm.googleapis.com/')) {
+        assert.equal(target, 'https://fcm.googleapis.com/v1/projects/rusich-push-pilot/messages:send');
+        assert.equal(options.headers.Authorization, 'Bearer mock-access');
+        assert.doesNotMatch(options.body, /private chat contents/);
+        sent = JSON.parse(options.body).message;
+        return Response.json({name:'accepted'});
+      }
+      if (target.includes('rusich_push_config?')) return Response.json([{dispatch_secret:'test-dispatch'}]);
+      if (target.includes('rusich_push_claim')) return Response.json([{
+        id:1, employee_id:'recipient', payload:{title:'private chat contents', link:'chat:team-004'},
+      }]);
+      if (target.includes('rusich_push_subscriptions?')) return Response.json([]);
+      if (target.includes('rusich_native_push_recipients')) {
+        assert.equal(JSON.parse(options.body).p_employee, 'recipient');
+        return Response.json([{id:'device-one',token:'fcm-test-token'}]);
+      }
+      if (target.includes('rusich_push_queue?id=eq.1')) {
+        deleted = options.method === 'DELETE';
+        return Response.json([]);
+      }
+      throw Error('unexpected path');
+    },
+  });
+  const response = await handle(new Request('https://test.local/', {
+    method:'POST', headers:{'x-rusich-dispatch':'test-dispatch'}, body:JSON.stringify({action:'dispatch'}),
+  }));
+  assert.equal(response.status, 200);
+  assert.equal(sent.token, 'fcm-test-token');
+  assert.equal(sent.data.route, 'chat:team-004');
+  assert.equal(sent.data.kind, 'notification');
+  assert.equal(sent.notification, undefined);
+  assert.equal(deleted, true);
+});
+
 test('push validates session and employee before registering, testing or revoking a device', {skip: !stripTypeScriptTypes}, async () => {
   const code = stripTypeScriptTypes(fs.readFileSync('supabase/functions/rusich-push/index.ts', 'utf8').replace(/^import .*$/gm, ''));
   let handle, registered, expired = false, active = true;

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'jewelry-v94';
+const CACHE_NAME = 'jewelry-v98';
 const FILES_TO_CACHE = [
   './',
   './index.html',
@@ -22,6 +22,8 @@ const FILES_TO_CACHE = [
   './src/domain/accounting.js',
   './src/domain/wb-ledger.js',
   './src/features/core.js',
+  './src/features/offline-drafts.js',
+  './src/features/offline-workspace.js',
   './src/features/app-auth.js',
   './src/features/calendar.js',
   './src/features/personal-calendar.js',
@@ -30,6 +32,7 @@ const FILES_TO_CACHE = [
   './src/features/chats.js',
   './src/features/message-editor.js',
   './src/features/mobile-push.js',
+  './src/features/personal-settings.js',
   './src/features/assistant-operations.js',
   './src/features/ai-assistant.js',
   './src/features/live-video.js',
@@ -55,8 +58,6 @@ const FILES_TO_CACHE = [
   './src/features/marketplace-details.js',
   './src/features/supplies.js',
   './src/features/finance-periods.js',
-  './src/features/office-sheets.js',
-  './src/features/office-xlsx-worker.js',
   './src/vendor/sheetjs-0.20.3/xlsx.mini.min.js',
   './src/features/shift-actions.js',
   './src/features/startup.js',
@@ -143,6 +144,9 @@ self.addEventListener('fetch', event => {
   if (url.pathname === new URL('./refresh.html', self.registration.scope).pathname) return;
   // Use one version of the app shell for installed shortcuts and notification links.
   const root = new URL(self.registration.scope);
+  if (!url.pathname.startsWith(root.pathname)) return;
+  // Keep API responses out of Cache Storage even with a same-origin gateway.
+  if (/^(auth|rest|realtime|storage|functions)\/v1(?:\/|$)/.test(url.pathname.slice(root.pathname.length))) return;
   if (event.request.mode === 'navigate' && (url.pathname === root.pathname || url.pathname === root.pathname + 'index.html')) {
     event.respondWith(caches.match('./index.html', {cacheName:CACHE_NAME}).then(page=>page || fetch(event.request)));
     return;

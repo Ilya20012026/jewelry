@@ -10,12 +10,14 @@ function setup(permission = 'default', supported = true) {
     }]));
   const notification = { permission, requestPermission: async () => 'granted' };
   const navigator = supported ? { serviceWorker: { addEventListener() {} } } : {};
-  const window = { isSecureContext: true, ...(supported ? { PushManager: {}, Notification: notification } : {}) };
+  const nativeEvents = new Map();
+  const window = { isSecureContext: true, addEventListener: (name, handler) => nativeEvents.set(name, handler),
+    ...(supported ? { PushManager: {}, Notification: notification } : {}) };
   const context = vm.createContext({ window, navigator, Notification: notification, SUPABASE_URL: 'https://db.example.test',
     document: { getElementById: id => elements[id] },
     localStorage: { getItem: () => null }, getCurrentUser: () => ({ id: 'employee' }), console });
   vm.runInContext(source, context);
-  return { context, elements };
+  return { context, elements, nativeEvents };
 }
 test('bell immediately opens settings and closing clears PIN', () => {
   const { context, elements } = setup();
@@ -35,7 +37,7 @@ test('blocked and unsupported push show an actionable explanation', () => {
   }
 });
 function browser(permission='granted') {
-  const {context,elements} = setup(permission);
+  const {context,elements,nativeEvents} = setup(permission);
   const calls = [], values = new Map(), responses = [];
   let subscription = null;
   const manager = {
@@ -57,8 +59,37 @@ function browser(permission='granted') {
       return responses.shift() || Response.json({ok:true});
     }
   });
-  return {context,elements,manager,calls,responses};
+  return {context,elements,manager,calls,responses,nativeEvents};
 }
+test('native enrollment ignores duplicate token callbacks and unregisters a pending binding on logout', async () => {
+  const { context, nativeEvents } = browser();
+  const commands = [];
+  const requests = [];
+  let acceptRegistration;
+  context.window.RusichNative = {
+    platform: () => 'Android',
+    pushProvider: () => 'fcm',
+    permission: () => 'granted',
+    send: command => commands.push(command),
+  };
+  context.rusichPushRequest = async request => {
+    requests.push(request.action);
+    if (request.action === 'native_subscribe') {
+      await new Promise(resolve => { acceptRegistration = resolve; });
+    }
+  };
+  await context.saveRusichPush();
+  const device = {detail:'native-push-device:af189780-f527-46c5-9168-a3ab08003df4:token'};
+  const receive = nativeEvents.get('rusich-native-push-device');
+  const pending = receive(device);
+  await receive(device);
+  const detach = context.detachNativePush('employee');
+  acceptRegistration();
+  await Promise.all([pending, detach]);
+  assert.deepEqual(requests, ['native_subscribe', 'native_unsubscribe']);
+  assert.deepEqual(commands, ['native-push-register', 'native-push-unlink']);
+  assert.equal(context.readNativePushBinding(), null);
+});
 test('a browser without page Notification can ask via worker and verifies grant before linking',async()=>{
   const {context,manager,calls,elements}=browser();
   delete context.Notification;
