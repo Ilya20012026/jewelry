@@ -2,7 +2,7 @@
 module.exports = async function workflowActions() {
   const check = (v, reason) => { if (!v) throw Error(reason); };
   const el = id => document.getElementById(id);
-  const file = name => ({files:[new File(['test'],name)], value:''});
+  const file = (name,type='') => ({files:[new File(['test'],name,{type})], value:''});
   const cloud = await fixtureCloud();
   window.queueSync = async()=>({ok:true});
   window.initCloud = async()=>({...cloud,storage:{from:()=>({
@@ -189,7 +189,7 @@ module.exports = async function workflowActions() {
   const b=data.batches.at(-1);
   toggleGroupCollapsed(b.groupId);toggleGroupCollapsed(b.groupId);
   finishGroup(b.groupId);check(!b.finished,'early finish');
-  await uploadStagePhoto(b.id,1,file('wax.jpg'));
+  await uploadStagePhoto(b.id,1,file('wax.jpg','image/jpeg'));
   el('s1_'+b.id).value=2;completeStage1(b.id);
   await deleteBatch(b.id);await deleteGroup(b.groupId);
   check(data.batches.includes(b) && b.photoWax,'started batch removed');
@@ -197,6 +197,7 @@ module.exports = async function workflowActions() {
   el('s2_opoka_'+b.id).value=flask.id;chooseFlask(b.id);completeStage2(b.id);
   el('s3_'+b.id).value=cycle.id;completeStage3(b.id);
   el('s4_mat_metal_'+b.id).value='mat-test';calcTheoreticalMetal(b.id);
+  await uploadStagePhoto(b.id,4,file('casting.jpg','image/jpeg'));
   el('s4_used_'+b.id).value=2;completeStage4(b.id);
   for(const n of [5,5.5,6,7,7.5,8]){
     check(b.stage===n,'stage '+n+' got '+b.stage);

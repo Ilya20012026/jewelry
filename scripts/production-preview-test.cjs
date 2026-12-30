@@ -12,6 +12,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs');
  for(const name of ['domain/accounting','features/core','features/workspace-sections','features/material-appearance','features/catalog','features/batches','features/supplies','features/production-preview']) await page.addScriptTag({path:'src/'+name+'.js'});
  await page.evaluate(()=>{
    document.body.className='is-admin';
+   window.getCurrentUser=()=>({id:'1',name:'Тест',role:'admin'});
    window.save=window.showToast=()=>{};
    data.materials=['wax','formomass','water','energy','metal'].map((type,i)=>({type,id:i+1,name:type,unit:['г','г','мл','кВт·ч','г'][i],stock:20,price:1}));
    data.products=[{id:1,name:'Крест',normWax:3,matWax:1,matMetal:5}];
@@ -69,9 +70,13 @@ const assert=require('node:assert/strict'),fs=require('node:fs');
    const transfer=new DataTransfer();transfer.items.add(file);
    el('p_name').value='Цепочка';el('p_article').value='Ц-1';
    el('n_wax').value='1.5';el('n_wax_mat').value='1';
+   data.materials.push({id:'lace-product',name:'Шнурок',type:'consumable',unit:'шт',price:2,stock:30});
+   addProductMaterial('');
+   el('product_extra_materials').querySelector('select').value='lace-product';
    addProduct();
    const p=data.products[1];
    editProduct(p.id);
+   if(el('edit_product_extra_materials').querySelector('select').value!=='lace-product')throw Error('Расходник не открылся в карточке');
    el('edit_p_photo_camera').files=transfer.files;
    el('edit_p_photo_camera').dispatchEvent(new Event('change'));
    closeProductModal();
@@ -95,9 +100,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs');
    await saveProductFromModal();
    data.stock=[{id:'one',productName:'Цепочка',batchId:'1',remaining:3,costPerUnit:5}];
    renderSupplyStockSelect();
-   return [uploads,p.photo===url,p.normWax,'matMetal' in p,document.querySelector('.supply-stock-select').value];
+   return [uploads,p.photo===url,p.normWax,'matMetal' in p,document.querySelector('.supply-stock-select').value,p.extra_materials];
  });
- assert.deepEqual(flow,[1,true,1.5,false,'']);
+ assert.deepEqual(flow,[1,true,1.5,false,'',[{materialId:'lace-product',perUnit:1}]]);
  await page.setViewportSize({width:320,height:820});
  const cycle=await page.evaluate(()=>{
    window.getCurrentUser=()=>({id:'1',name:'Тест',role:'admin'});
@@ -121,10 +126,11 @@ const assert=require('node:assert/strict'),fs=require('node:fs');
    for(const stage of [1,2,3,4,5,5.5,6,7,7.5,8]){
      if(b.stage!==stage)throw Error('wrong stage '+b.stage);
      if(el('active_batches').scrollWidth>el('active_batches').clientWidth+2)throw Error('stage overflow '+stage);
-     if(stage===1)fill('s1_'+id,9);
+     if(stage===1){b.photoWax='wax.jpg';fill('s1_'+id,9);}
      if(stage===2)fill('s2_opoka_'+id,8);
      if(stage===3)fill('s3_'+id,2);
      if(stage===4){
+       b.photoMetal='casting.jpg';
        if(el('s4_mat_metal_'+id).value)throw Error('preset metal');
        fill('s4_mat_metal_'+id,5);fill('s4_used_'+id,11);fill('s4_ret_'+id,4);
      }

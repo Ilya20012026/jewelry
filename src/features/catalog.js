@@ -82,7 +82,9 @@ function delMaterial(id) {
     return;
   }
   if (!m.infinite && +m.stock!==0) return alert('Сначала спишите или пересчитайте остаток с указанием причины.');
-  const used = [...data.products,...data.cycles,...data.opokas,...data.batches.filter(b=>!b.finished).map(b=>b.stages?.[1]?.recipe||{})].some(row=>['matWax','matProc','matGalv','matBlk','matPack','matEnergy','matMass','matWater'].some(k=>row[k]!=null && String(row[k])===String(id)));
+  const used = [...data.products,...data.cycles,...data.opokas,...data.batches.filter(b=>!b.finished).map(b=>b.stages?.[1]?.recipe||{})].some(row=>
+    ['matWax','matProc','matGalv','matBlk','matPack','matEnergy','matMass','matWater'].some(k=>row[k]!=null && String(row[k])===String(id)) ||
+    row.extra_materials?.some(item=>String(item.materialId)===String(id)));
   if(used || (data.individual_orders||[]).some(o=>o.status!=='done' && o.materials?.some(r=>String(r.materialId)===String(id)))) return alert('Материал используется в нормативах или открытом заказе.');
   if (!confirm("Удалить материал?")) return;
   markDeleted(data, "materials", id);
@@ -192,30 +194,39 @@ async function uploadStagePhoto(bid, stageNum, input) {
   const batch = data.batches.find(row => String(row.id) === String(bid));
   const production = batch?.stages?.production;
   const run = production?.runs.length;
-  if (qualityPhoto && (!production || batch.stage !== stageNum || getCurrentUser()?.role !== 'admin')) return;
+  if (!batch || Number(batch.stage) !== stageNum || (qualityPhoto && (!production || !canConfirmProductionQuality(batch)))) return;
+  const status = qualityPhoto ? input.parentElement?.querySelector('small') : input.closest?.('.stage')?.querySelector('[data-stage-photo]');
+  if (!/^image\/(jpeg|png|webp|heic|heif)$/i.test(file.type) || !file.size || file.size > 20*1024*1024) {
+    showToast('Выберите JPG, PNG, WebP или HEIC до 20 МБ.', 'error');
+    input.value = '';
+    return;
+  }
+  if (status) status.textContent = 'Загрузка…';
+  input.disabled = true;
   try {
     const sb = await initCloud(); if (!sb) throw new Error("Нет клиента");
-    const ext = file.name.split('.').pop() || 'jpg';
-    const fileName = `stage_${bid}_${stageNum}_${Date.now()}.${ext}`;
+    const ext = file.type.split('/')[1].toLowerCase();
+    const fileName = `stage_${bid}_${stageNum}_${crypto.randomUUID()}.${ext}`;
     const { error } = await sb.storage.from('product-photos').upload(fileName, file);
     if (error) throw error;
     const { data: urlData } = sb.storage.from('product-photos').getPublicUrl(fileName);
 
     const b = data.batches.find(x => String(x.id) === String(bid));
-    if (b) {
+    if (b === batch && Number(b.stage) === stageNum && b.stages.production?.runs.length === run) {
       if (qualityPhoto) {
-        if (b !== batch || b.stage !== stageNum || b.stages.production?.runs.length !== run) return;
         (b.stages[stageNum] ||= {}).photo = urlData.publicUrl;
-        const status = input.parentElement.querySelector('small');
-        if (status) status.textContent = 'Фото загружено';
       }
       if (stageNum === 1) b.photoWax = urlData.publicUrl;
       if (stageNum === 4) b.photoMetal = urlData.publicUrl;
+      if (status) status.textContent = 'Фото загружено';
       b.updatedAt = new Date().toISOString();
       save();
       showToast("✅ Фото этапа загружено", "success");
     }
-  } catch (e) { console.error(e); showToast("❌ Ошибка загрузки фото", "error"); }
+  } catch (e) {
+    if (status) status.textContent = 'Не удалось загрузить фото';
+    console.error(e); showToast("❌ Ошибка загрузки фото", "error");
+  } finally { input.disabled = false; input.value = ''; }
 }
 
 function photoField(prefix,key) {return document.getElementById(prefix+'p_photo_'+key)}
@@ -370,15 +381,54 @@ function readProductWbLink(prefix, productId) {
   return { wb_nm_id: value || null };
 }
 
+function addProductMaterial(prefix, existing={}) {
+  const list = document.getElementById(prefix + 'product_extra_materials');
+  if (!list) return;
+  const row = document.createElement('div');
+  row.className = 'row product-extra-material';
+  const selected = String(existing.materialId ?? '');
+  const materials = (data.materials || []).filter(material => ['consumable','packaging'].includes(material.type));
+  const options = materials.map(material =>
+    `<option value="${escapeHtml(material.id)}">${escapeHtml(material.name)} · ${escapeHtml(material.unit)}</option>`).join('');
+  const missing = selected && !materials.some(material => String(material.id) === selected);
+  row.innerHTML = `<label class="production-field">Материал<select><option value="">Выберите расходник</option>${options}
+    ${missing?`<option value="${escapeHtml(selected)}">Прежний материал недоступен</option>`:''}</select></label>
+    <label class="production-field">Расход на 1 шт.<input type="number" min="0.001" step="0.001" value="${escapeHtml(existing.perUnit ?? 1)}"></label>
+    <button type="button" class="action danger" aria-label="Убрать расходник">Убрать</button>`;
+  row.querySelector('select').value = selected;
+  row.querySelector('button').onclick = () => row.remove();
+  list.append(row);
+}
+
+function readProductMaterials(prefix, packMaterial) {
+  const rows = document.getElementById(prefix + 'product_extra_materials')?.querySelectorAll('.product-extra-material') || [];
+  const result = [];
+  const used = new Set(packMaterial ? [String(packMaterial)] : []);
+  for (const row of rows) {
+    const materialId = row.querySelector('select').value;
+    const material = matById(materialId);
+    const raw = Number(row.querySelector('input').value);
+    const perUnit = RusichAccounting.roundQuantity(raw, 3);
+    if (!material || !['consumable','packaging'].includes(material.type) || perUnit !== raw || !(perUnit > 0) || used.has(materialId)) {
+      alert('Для каждого расходника выберите отдельный материал и положительную норму с точностью до 0,001.');
+      return null;
+    }
+    used.add(materialId);
+    result.push({materialId,perUnit});
+  }
+  return result;
+}
+
 function addProduct() {
   const name = document.getElementById("p_name").value.trim();
   if (!name) return alert("Введите название");
   const spec=readProductSpec(''); if(!spec) return;
+  const extras=readProductMaterials('',spec.normPack>0?spec.matPack:null); if(!extras) return;
   const link = readProductWbLink(''); if (!link) return;
   if(productPhotos[''].file&&!productPhotos[''].saved) return storeProductPhoto('',addProduct);
   data.products.push({
     id: uid(), article: document.getElementById("p_article").value.trim(), name, category: document.getElementById("p_cat").value.trim(), photo: productPhotos[''].saved || null,
-    ...spec, ...link
+    ...spec, ...link, ...(extras.length ? {extra_materials:extras} : {})
   });
   document.querySelectorAll('#products [id^="n_"]').forEach(el=>el.value='');
   ["p_article","p_name","p_cat"].forEach(id => document.getElementById(id).value = "");
@@ -386,6 +436,7 @@ function addProduct() {
   if (wbField) wbField.value = '';
   renderAllMaterialSelects();
   resetProductPhoto('',null);
+  document.getElementById('product_extra_materials')?.replaceChildren();
   save(); renderProducts(); renderBatchProductSelect();
 }
 function delProduct(id) {
@@ -414,6 +465,8 @@ function editProduct(id) {
   document.getElementById('edit_n_galv').value = p.normGalv || '';
   document.getElementById('edit_n_blk').value = p.normBlk || '';
   document.getElementById('edit_n_pack').value = p.normPack || '';
+  document.getElementById('edit_product_extra_materials')?.replaceChildren();
+  for (const row of p.extra_materials || []) addProductMaterial('edit_', row);
 
   for(const key of ['Wax','Proc','Galv','Blk','Pack']) {
     const id='edit_n_'+key.toLowerCase()+'_mat';
@@ -445,6 +498,7 @@ async function saveProductFromModal() {
   if (!name) return alert("Введите название");
 
   const spec=readProductSpec('edit_'); if(!spec) return;
+  const extras=readProductMaterials('edit_',spec.normPack>0?spec.matPack:null); if(!extras) return;
   const link = readProductWbLink('edit_', p.id); if (!link) return;
   if(productPhotos.edit_.file&&!productPhotos.edit_.saved) return storeProductPhoto('edit_',saveProductFromModal);
   if(productPhotos.edit_.saved) p.photo=productPhotos.edit_.saved;
@@ -453,6 +507,7 @@ async function saveProductFromModal() {
   p.category = document.getElementById('edit_p_cat').value.trim();
 
   Object.assign(p,spec,link);
+  if (extras.length || p.extra_materials != null) p.extra_materials = extras;
   p.updatedAt = new Date().toISOString();
   const saved=save(true);
   renderProducts();
@@ -514,6 +569,8 @@ function renderCycles() {
 function renderProductionRate() {
   const input = document.getElementById('production_manual_rate');
   if (input) input.value = data.settings?.[0]?.production_manual_rate ?? '';
+  const water = document.getElementById('production_water_id');
+  if (water) water.innerHTML = stageOptions('water', defaultProductionWater());
 }
 
 async function saveProductionRate() {
@@ -524,8 +581,10 @@ async function saveProductionRate() {
   const rate = raw ? RusichAccounting.roundMoney(raw) : null;
   if (input.validity.badInput || (raw && (rate === null || rate < 0 || rate >= 1e10 || rate !== Number(raw))))
     return alert('Введите ставку с точностью до копейки.');
-  data.settings = [{ id:'main', ...data.settings?.[0], production_manual_rate:rate, updatedAt:new Date().toISOString() }];
-  if (await save(true)) showToast('Ставка сохранена для новых заданий.', 'success');
+  const water = document.getElementById('production_water_id')?.value || null;
+  if (water && !stageMaterial(water, 'water')) return alert('Выберите воду со склада материалов.');
+  data.settings = [{ id:'main', ...data.settings?.[0], production_manual_rate:rate, production_water_id:water, updatedAt:new Date().toISOString() }];
+  if (await save(true)) showToast('Настройки производства сохранены.', 'success');
 }
 function addOpoka() {saveReference('o')}
 function delOpoka(id) {

@@ -50,7 +50,8 @@
         <h3>Ставки производства</h3>
         <div class="row">
           <label class="production-field">Ручная обработка, ₽ за штуку<input id="production_manual_rate" type="number" min="0" step="0.01" placeholder="По норме изделия"></label>
-          <button type="button" class="action" onclick="saveProductionRate()">Сохранить ставку</button>
+          <label class="production-field">Вода по умолчанию<select id="production_water_id"></select></label>
+          <button type="button" class="action" onclick="saveProductionRate()">Сохранить настройки</button>
         </div>
         <p class="hint">Общая ставка фиксируется при запуске задания и применяется ко всем его повторным циклам.</p>
       </div>

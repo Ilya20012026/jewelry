@@ -1,7 +1,10 @@
 // Lock the per-piece specification at launch, not the current stock or prices.
 function batchRecipe(product) {
   const keys=['normWax','normProc','normGalv','normBlk','normPack','matWax','matProc','matGalv','matBlk','matPack'];
-  return Object.fromEntries(keys.map(key=>[key,product[key]??null]));
+  return {
+    ...Object.fromEntries(keys.map(key=>[key,product[key]??null])),
+    extra_materials: (product.extra_materials || []).map(item => ({...item}))
+  };
 }
 function batchRecipeError(product,qty,manualRate=data.settings?.[0]?.production_manual_rate ?? null) {
   if(!product) return 'Изделие не найдено. Обновите список.';
@@ -15,12 +18,15 @@ function batchRecipeError(product,qty,manualRate=data.settings?.[0]?.production_
       return product.name+' — проверьте материал и норму в карточке изделия ('+label+').';
     }
   }
+  if ((product.extra_materials || []).some(item => !validProductionExtra(item)))
+    return product.name+' — проверьте дополнительные расходники в карточке изделия.';
   return '';
 }
 function batchProduct(b) {
   const p=data.products.find(x=>String(x.id)===String(b.productId));
   if (!p) return p;
-  const resolved = {...p,...b.stages?.[1]?.recipe};
+  const recipe = b.stages?.[1]?.recipe;
+  const resolved = {...p,...recipe,extra_materials:recipe?.extra_materials || []};
   if (b.stages?.production?.manualRate != null) resolved.normProc = 0;
   return resolved;
 }
@@ -30,7 +36,17 @@ function stageOptions(type,id) {
 }
 function chooseFlask(id) {
   const o=data.opokas.find(r=>String(r.id)===document.getElementById('s2_opoka_'+id).value);
-  for(const [field,key] of [['mass','matMass'],['water','matWater']]) document.getElementById('s2_mat_'+field+'_'+id).value=o?.[key]??'';
+  document.getElementById('s2_mat_mass_'+id).value=o?.matMass??'';
+  document.getElementById('s2_mat_water_'+id).value=defaultProductionWater(o);
+}
+function defaultProductionWater(opoka) {
+  const water = (data.materials || []).filter(material => material.type === 'water' && validStageUnit('water', material.unit));
+  const configured = data.settings?.[0]?.production_water_id;
+  const selected = water.find(material => String(material.id) === String(configured ?? opoka?.matWater));
+  if (selected) return String(selected.id);
+  const distilled = water.filter(material => /дистилл/i.test(material.name || ''));
+  if (distilled.length === 1) return String(distilled[0].id);
+  return water.length === 1 ? String(water[0].id) : '';
 }
 function stageMaterial(id,type) {
   const m=matById(id);
@@ -45,11 +61,14 @@ function validStageUnit(type,value) {
 function batchPlan(product,count,stage=1,balance=new Map()) {
   if(!product||!Number.isSafeInteger(+count)||count<1) return '';
   const lines=[];
-  for(const [step,key,title] of [[1,'Wax','Воск'],[5,'Proc','Обработка'],[6,'Galv','Гальваника'],[7,'Blk','Чернение'],[8,'Pack','Упаковка']]){
+  const norms = [[1,'Wax','Воск'],[5,'Proc','Обработка'],[6,'Galv','Гальваника'],[7,'Blk','Чернение'],[8,'Pack','Упаковка']]
+    .map(([step,key,title]) => ({step,title,materialId:product['mat'+key],perUnit:product['norm'+key]}))
+    .concat((product.extra_materials || []).map(item => ({...item,step:8,title:'Расходник'})));
+  for(const {step,title,materialId,perUnit} of norms){
     if(stage>step) continue;
-    const qty=RusichAccounting.roundQuantity((+product['norm'+key]||0)*count,3);
+    const qty=RusichAccounting.roundQuantity((+perUnit||0)*count,3);
     if(!qty) continue;
-    const m=matById(product['mat'+key]);
+    const m=matById(materialId);
     if(!m){lines.push('<div class="plan-short">'+title+' · выберите материал</div>');continue}
     const left=RusichAccounting.roundQuantity((balance.get(m.id)??Number(m.stock))-qty,3);
     balance.set(m.id,left);
@@ -83,6 +102,36 @@ function renderBatchResponsibleSelect() {
   const selected = sel.value;
   sel.innerHTML = `<option value="">— Без ответственного —</option>` + list.map(e => `<option value="${escapeHtml(e.name)}">${escapeHtml(e.name)}${e.role ? " ("+escapeHtml(e.role)+")" : ""}</option>`).join("");
   if (selected) sel.value = selected;
+  const reviewer = document.getElementById('b_quality_reviewer');
+  if (reviewer) {
+    const previous = reviewer.value;
+    reviewer.innerHTML = qualityReviewerOptions(previous);
+  }
+}
+
+function canManageProduction(user=getCurrentUser()) {
+  return user?.role === 'admin' || ['owner','manager'].includes(user?.accessRole);
+}
+
+function canConfirmProductionQuality(batch, user=getCurrentUser()) {
+  return Boolean(user && (canManageProduction(user) ||
+    (batch.quality_reviewer_id != null && String(user.id) === String(batch.quality_reviewer_id))));
+}
+
+function qualityReviewerOptions(selected) {
+  return '<option value="">Руководитель</option>' + (data.employees || []).map(employee =>
+    `<option value="${escapeHtml(String(employee.id))}" ${String(employee.id) === String(selected)?'selected':''}>${escapeHtml(employee.name)}</option>`).join('');
+}
+
+async function setBatchQualityReviewer(id, value) {
+  const batch = data.batches.find(row => String(row.id) === String(id));
+  if (!batch || batch.finished || batch.cancelled || !canManageProduction()) return;
+  if (value && !(data.employees || []).some(row => String(row.id) === value)) return;
+  batch.quality_reviewer_id = value || null;
+  batch.updatedAt = new Date().toISOString();
+  const saved = await save(true);
+  renderBatches();
+  if (saved) showToast('Проверяющий сохранён.', 'success');
 }
 
 function createBatch() {
@@ -118,19 +167,25 @@ function createBatch() {
   const note = document.getElementById("b_note").value.trim();
 
   const fulfillment = document.getElementById('b_fulfillment')?.value || 'fbs';
-  try { recordProduction({title,responsible,dateStart,dateEnd,note,items,fulfillment,batchType:document.getElementById("b_type")?.value}); } catch(e) { return alert(e.message); }
+  const qualityReviewer = document.getElementById('b_quality_reviewer');
+  const qualityReviewerId = qualityReviewer?.value || null;
+  try { recordProduction({title,responsible,dateStart,dateEnd,note,items,fulfillment,qualityReviewerId,batchType:document.getElementById("b_type")?.value}); } catch(e) { return alert(e.message); }
   showToast("Создано задание: " + items.length + " партий", "success");
 
   document.getElementById("b_title").value = ""; document.getElementById("b_date_start").value = ""; document.getElementById("b_date_end").value = ""; document.getElementById("b_note").value = "";
+  if (qualityReviewer) qualityReviewer.value = '';
   const rowsContainer = document.getElementById("batch_items_rows");
   rowsContainer.innerHTML = `<div class="row batch-item-row"><select class="batch-product" style="min-width:220px"></select><input class="batch-qty" type="number" value="1" placeholder="Количество" style="width:110px"></div>`;
   setTimeout(() => { renderCalendar(); }, 150);
   renderBatchProductSelect(); save(); renderBatches();
 }
 
-function recordProduction({title,responsible,dateStart,dateEnd,note='',items,batchType='restock',fulfillment='fbs'}) {
+function recordProduction({title,responsible,dateStart,dateEnd,note='',items,batchType='restock',fulfillment='fbs',qualityReviewerId=null}) {
   if (!['fbs','fbo'].includes(fulfillment)) throw Error('Выберите назначение выпуска.');
   if(dateStart&&dateEnd&&dateEnd<dateStart) throw Error('Срок завершения раньше начала задания.');
+  if (qualityReviewerId && (!canManageProduction() ||
+      !(data.employees || []).some(row => String(row.id) === String(qualityReviewerId))))
+    throw Error('Выбрать проверяющего может руководитель.');
   const manualRate = data.settings?.[0]?.production_manual_rate ?? null;
   for(const item of items) {
     const error=batchRecipeError(data.products.find(p=>String(p.id)===String(item.productId)),item.qty,manualRate);
@@ -167,6 +222,7 @@ function recordProduction({title,responsible,dateStart,dateEnd,note='',items,bat
 
   items.forEach(item => {
     const batch = { ...commonBatch(), productId: item.productId, productName: item.productName, qty: item.qty, groupId };
+    if (qualityReviewerId) batch.quality_reviewer_id = String(qualityReviewerId);
     batch.stages.production = { target: item.qty, packed: 0, pending: 0, runs: [], fulfillment, manualRate };
     batch.stages[1].recipe=batchRecipe(data.products.find(p=>String(p.id)===String(item.productId)));
     data.batches.push(batch);
@@ -315,6 +371,7 @@ function completeStage1(bid) {
   const b = data.batches.find(x => String(x.id) === String(bid));
   if (!b) return alert("Партия не найдена. Обновите страницу (F5).");
   if (+b.stage !== 1) return alert("Этот этап уже выполнен или недоступен.");
+  if (!b.photoWax) return alert('Загрузите фото восковок и дождитесь завершения загрузки.');
 
   const p = batchProduct(b);
   if (!p) return alert("Изделие удалено. Удалите партию и создайте заново.");
@@ -363,7 +420,7 @@ function completeStage2(bid) {
   if (!opoka) return alert("Выберите опоку");
 
   const matMassId = document.getElementById("s2_mat_mass_"+bid).value;
-  const matWaterId = document.getElementById("s2_mat_water_"+bid).value;
+  const matWaterId = document.getElementById("s2_mat_water_"+bid).value || defaultProductionWater(opoka);
 
   if(!stageMaterial(matMassId,'formomass')||!stageMaterial(matWaterId,'water')||String(matMassId)===String(matWaterId)) return alert('Проверьте формомассу и воду. Нужны разные позиции в г и мл (для воды допускаются г).');
   if(!(opoka.mass>0&&opoka.water>0)) return alert('Проверьте нормы опоки.');
@@ -442,6 +499,7 @@ function completeStage4(bid) {
   const b = data.batches.find(x => String(x.id) === String(bid));
   if (!b) return;
   if (+b.stage !== 4) return alert("Этот этап уже выполнен или недоступен.");
+  if (!b.photoMetal) return alert('Загрузите фото литья и дождитесь завершения загрузки.');
 
   const used = +document.getElementById("s4_used_"+bid).value || 0;
   const ret = +document.getElementById("s4_ret_"+bid).value || 0;
@@ -458,25 +516,36 @@ function completeStage4(bid) {
   if (!metal) return alert("Выбранный металл не найден. Обновите справочник.");
   const members = sharedFlaskMembers(b, 4);
   if (!members) return alert('Состав общей опоки изменился. Обновите данные.');
+  const lossInput = document.getElementById('s4_common_loss_' + bid);
+  const commonLoss = members.length > 1 ? Number(lossInput?.value || 0) : 0;
+  if (lossInput?.validity?.badInput || !Number.isFinite(commonLoss) || commonLoss < 0 ||
+      RusichAccounting.roundQuantity(commonLoss, 3) !== commonLoss || commonLoss > consumed)
+    return alert('Укажите общие потери с точностью до 0,001 г и в пределах расхода за вычетом возврата.');
   if (members.some(row => {
     const run = row.stages.production;
     const packedMetal = run?.packedMetalId ??
       run?.runs?.find(previous => previous.stages?.[8]?.good > 0)?.stages?.[4]?.metalId;
     return run?.packed > 0 && packedMetal != null && String(packedMetal) !== String(metal.id);
   })) return alert('Для переделки выберите металл уже упакованных изделий этой партии.');
-  // Metal follows the size of the wax patterns. The common flask and kiln costs follow piece counts.
+  // Metal in the pieces follows the wax weights. Losses shared by the flask follow piece counts.
   const volumes = members.length === 1 ? [] : members.map(row => estimateFlaskMetal(row, 1));
   const waxWeights = members.length === 1 ? [1] : members.map((row, i) =>
     Math.max(1, Math.round(1000 * (volumes.includes(null) ? flaskWaxGrams(row) : volumes[i]))));
-  const netShares = RusichAccounting.allocateUnitsByQuantity(consumed, waxWeights, 3);
+  const direct = RusichAccounting.roundQuantity(consumed - commonLoss, 3);
+  const counts = members.map(row => Number(row.qty));
+  const directShares = RusichAccounting.allocateUnitsByQuantity(direct, waxWeights, 3);
   const returnedShares = RusichAccounting.allocateUnitsByQuantity(ret, waxWeights, 3);
-  if (!netShares || !returnedShares) return alert('Проверьте вес восковок в опоке.');
+  const lossShares = RusichAccounting.allocateUnitsByQuantity(commonLoss, counts, 3);
+  if (!directShares || !returnedShares || !lossShares) return alert('Проверьте вес восковок и количество изделий в опоке.');
   const cost = RusichAccounting.issueCost(metal,consumed);
   if (cost === null) return alert("Проверьте цену металла. Списание отменено.");
-  // Allocate the value only to the material actually consumed by each row.
-  const cents = netShares.map(qty => Math.round(qty * 1000));
-  const costs = consumed > 0 ? RusichAccounting.allocateCostByQuantity(cost, cents) : members.map(() => 0);
-  if (!costs) return alert('Не удалось распределить стоимость металла.');
+  const milligrams = qty => Math.round(qty * 1000);
+  const [directCost, lossCost] = consumed > 0
+    ? RusichAccounting.allocateCostByQuantity(cost, [milligrams(direct), milligrams(commonLoss)]) || []
+    : [0, 0];
+  const directCosts = direct > 0 ? RusichAccounting.allocateCostByQuantity(directCost, directShares.map(milligrams)) : members.map(() => 0);
+  const lossCosts = RusichAccounting.allocateCostByQuantity(lossCost, counts);
+  if (!directCosts || !lossCosts) return alert('Не удалось распределить стоимость металла.');
   const debitResult = writeOffMaterial(matMetalId, used, true, members[0]);
   if (debitResult === null) return;
 
@@ -489,13 +558,15 @@ function completeStage4(bid) {
   const issued=members[0].stages[4].consumption?.at(-1);
   if(issued) Object.assign(issued,{issued:used,returned:ret,qty:consumed,cost});
   members.forEach((row, i) => {
+    const net = RusichAccounting.roundQuantity(directShares[i] + lossShares[i], 3);
     Object.assign(row.stages[4], {
       metalId: metal.id, metalName: metal.name,
-      metalUsed: RusichAccounting.roundQuantity(netShares[i] + returnedShares[i], 3),
-      metalReturned: returnedShares[i], net: netShares[i]
+      metalUsed: RusichAccounting.roundQuantity(net + returnedShares[i], 3),
+      metalReturned: returnedShares[i], net,
+      commonMetalLoss: lossShares[i], commonMetalLossCost: lossCosts[i]
     });
     if (b.photoMetal) row.photoMetal = b.photoMetal;
-    row.stageCosts[4] = costs[i];
+    row.stageCosts[4] = RusichAccounting.sumMoney([directCosts[i], lossCosts[i]]);
     closeProductionStep(row, 4);
     row.stage = 5;
   });
@@ -547,18 +618,20 @@ function recordProductionQuality(batch, stage) {
   const returned = read('qc_metal');
   const step = batch.stages[stage] || {};
   const cast = batch.stages[4];
+  const recoverable = RusichAccounting.roundQuantity((cast?.net || 0) - (cast?.commonMetalLoss || 0), 3);
   if (!Number.isSafeInteger(rejected) || rejected < 0 || rejected > batch.qty)
     return alert('Проверьте количество брака.');
   if (rejected && !step.photo) return alert('Прикрепите фотографию брака и дождитесь загрузки.');
   if (!Number.isFinite(returned) || returned < 0 || RusichAccounting.roundQuantity(returned, 3) !== returned ||
-      (returned > 0 && (!rejected || !cast || returned > cast.net)))
+      (returned > 0 && (!rejected || !cast || returned > recoverable)))
     return alert('Проверьте фактический вес возвращаемого металла.');
   if (returned > 0) {
     const metal = stageMaterial(cast.metalId, 'metal') ? matById(cast.metalId) : null;
     const balance = Number(metal?.stock);
     if (!metal || (!metal.infinite && (!Number.isFinite(balance) || balance < 0)))
       return alert('Не удалось найти металл или проверить его остаток.');
-    const credit = RusichAccounting.allocateInventoryCost(cast.net, batch.stageCosts[4], returned);
+    const recoverableCost = RusichAccounting.sumMoney([batch.stageCosts[4], -(cast.commonMetalLossCost || 0)]);
+    const credit = RusichAccounting.allocateInventoryCost(recoverable, recoverableCost, returned);
     if (credit === null) return alert('Не удалось определить стоимость возвращаемого металла.');
     RusichAccounting.movement(data, 'materials', metal, 'return', returned, credit, batch.id, 'Металл после контроля качества');
     if (!metal.infinite) metal.stock = RusichAccounting.roundQuantity(balance + returned, 3);
@@ -631,8 +704,8 @@ function completeStageN(bid, stageNum) {
   }
   // Контроль качества после обработки (этап 5.5)
   else if (stageNum === 5.5) {
-    if (!currentUser || currentUser.role !== 'admin') {
-      return alert("Только Руководитель может подтвердить контроль качества!");
+    if (!canConfirmProductionQuality(b, currentUser)) {
+      return alert('Контроль качества подтверждает назначенный проверяющий или руководитель.');
     }
     if (!recordProductionQuality(b, stageNum)) return;
     b.stage = 6;
@@ -663,8 +736,8 @@ function completeStageN(bid, stageNum) {
   }
   // Контроль качества после чернения (этап 7.5)
   else if (stageNum === 7.5) {
-    if (!currentUser || currentUser.role !== 'admin') {
-      return alert("Только Руководитель может подтвердить контроль качества!");
+    if (!canConfirmProductionQuality(b, currentUser)) {
+      return alert('Контроль качества подтверждает назначенный проверяющий или руководитель.');
     }
     if (!recordProductionQuality(b, stageNum)) return;
     b.stage = 8;
@@ -683,6 +756,11 @@ function completeStageN(bid, stageNum) {
     const lace = laceChoice?.checked ? matById(document.getElementById('lace_material_' + bid)?.value) : null;
     if (laceChoice?.checked && (!isPieceMaterial(lace) || !['consumable', 'packaging'].includes(lace.type) || String(lace.id) === String(matId)))
       return alert('Выберите отдельную складскую позицию для шнурка в штуках.');
+    const extras = p.extra_materials || [];
+    if (extras.some(item => !validProductionExtra(item) ||
+        (qty>0 && String(item.materialId)===String(matId)) ||
+        (lace && String(item.materialId)===String(lace.id))))
+      return alert('Проверьте расходники. Материал из нормы изделия не нужно добавлять как упаковку или шнурок повторно.');
     const rejected=run ? 0 : field('reject'), labour=manualRate == null ? field('labour') : 0, overhead=field('overhead');
     const good=+b.qty-rejected;
     if (run && run.packed + good + run.pending !== run.target) return alert('Количество изделий не совпадает с заданием.');
@@ -694,6 +772,11 @@ function completeStageN(bid, stageNum) {
     const materials = [];
     if (packQty > 0) materials.push({ id: matId, qty: packQty });
     if (lace) materials.push({ id: lace.id, qty: good });
+    for (const item of extras) {
+      const usage = RusichAccounting.roundQuantity(item.perUnit * good, 3);
+      if (usage === null) return alert('Проверьте нормы дополнительных материалов.');
+      if (usage > 0) materials.push({id:item.materialId,qty:usage});
+    }
     if (!validateMaterialConsumption(materials)) return;
     const cost = RusichAccounting.sumMoney(materials.map(({ id, qty }) => writeOffMaterial(id, qty, true, b)));
     Object.assign(b.stageCosts,{8:cost,labour,overhead});
@@ -825,19 +908,29 @@ function isPieceMaterial(material) {
   return /^(шт\.?|pcs?)$/i.test(String(material?.unit || '').trim());
 }
 
+function validProductionExtra(item) {
+  const material = matById(item.materialId);
+  return material && ['consumable','packaging'].includes(material.type) &&
+    item.perUnit > 0 && RusichAccounting.roundQuantity(item.perUnit,3) === item.perUnit;
+}
+
 function productionPackingFields(batch, product) {
   if (!batch.stages.production) return '';
   const id = escapeHtml(String(batch.id));
   const spec = stageSpec(product, 8);
-  const packaging = data.materials.filter(row => row.type === 'packaging' && isPieceMaterial(row));
-  const laces = data.materials.filter(row => ['consumable', 'packaging'].includes(row.type) && isPieceMaterial(row));
+  const reserved = new Set((product.extra_materials || []).map(item=>String(item.materialId)));
+  const packaging = data.materials.filter(row => row.type === 'packaging' && isPieceMaterial(row) && !reserved.has(String(row.id)));
+  const laces = data.materials.filter(row => ['consumable', 'packaging'].includes(row.type) && isPieceMaterial(row) && !reserved.has(String(row.id)));
   const options = rows => rows.map(row => `<option value="${escapeHtml(String(row.id))}">${escapeHtml(row.name)} · ${fmt(row.price)} ₽/шт.</option>`).join('');
   return `<div class="ru-fields">
     <label><input id="package_needed_${id}" type="checkbox" ${spec.norm > 0 ? 'checked' : ''}> Упаковка нужна</label>
     <label>Упаковка<select id="package_material_${id}"><option value="">По норме изделия</option>${options(packaging)}</select></label>
     <label><input id="lace_needed_${id}" type="checkbox"> Шнурок нужен</label>
     <label>Шнурок<select id="lace_material_${id}"><option value="">Выберите шнурок</option>${options(laces)}</select></label>
-  </div>`;
+  </div>${reserved.size?`<p class="hint">По норме изделия: ${product.extra_materials.map(item=>{
+    const material=matById(item.materialId);
+    return `${escapeHtml(material?.name || 'Расходник недоступен')} · ${fmt(item.perUnit,3)} ${escapeHtml(material?.unit)} на штуку`;
+  }).join(' / ')}</p>`:''}`;
 }
 
 function productionQualityFields(batch, stage) {
@@ -889,7 +982,8 @@ function renderBatchCard(b) {
     ${s.production ? `<div class="stage-info">${s.production.fulfillment === 'fbo' ? 'Поставка ФБО' : 'Свой склад · ФБС'} · план ${s.production.target} шт · упаковано ${s.production.packed} шт · цикл ${s.production.runs.length + 1}</div>` : ''}
     <div class="batch-summary"><b>Затраты · ${fmt(b.totalCost||0)} ₽</b><span>${s[1].recipe?'Нормы на дату запуска':'Текущие нормы изделия'}</span></div>
     ${batchPlan(p,+b.qty,+st)}
-    <div class="stage-info">Создана: ${escapeHtml(b.created)}${b.responsible ? " • Ответственный: " + escapeHtml(b.responsible) : ""}</div>`;
+    <div class="stage-info">Создана: ${escapeHtml(b.created)}${b.responsible ? " • Ответственный: " + escapeHtml(b.responsible) : ""}</div>
+    ${canManageProduction() && !b.finished && !b.cancelled ? `<label class="production-field">Контроль качества<select data-batch-id="${escapeHtml(b.id)}" onchange="setBatchQualityReviewer(this.dataset.batchId,this.value)">${qualityReviewerOptions(b.quality_reviewer_id)}</select></label>` : ''}`;
 
   if (!s[1].done) {
     const norm = p.normWax * b.qty;
@@ -899,7 +993,8 @@ function renderBatchCard(b) {
         <select id="s1_wax_${b.id}">${stageOptions("wax",p.matWax)}</select>
         <input id="s1_${b.id}" type="number" step="0.001" placeholder="${s.production ? 'Вес восковок без литника, г' : 'Вес воска, г'}">
         <input type="file" id="s1_photo_${b.id}" accept="image/*" style="display:none" onchange="uploadStagePhoto('${b.id}', 1, this)">
-        <button class="action" onclick="document.getElementById('s1_photo_${b.id}').click()">📷 Фото</button>
+        <button class="action" onclick="document.getElementById('s1_photo_${b.id}').click()">Фото восковок</button>
+        <small data-stage-photo>${b.photoWax?'Фото загружено':'Фото обязательно'}</small>
         <button class="action ok" onclick="completeStage1(${b.id})">Этап завершён</button>
       </div>`;
     }
@@ -915,7 +1010,7 @@ function renderBatchCard(b) {
         <label>Опок, шт. <input id="flasks_${b.id}" type="number" min="1" step="1" value="1"></label>
         <select id="s2_opoka_${b.id}" onchange="chooseFlask(${b.id})"><option value="">Выберите опоку</option>${data.opokas.map(o => `<option value="${o.id}">${escapeHtml(o.name)} (${o.mass} г + ${o.water} мл)</option>`).join("")}</select>
         <select id="s2_mat_mass_${b.id}">${stageOptions("formomass")}</select>
-        <select id="s2_mat_water_${b.id}">${stageOptions("water")}</select>
+        <select id="s2_mat_water_${b.id}">${stageOptions("water",defaultProductionWater())}</select>
         <button class="action ok" onclick="completeStage2(${b.id})">Завершить формовку</button>
       </div>`;
       const peers = flaskPeers(b);
@@ -957,14 +1052,22 @@ function renderBatchCard(b) {
         <span id="s4_theoretical_${b.id}" style="font-weight:600;"></span>
         <input id="s4_used_${b.id}" type="number" step="0.001" placeholder="Факт. использовано, г">
         <input id="s4_ret_${b.id}" type="number" step="0.001" placeholder="Возврат, г" value="0">
+        ${members.length > 1 ? `<label>Общие потери металла, г
+          <input id="s4_common_loss_${b.id}" type="number" min="0" step="0.001" value="0">
+          <small class="hint">Входят в фактический расход. Делятся по количеству изделий в опоке.</small>
+        </label>` : ''}
         <input type="file" id="s4_photo_${b.id}" accept="image/*" style="display:none" onchange="uploadStagePhoto('${b.id}', 4, this)">
-        <button class="action" onclick="document.getElementById('s4_photo_${b.id}').click()">📷 Фото</button>
+        <button class="action" onclick="document.getElementById('s4_photo_${b.id}').click()">Фото литья</button>
+        <small data-stage-photo>${b.photoMetal?'Фото загружено':'Фото обязательно'}</small>
         <button class="action ok" onclick="completeStage4(${b.id})">Этап завершён</button>
       </div>`;
     }
     html += `</div>`;
   } else if (s[4].done) {
     html += `<div class="stage done"><div class="stage-title">4. Литьё <span class="badge badge-done">завершён</span></div><div class="stage-info">${escapeHtml(s[4].metalName||s[4].consumption?.[0]?.name||"Металл")} · использовано: ${fmt(s[4].metalUsed,3)} г, возврат: ${fmt(s[4].metalReturned,3)} г — ${fmt(b.stageCosts[4])} ₽</div></div>`;
+    if (s[4].commonMetalLoss || s[4].commonMetalLossCost) {
+      html += `<p class="hint">Доля общих потерь: ${fmt(s[4].commonMetalLoss,3)} г · ${fmt(s[4].commonMetalLossCost)} ₽</p>`;
+    }
   }
 
   // Этап 5: Обработка
@@ -982,10 +1085,10 @@ function renderBatchCard(b) {
     html += `<div class="stage ${isActive?'active':''}"><div class="stage-title">5.1. Контроль качества после обработки ${isActive?'<span class="badge badge-active">активен</span>':''}</div>`;
     if (isActive) {
       const currentUser = getCurrentUser();
-      if (currentUser && currentUser.role === 'admin') {
+      if (canConfirmProductionQuality(b, currentUser)) {
         html += productionQualityFields(b, 5.5) + `<div class="row"><button class="action ok" onclick="completeStageN(${b.id}, 5.5)">✅ Подтвердить КК</button></div>`;
       } else {
-        html += `<div class="stage-info">Ожидает проверки Руководителя</div>`;
+        html += `<div class="stage-info">Ожидает подтверждения проверки качества</div>`;
       }
     }
     html += `</div>`;
@@ -1015,10 +1118,10 @@ function renderBatchCard(b) {
     html += `<div class="stage ${isActive?'active':''}"><div class="stage-title">7.1. Контроль качества после чернения ${isActive?'<span class="badge badge-active">активен</span>':''}</div>`;
     if (isActive) {
       const currentUser = getCurrentUser();
-      if (currentUser && currentUser.role === 'admin') {
+      if (canConfirmProductionQuality(b, currentUser)) {
         html += productionQualityFields(b, 7.5) + `<div class="row"><button class="action ok" onclick="completeStageN(${b.id}, 7.5)">✅ Подтвердить КК</button></div>`;
       } else {
-        html += `<div class="stage-info">Ожидает проверки Руководителя</div>`;
+        html += `<div class="stage-info">Ожидает подтверждения проверки качества</div>`;
       }
     }
     html += `</div>`;
@@ -1204,6 +1307,7 @@ function renderBatches() {
         <div><b>Формовка:</b> ${fmt(b.stageCosts[2])} ₽</div>
         <div><b>Прокалка:</b> ${fmt(b.stageCosts[3])} ₽</div>
         <div><b>Литьё · ${escapeHtml(b.stages[4].metalName||b.stages[4].consumption?.[0]?.name||"металл")}:</b> ${fmt(b.stages[4].metalUsed, 3)} г (возврат ${fmt(b.stages[4].metalReturned, 3)} г) — ${fmt(b.stageCosts[4])} ₽</div>
+        ${b.stages[4].commonMetalLoss || b.stages[4].commonMetalLossCost ? `<div>Доля общих потерь: ${fmt(b.stages[4].commonMetalLoss,3)} г · ${fmt(b.stages[4].commonMetalLossCost)} ₽</div>` : ''}
         <div><b>Обработка:</b> ${fmt(b.stageCosts[5])} ₽</div>
         <div><b>Гальваника:</b> ${fmt(b.stageCosts[6])} ₽</div>
         <div><b>Чернение:</b> ${fmt(b.stageCosts[7])} ₽</div>

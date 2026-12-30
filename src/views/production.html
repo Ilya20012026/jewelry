@@ -41,6 +41,9 @@
               </tbody>
             </table>
           </div>
+          <div id="product_extra_materials"></div>
+          <div class="row"><button type="button" class="action" onclick="addProductMaterial('')">+ Добавить материал</button>
+            <small class="hint">Расходники списываются при упаковке годных изделий.</small></div>
           <div style="margin-top:16px">
             <button class="action" onclick="addProduct()">Сохранить изделие</button>
           </div>
@@ -97,6 +100,7 @@
             <input id="b_title" placeholder="Название задания" style="flex:1;">
             <label class="production-field">Назначение выпуска<select id="b_fulfillment"><option value="fbs">На свой склад · ФБС</option><option value="fbo">На поставку · ФБО</option></select></label>
             <select id="b_responsible" style="width:180px;"></select>
+            <label class="production-field master-hidden">Контроль качества<select id="b_quality_reviewer"><option value="">Руководитель</option></select></label>
             <select id="b_type" style="width:200px;">
               <option value="restock">Пополнение (Красная точка)</option>
               <option value="new_item">Новая позиция (Зеленая точка)</option>

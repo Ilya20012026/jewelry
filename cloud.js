@@ -299,6 +299,18 @@ function syncRow(t,row) {
   if (t === 'chat_participants') delete out.id;
   return out;
 }
+const SYNC_ADDED_FIELDS = {
+  tasks: {completed_dates:null}, batches: {quality_reviewer_id:null},
+  products: {extra_materials:[]}, settings: {production_water_id:null}
+};
+function syncBaselineFields(table, row, server) {
+  if (!row) return row;
+  for (const [field, value] of Object.entries(SYNC_ADDED_FIELDS[table] || {})) {
+    if (!Object.hasOwn(row, field) && (!server || syncEqual(server[field], value)))
+      row = {...row, [field]:value};
+  }
+  return row;
+}
 const ORDER_LISTS = {individual_order_records:'individual_orders', individual_order_writeoffs:'individual_order_archive'};
 function orderRows(state,t) {
   const versions = syncIndex(t,state._syncBase?.[t]);
@@ -444,9 +456,7 @@ function planSync(local, cloud, markers, downloadOnly) {
           continue;
         }
       }
-      if (t === 'tasks' && old && !Object.hasOwn(old,'completed_dates') && server?.completed_dates === null) {
-        old = {...old, completed_dates:null};
-      }
+      if (server) old = syncBaselineFields(t, old, server);
       const tracked=moves.some(e=>e.table===t && e.key===id);
       const pending = current && (tracked || !syncEqual(current,before.get(id)));
       if (tracked && (deleted.has(id) || (!old && server))) {
@@ -558,9 +568,8 @@ async function flushOutbox(live,sb,user) {
   const ops = live._syncOutbox;
   if (!ops?.length) return;
   if (live._syncOwner !== String(user.id)) throw Error('Ожидается вход автора локальных изменений');
-  // A queued request may predate the optional task history field.
-  const changes = ops.map(op => op.table === 'tasks' && op.before && !Object.hasOwn(op.before,'completed_dates')
-    ? {...op, before:{...op.before, completed_dates:null}} : op);
+  // An older device can have queued edits using its previous baseline columns.
+  const changes = ops.map(op => ({...op, before:syncBaselineFields(op.table, op.before)}));
   const {data:accepted,error} = await sb.rpc('rusich_commit_changes',{changes});
   if (error) {
     // A server-side exception aborts the entire transaction. Transport
@@ -569,7 +578,13 @@ async function flushOutbox(live,sb,user) {
       delete live._syncOutbox;
       await saveData(live);
     }
-    throw Error(error.message);
+    const productionErrors = {
+      PRODUCTION_REVIEWER_ASSIGNMENT_DENIED: 'Проверяющего назначает руководитель. У сотрудника должен быть активный доступ.',
+      PRODUCTION_QUALITY_REVIEWER_REQUIRED: 'Контроль качества подтверждает назначенный проверяющий или руководитель.',
+      PRODUCTION_WAX_PHOTO_REQUIRED: 'Для завершения восковок загрузите фотографию.',
+      PRODUCTION_CAST_PHOTO_REQUIRED: 'Для завершения литья загрузите фотографию.'
+    };
+    throw Error(productionErrors[error.message] || error.message);
   }
   if (getCurrentUser()?.id !== user.id) throw Error('Смена пользователя');
   const key = x => JSON.stringify([x.table,x.id]);
